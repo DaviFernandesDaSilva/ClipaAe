@@ -30,6 +30,7 @@ use crate::audio::{self, AudioChunk, AudioTimeline};
 use crate::clock::{self, HighResTimer};
 use crate::diagnostics::{CaptureCounters, ReplayCounters, Stats};
 use crate::encoder::{self, Err, MfGpu, ReplayEncoder};
+use crate::notify::SaveNotifier;
 use crate::save_worker::SaveWorker;
 use crate::screen_recording::{RecordingFile, ScreenSession, SavedRecording};
 #[cfg(test)]
@@ -629,6 +630,7 @@ fn run_session(
     shared: Arc<Mutex<SharedFrames>>,
     notify: Arc<Condvar>,
     status: Arc<Mutex<RecorderStatus>>,
+    notifier: SaveNotifier,
 ) -> Result<Option<SavedRecording>, Err> {
     if stop.load(Ordering::Relaxed) { return Ok(None); }
     encoder::ensure_com_mta();
@@ -654,7 +656,7 @@ fn run_session(
             let buffer = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(cfg.buffer_secs.max(1) as u64), REPLAY_MAX_BYTES)));
             let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps)
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
-            let saver = SaveWorker::new(gpu.clone(), game, status.clone());
+            let saver = SaveWorker::new(gpu.clone(), game, status.clone(), notifier);
             (None, Some(ReplaySession { buffer, saver, save }), CaptureWriter::Replay(writer))
         }
         CapturePurpose::Screen(session) => {
@@ -972,8 +974,9 @@ pub fn start(
     cfg: &Config,
     save: Arc<AtomicBool>,
     status: Arc<Mutex<RecorderStatus>>,
+    notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
-    spawn_session(target, CapturePurpose::Replay { game: game_name, save }, cfg, status)
+    spawn_session(target, CapturePurpose::Replay { game: game_name, save }, cfg, status, notifier)
 }
 
 pub(crate) fn start_screen(
@@ -982,7 +985,8 @@ pub(crate) fn start_screen(
     status: Arc<Mutex<RecorderStatus>>,
     session: ScreenSession,
 ) -> Result<CaptureControl, Err> {
-    spawn_session(target, CapturePurpose::Screen(session), cfg, status)
+    // Screen recordings announce through their session, not the replay saver.
+    spawn_session(target, CapturePurpose::Screen(session), cfg, status, crate::notify::noop_notifier())
 }
 
 fn spawn_session(
@@ -990,6 +994,7 @@ fn spawn_session(
     purpose: CapturePurpose,
     cfg: &Config,
     status: Arc<Mutex<RecorderStatus>>,
+    notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
     let stop = Arc::new(AtomicBool::new(false));
     let notify = Arc::new(Condvar::new());
@@ -1004,7 +1009,7 @@ fn spawn_session(
         CapturePurpose::Replay { .. } => None,
     };
     let thread = thread::Builder::new().spawn(move || {
-        let result = run_session(target, purpose, cfg_c, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone());
+        let result = run_session(target, purpose, cfg_c, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone(), notifier);
         if let Some(session) = &screen {
             session.finished(result);
         } else if let Err(error) = result {
@@ -1117,7 +1122,7 @@ mod tests {
         let save = Arc::new(AtomicBool::new(false));
         let status = test_status();
         let ctl = start(CaptureTarget::Window(window.hwnd), Some("Controlled test".into()),
-            &cfg, save.clone(), status.clone()).unwrap();
+            &cfg, save.clone(), status.clone(), crate::notify::noop_notifier()).unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(8);
         loop {
             if ctl.state.lock().unwrap().seq > 0 { break; }
@@ -1211,7 +1216,7 @@ mod tests {
         use crate::screen_recording::ScreenRecorder;
 
         let status = test_status();
-        let session = ScreenSession::new(status.clone(), Arc::new(|| {}));
+        let session = ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let recorder = ScreenRecorder::new(session.clone());
 
         recorder.status_snapshot();
@@ -1245,7 +1250,7 @@ mod tests {
             ..Config::default()
         };
         let status = test_status();
-        let session = ScreenSession::new(status.clone(), Arc::new(|| {}));
+        let session = ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let mut recorder = ScreenRecorder::new(session);
         let target = CaptureTarget::Window(window.hwnd);
         recorder.start_target(target, "Test game".into(), &cfg).unwrap();
@@ -1480,6 +1485,7 @@ mod tests {
             &cfg,
             save.clone(),
             status.clone(),
+            crate::notify::noop_notifier(),
         )
         .expect("start monitor capture");
         thread::sleep(std::time::Duration::from_secs(3));

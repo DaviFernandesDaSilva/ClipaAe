@@ -13,6 +13,8 @@ pub struct PlatformCapabilities {
     pub autostart: bool,
     pub updates: bool,
     pub portal_capture: bool,
+    /// The recorder can announce finished saves with a system notification.
+    pub clip_notifications: bool,
 }
 
 pub fn capabilities() -> PlatformCapabilities {
@@ -23,6 +25,9 @@ pub fn capabilities() -> PlatformCapabilities {
         autostart: cfg!(windows) || native_runtime().is_some(),
         updates: updates_supported(),
         portal_capture: cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some(),
+        // Windows announces saves from the recorder's tray icon. macOS and Linux
+        // need their own notification backends before this can turn on there.
+        clip_notifications: cfg!(windows),
     }
 }
 
@@ -258,6 +263,11 @@ mod tests {
         assert_eq!(capabilities().recording, cfg!(windows) || native_runtime().is_some());
         assert_eq!(capabilities().updates, updates_supported());
         assert!(!cfg!(target_os = "linux") || !updates_supported());
+    }
+
+    #[test]
+    fn clip_notifications_follow_the_windows_tray_backend() {
+        assert_eq!(capabilities().clip_notifications, cfg!(windows));
     }
 
     #[test]

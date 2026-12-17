@@ -218,7 +218,7 @@ mod tests {
                 clipper_enabled: None,
                 screen_recording: Default::default(),
         }));
-        let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}));
+        let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let shared = Arc::new(IpcShared {
             status,
             control_ack: Mutex::new(None),

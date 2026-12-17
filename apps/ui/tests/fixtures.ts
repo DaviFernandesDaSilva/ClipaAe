@@ -16,6 +16,7 @@ export const config: Config = {
   chat_device: 'default',
   mic_device: 'default',
   start_with_windows: false,
+  notify_on_clip_saved: true,
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
 };
@@ -132,7 +133,7 @@ export async function mockDesktop(
             case 'get_platform_capabilities': {
               const os = options.platform ?? 'windows';
               const recording = os === 'windows' || !!options.nativeRecording;
-              return { os, recording, application_audio: recording, autostart: recording, updates: options.updates ?? os === 'windows', portal_capture: !!options.wayland };
+              return { os, recording, application_audio: recording, autostart: recording, updates: options.updates ?? os === 'windows', portal_capture: !!options.wayland, clip_notifications: os === 'windows' };
             }
             case 'get_config':
               return cfg;

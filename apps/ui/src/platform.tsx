@@ -9,6 +9,7 @@ export interface PlatformCapabilities {
   autostart: boolean;
   updates: boolean;
   portal_capture?: boolean;
+  clip_notifications?: boolean;
 }
 
 const unavailable: PlatformCapabilities = {

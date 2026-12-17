@@ -9,8 +9,9 @@ use encore_common::tray_icon::{render_tray_bgra_premul, TrayBadge, ICON_DIM};
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, HBITMAP};
 use windows::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
-    Shell_NotifyIconW, ShellExecuteW, NOTIFY_ICON_MESSAGE,
+    NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIIF_RESPECT_QUIET_TIME, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW, Shell_NotifyIconW,
+    ShellExecuteW, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
@@ -30,11 +31,16 @@ pub const CMD_QUIT: usize = 1005;
 pub const CMD_TOGGLE_RECORDING: usize = 1006;
 
 fn encode_tip(text: &str) -> [u16; 128] {
-    let mut tip = [0u16; 128];
-    for (i, ch) in text.encode_utf16().take(127).enumerate() {
-        tip[i] = ch;
+    encode_fixed(text)
+}
+
+/// NUL-terminated UTF-16 in a fixed shell buffer, truncated to fit.
+fn encode_fixed<const N: usize>(text: &str) -> [u16; N] {
+    let mut buf = [0u16; N];
+    for (i, ch) in text.encode_utf16().take(N - 1).enumerate() {
+        buf[i] = ch;
     }
-    tip
+    buf
 }
 
 fn create_encore_icon(badge: TrayBadge) -> Option<HICON> {
@@ -204,10 +210,37 @@ impl TrayIcon {
         }
     }
 
+    /// Announce a finished save through the tray icon. Windows renders the
+    /// balloon as a toast and keeps it in the notification center; quiet-time
+    /// rules still apply. A hidden or unregistered icon announces nothing.
+    pub fn show_notification(&mut self, title: &str, body: &str) {
+        if !self.visible || !self.added {
+            return;
+        }
+        let nid = NOTIFYICONDATAW {
+            cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.hwnd,
+            uID: 1,
+            uFlags: NIF_INFO,
+            szInfoTitle: encode_fixed(title),
+            szInfo: encode_fixed(body),
+            dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
+            ..Default::default()
+        };
+        if !self.notify(NIM_MODIFY, &nid) {
+            self.added = false;
+            self.update_retry_timer();
+        }
+    }
+
     pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str) -> Option<usize> {
         let msg = (lparam.0 as u32) & 0xffff;
         if msg == WM_LBUTTONDBLCLK {
             return Some(CMD_OPEN_UI);
+        }
+        if msg == NIN_BALLOONUSERCLICK {
+            // The save announcement points at the file it just wrote.
+            return Some(CMD_OPEN_FOLDER);
         }
         if msg != WM_RBUTTONUP {
             return None;
@@ -304,15 +337,27 @@ mod tests {
         fail_modify: bool,
         calls: Vec<NOTIFY_ICON_MESSAGE>,
         tooltip: String,
+        info_title: String,
+        info_body: String,
+        info_flags: u32,
     }
 
     thread_local! { static SHELL: RefCell<Shell> = RefCell::default(); }
 
+    fn decode<const N: usize>(buf: &[u16; N]) -> String {
+        let end = buf.iter().position(|c| *c == 0).unwrap_or(buf.len());
+        String::from_utf16_lossy(&buf[..end])
+    }
+
     fn notify(message: NOTIFY_ICON_MESSAGE, data: &NOTIFYICONDATAW) -> bool {
         SHELL.with_borrow_mut(|shell| {
             shell.calls.push(message);
-            let end = data.szTip.iter().position(|c| *c == 0).unwrap_or(data.szTip.len());
-            shell.tooltip = String::from_utf16_lossy(&data.szTip[..end]);
+            shell.tooltip = decode(&data.szTip);
+            if data.uFlags.0 & NIF_INFO.0 != 0 {
+                shell.info_title = decode(&data.szInfoTitle);
+                shell.info_body = decode(&data.szInfo);
+                shell.info_flags = data.dwInfoFlags.0;
+            }
             !(message == NIM_ADD && shell.fail_add || message == NIM_MODIFY && shell.fail_modify)
         })
     }
@@ -361,6 +406,47 @@ mod tests {
         tray.set_state("Recording", TrayBadge::Recording);
         SHELL.with_borrow(|shell| assert_eq!(shell.calls.len(), count));
         assert!(!tray.added);
+        drop(tray);
+        unsafe { DestroyWindow(hwnd).unwrap(); }
+    }
+
+    #[test]
+    fn save_notification_uses_the_tray_balloon_and_opens_the_folder_on_click() {
+        let hwnd = crate::windows_runtime::create_message_window();
+        let mut tray = TrayIcon::new(hwnd, "Ready", TrayBadge::Ready, true);
+        tray.notify_override = Some(notify);
+        SHELL.with_borrow_mut(|shell| *shell = Shell::default());
+        tray.retry("Ready", TrayBadge::Ready);
+        assert!(tray.added);
+
+        tray.show_notification("Clip saved", "Encore_VALORANT_123.mp4");
+        SHELL.with_borrow(|shell| {
+            assert_eq!(shell.calls.last(), Some(&NIM_MODIFY));
+            assert_eq!(shell.info_title, "Clip saved");
+            assert_eq!(shell.info_body, "Encore_VALORANT_123.mp4");
+            assert_eq!(
+                shell.info_flags,
+                (NIIF_INFO | NIIF_RESPECT_QUIET_TIME).0,
+                "quiet-time rules must apply to save announcements"
+            );
+        });
+
+        // A hidden tray announces nothing.
+        tray.set_visible(false, "Ready", TrayBadge::Ready);
+        let count = SHELL.with_borrow(|shell| shell.calls.len());
+        tray.show_notification("Clip saved", "ignored.mp4");
+        SHELL.with_borrow(|shell| assert_eq!(shell.calls.len(), count));
+
+        // Clicking the announcement opens the clips folder.
+        let click = tray.handle_callback(
+            LPARAM(NIN_BALLOONUSERCLICK as isize),
+            "Ready",
+            "Alt+S",
+            ScreenRecordingState::Idle,
+            true,
+            "Ctrl+Alt+R",
+        );
+        assert_eq!(click, Some(CMD_OPEN_FOLDER));
         drop(tray);
         unsafe { DestroyWindow(hwnd).unwrap(); }
     }

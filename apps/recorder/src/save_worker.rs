@@ -1,5 +1,6 @@
 //! One save worker plus one pending job; capture never waits for disk/FFmpeg.
 use crate::encoder::{self, MfGpu, ReplaySnapshot};
+use crate::notify::{SaveNotifier, SaveOutcome};
 use encore_common::ipc::{RecorderState, RecorderStatus};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,8 +21,13 @@ pub struct SaveWorker {
 }
 
 impl SaveWorker {
-    pub fn new(gpu: Arc<MfGpu>, game: Option<String>, status: Arc<Mutex<RecorderStatus>>) -> Self {
-        Self::with_executor(status, move |snapshot, output| {
+    pub fn new(
+        gpu: Arc<MfGpu>,
+        game: Option<String>,
+        status: Arc<Mutex<RecorderStatus>>,
+        notifier: SaveNotifier,
+    ) -> Self {
+        Self::with_executor(status, notifier, move |snapshot, output| {
             let _gpu_lifetime = &gpu;
             crate::clip::save_replay(snapshot, output, game.as_deref())
         })
@@ -29,6 +35,7 @@ impl SaveWorker {
 
     fn with_executor(
         status: Arc<Mutex<RecorderStatus>>,
+        notifier: SaveNotifier,
         execute: impl Fn(ReplaySnapshot, &Path) -> Result<(), String> + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<SaveJob>(1);
@@ -40,21 +47,28 @@ impl SaveWorker {
             while let Ok(job) = receiver.recv() {
                 let result = execute(job.snapshot, &job.output);
                 thread_pending.fetch_sub(1, Ordering::AcqRel);
-                let mut status = thread_status.lock().unwrap();
-                match result {
-                    Ok(()) => {
-                        println!("Saved RAM replay: {}", job.output.display());
-                        status.last_clip = Some(job.output.to_string_lossy().into_owned());
-                        status.error = None;
+                let outcome = {
+                    let mut status = thread_status.lock().unwrap();
+                    let outcome = match result {
+                        Ok(()) => {
+                            println!("Saved RAM replay: {}", job.output.display());
+                            status.last_clip = Some(job.output.to_string_lossy().into_owned());
+                            status.error = None;
+                            SaveOutcome::ClipSaved(job.output.clone())
+                        }
+                        Err(error) => {
+                            eprintln!("Saving RAM replay failed: {error}");
+                            status.error = Some(error.clone());
+                            SaveOutcome::ClipFailed(error)
+                        }
+                    };
+                    if thread_pending.load(Ordering::Acquire) == 0 {
+                        status.state = if status.target.is_some() { RecorderState::Recording } else { RecorderState::Idle };
                     }
-                    Err(error) => {
-                        eprintln!("Saving RAM replay failed: {error}");
-                        status.error = Some(error);
-                    }
-                }
-                if thread_pending.load(Ordering::Acquire) == 0 {
-                    status.state = if status.target.is_some() { RecorderState::Recording } else { RecorderState::Idle };
-                }
+                    outcome
+                };
+                // Announce only after the status is consistent for readers.
+                notifier(outcome);
             }
         });
         Self { sender: Some(sender), pending, status, thread: Some(thread) }
@@ -127,7 +141,12 @@ mod tests {
         }));
         let (started_tx, started_rx) = mpsc::channel();
         let (permit_tx, permit_rx) = mpsc::channel();
-        let worker = SaveWorker::with_executor(status.clone(), move |_, _| {
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let recorded = outcomes.clone();
+        let notifier: SaveNotifier = Arc::new(move |outcome| {
+            recorded.lock().unwrap().push(outcome);
+        });
+        let worker = SaveWorker::with_executor(status.clone(), notifier, move |_, _| {
             started_tx.send(()).unwrap();
             permit_rx.recv_timeout(Duration::from_secs(3)).map_err(|e| e.to_string())
         });
@@ -148,5 +167,13 @@ mod tests {
         assert_eq!(status.last_clip.as_deref(), Some("second.mp4"));
         assert_eq!(status.state, RecorderState::Recording);
         assert!(status.error.is_none());
+        assert_eq!(
+            *outcomes.lock().unwrap(),
+            vec![
+                SaveOutcome::ClipSaved(PathBuf::from("first.mp4")),
+                SaveOutcome::ClipSaved(PathBuf::from("second.mp4")),
+            ],
+            "every finished save announces its outcome in order"
+        );
     }
 }

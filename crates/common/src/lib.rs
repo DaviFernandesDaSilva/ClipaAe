@@ -88,6 +88,8 @@ pub struct Config {
     pub mic_device: Option<String>,
     /// Whether the recorder starts automatically at login (legacy field name).
     pub start_with_windows: bool,
+    /// Show a system notification when a clip or recording finishes saving.
+    pub notify_on_clip_saved: bool,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -114,6 +116,7 @@ impl Default for Config {
             chat_device: None,
             mic_device: Some("default".into()),
             start_with_windows: false,
+            notify_on_clip_saved: true,
             clips_dir: videos.join("Encore"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -549,6 +552,16 @@ mod tests {
         assert_eq!(c.audio_mode, AudioMode::Devices);
         assert!(c.game_audio_enabled);
         assert!(c.chat_application.is_none());
+    }
+
+    #[test]
+    fn clip_saved_notifications_default_on_for_legacy_configs() {
+        // Settings files written before the toggle existed must keep notifying.
+        let c: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
+        assert!(c.notify_on_clip_saved);
+        let off: Config =
+            serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
+        assert!(!off.notify_on_clip_saved);
     }
 
     #[test]

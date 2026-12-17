@@ -55,6 +55,21 @@ allow its background item in System Settings if macOS requests approval. Screen,
 audio and microphone permissions still need to be granted. Login/menu-bar behavior
 requires a real Mac login test; Windows tests only verify the generated plist content.
 
+### Save notifications
+
+The **Notify when a clip is saved** setting (on by default) announces each
+finished clip or recording save, including failures, so saving a replay from
+inside a game does not require opening the library to confirm it worked. The
+recorder announces saves because it owns save completion and keeps running
+while the library is closed.
+
+Windows announces from the recorder's tray icon (`NIF_INFO` balloon, rendered
+as a toast and kept in the notification center, with quiet-time rules
+respected); clicking the announcement opens the clips folder. A hidden tray
+icon announces nothing. macOS and Linux report no notification capability yet
+(`clip_notifications` is false), so the setting stays hidden there until each
+platform gains a notification backend under the recorder's own identity.
+
 ## Build a preview
 
 Common prerequisites: Rust, Node.js, npm, and FFmpeg with H.264/AAC support and the `libx264` encoder. Native packages and GUI playback still need to be built and exercised on their target systems; a cross-target `cargo check` of shared crates is not a complete application test.

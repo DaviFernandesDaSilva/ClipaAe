@@ -10,6 +10,7 @@ use encore_common::Config;
 
 use crate::clock;
 use crate::encoder::{Err, MfGpu, SampleWriter};
+use crate::notify::{SaveNotifier, SaveOutcome};
 use crate::recorder::{self, CaptureControl, CaptureTarget};
 use crate::target;
 
@@ -45,18 +46,21 @@ pub(crate) struct ScreenSession {
     clock: Arc<Mutex<RecordingClock>>,
     meter_until: Arc<AtomicI64>,
     on_change: Arc<dyn Fn() + Send + Sync>,
+    notifier: SaveNotifier,
 }
 
 impl ScreenSession {
     pub(crate) fn new(
         status: Arc<Mutex<RecorderStatus>>,
         on_change: Arc<dyn Fn() + Send + Sync>,
+        notifier: SaveNotifier,
     ) -> Self {
         Self {
             status,
             clock: Arc::new(Mutex::new(RecordingClock::default())),
             meter_until: Arc::new(AtomicI64::new(0)),
             on_change,
+            notifier,
         }
     }
 
@@ -89,22 +93,27 @@ impl ScreenSession {
         recording.state = ScreenRecordingState::Idle;
         recording.target = None;
         recording.capture_method = None;
-        match result {
+        let outcome = match result {
             Ok(Some(saved)) => {
                 println!("Saved screen recording: {}", saved.path.display());
                 recording.last_file = Some(saved.path.to_string_lossy().into_owned());
                 recording.error = saved
                     .interruption
                     .map(|error| format!("{error}. The recording was saved up to that point."));
+                Some(SaveOutcome::RecordingSaved(saved.path))
             }
-            Ok(None) => {}
+            Ok(None) => None,
             Err(error) => {
                 eprintln!("Screen recording: {error}");
                 recording.error = Some(error.to_string());
+                Some(SaveOutcome::RecordingFailed(error.to_string()))
             }
-        }
+        };
         drop(status);
         (self.on_change)();
+        if let Some(outcome) = outcome {
+            (self.notifier)(outcome);
+        }
     }
 }
 

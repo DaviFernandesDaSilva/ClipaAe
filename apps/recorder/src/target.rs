@@ -15,6 +15,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindow, IsIconic, GW_OWNER};
 
 use crate::encoder::Err;
+use crate::notify::SaveNotifier;
 use crate::procs;
 use crate::recorder::{self, CaptureControl, CaptureTarget};
 
@@ -130,12 +131,14 @@ fn start_session(
     cfg: &Config,
     save: Arc<AtomicBool>,
     status: Arc<Mutex<RecorderStatus>>,
+    notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
     let game_name = selected.game_window.map(|_| pretty_game_name(&selected.name));
-    recorder::start(selected.target, game_name, cfg, save, status)
+    recorder::start(selected.target, game_name, cfg, save, status, notifier)
 }
 
 /// Polls every 2 s, reacting immediately to `reload` / `stop`, and keeps tray/IPC status updated.
+#[allow(clippy::too_many_arguments)]
 pub fn supervise(
     cfg: Arc<Mutex<Config>>,
     save: Arc<AtomicBool>,
@@ -144,6 +147,7 @@ pub fn supervise(
     status: Arc<Mutex<RecorderStatus>>,
     hotkey_error: Arc<Mutex<Option<String>>>,
     on_status_change: Arc<dyn Fn() + Send + Sync>,
+    notifier: SaveNotifier,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
@@ -184,7 +188,7 @@ pub fn supervise(
                         st.error = if enabled { hotkey_error.lock().unwrap().clone() } else { None };
                     }
                     on_status_change();
-                    match start_session(selected, &cfg_snap, save.clone(), status.clone()) {
+                    match start_session(selected, &cfg_snap, save.clone(), status.clone(), notifier.clone()) {
                         Ok(ctl) => current = Some((t, selected.game_window, ctl)),
                         Err(e) => {
                             eprintln!("could not start capture: {e}");

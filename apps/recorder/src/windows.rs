@@ -11,6 +11,8 @@ pub(crate) mod diagnostics;
 pub(crate) mod encoder;
 #[path = "ipc.rs"]
 pub(crate) mod ipc;
+#[path = "notify.rs"]
+pub(crate) mod notify;
 #[path = "packet_sink.rs"]
 pub(crate) mod packet_sink;
 #[path = "procs.rs"]
@@ -35,6 +37,7 @@ pub(crate) mod application_audio_test;
 #[path = "tray.rs"]
 pub(crate) mod tray;
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -57,6 +60,7 @@ const WM_UPDATE_TRAY: u32 = WM_APP + 20;
 const WM_TRAY_CMD: u32 = WM_APP + 21;
 const WM_TRAY_EVENT: u32 = WM_APP + 22;
 const WM_RESTORE_TRAY: u32 = WM_APP + 23;
+const WM_SAVE_OUTCOME: u32 = WM_APP + 24;
 
 fn taskbar_created_message() -> u32 {
     static MESSAGE: OnceLock<u32> = OnceLock::new();
@@ -295,6 +299,19 @@ pub fn main() {
     let on_status_change = Arc::new(move || unsafe {
         let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_UPDATE_TRAY, WPARAM(0), LPARAM(0));
     });
+    // Save workers report finished saves here; the message loop announces them
+    // from the tray so capture threads never touch the shell directly.
+    let save_outcomes: Arc<Mutex<VecDeque<notify::SaveOutcome>>> =
+        Arc::new(Mutex::new(VecDeque::new()));
+    let save_notifier: notify::SaveNotifier = {
+        let outcomes = save_outcomes.clone();
+        Arc::new(move |outcome| {
+            outcomes.lock().unwrap().push_back(outcome);
+            unsafe {
+                let _ = PostMessageW(Some(HWND(hwnd_raw as *mut _)), WM_SAVE_OUTCOME, WPARAM(0), LPARAM(0));
+            }
+        })
+    };
     let supervisor = target::supervise(
         cfg_shared.clone(),
         save.clone(),
@@ -303,9 +320,14 @@ pub fn main() {
         status.clone(),
         hotkey_error.clone(),
         on_status_change.clone(),
+        save_notifier.clone(),
     );
 
-    let screen = screen_recording::ScreenSession::new(status.clone(), on_status_change.clone());
+    let screen = screen_recording::ScreenSession::new(
+        status.clone(),
+        on_status_change.clone(),
+        save_notifier,
+    );
     let ipc_shared = Arc::new(ipc::IpcShared {
         status: status.clone(),
         control_ack: Mutex::new(None),
@@ -367,6 +389,21 @@ pub fn main() {
                     }
                 }
                 WM_UPDATE_TRAY => {
+                    let (tip, badge) = {
+                        let st = status.lock().unwrap();
+                        (format_status_text(&st).0, badge_for_status(&st))
+                    };
+                    tray_icon.set_state(&tip, badge);
+                }
+                WM_SAVE_OUTCOME => {
+                    let outcomes: Vec<_> =
+                        save_outcomes.lock().unwrap().drain(..).collect();
+                    if cfg_shared.lock().unwrap().notify_on_clip_saved {
+                        for outcome in &outcomes {
+                            let (title, body) = notify::notification_text(outcome);
+                            tray_icon.show_notification(&title, &body);
+                        }
+                    }
                     let (tip, badge) = {
                         let st = status.lock().unwrap();
                         (format_status_text(&st).0, badge_for_status(&st))

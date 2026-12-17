@@ -1213,6 +1213,34 @@ export function SettingsModal({
               </section>
             )}
 
+            {platform.clip_notifications && (
+              <section className="settings-section">
+                <h3>Notifications</h3>
+                <div className="toggle-row">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>Notify when a clip is saved</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      Shows a Windows notification after each clip or recording is saved
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-btn ${draft.notify_on_clip_saved ? 'on' : ''}`}
+                    onClick={() =>
+                      updateDraft((d) => ({
+                        ...d,
+                        notify_on_clip_saved: !d.notify_on_clip_saved,
+                      }))
+                    }
+                    aria-pressed={draft.notify_on_clip_saved}
+                    aria-label="Notify when a clip is saved"
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+              </section>
+            )}
+
             {platform.os === 'macos' && platform.recording && currentTab === 'general' && <PermissionSettings />}
             <UpdateSettings updater={updater} />
           </div>

@@ -28,6 +28,7 @@ export interface Config {
   chat_device: string | null;
   mic_device: string | null;
   start_with_windows: boolean;
+  notify_on_clip_saved: boolean;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;
