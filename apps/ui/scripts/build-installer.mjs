@@ -1,4 +1,17 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+
+// TAURI_SIGNING_PRIVATE_KEY must hold the key *contents*. If it points at
+// an existing file (a common .env mistake), read the file so the updater
+// artifacts actually get signed instead of silently skipped.
+if (
+  process.env.TAURI_SIGNING_PRIVATE_KEY &&
+  existsSync(process.env.TAURI_SIGNING_PRIVATE_KEY)
+) {
+  process.env.TAURI_SIGNING_PRIVATE_KEY = readFileSync(
+    process.env.TAURI_SIGNING_PRIVATE_KEY,
+    'utf8',
+  );
+}
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
