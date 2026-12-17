@@ -1093,7 +1093,7 @@ export function SettingsModal({
                     onChange={(mode) => updateDraft((d) => ({ ...d, mode }))}
                   />
                   <p id="capture-mode-help" className="capture-mode-help">
-                    {platform.portal_capture ? 'Choose a window in the system sharing dialog. Encore keeps recording that window when you switch apps. Your desktop controls which windows can be shared.' : draft.mode === 'GameDetection'
+                    {platform.portal_capture ? 'Choose a window in the system sharing dialog. ClipaAe keeps recording that window when you switch apps. Your desktop controls which windows can be shared.' : draft.mode === 'GameDetection'
                       ? 'Captures only the game window when you switch apps. Minimizing pauses the clipper. Restore the game to start a new replay history.'
                       : platform.os === 'windows'
                         ? 'Records everything visible on your primary display, including other apps and notifications. Switching apps keeps the replay history.'
@@ -1251,11 +1251,11 @@ export function SettingsModal({
                         void previewClipSound(sound).catch(() => {});
                       }}
                     >
-                      <option value="default">Default</option>
-                      <option value="button">Button click</option>
-                      <option value="confirmation">Confirmation tone</option>
-                      <option value="tone11">Sound 11</option>
-                      <option value="tone33">Sound 33</option>
+                      <option value="classic">Classic</option>
+                      <option value="click">Click</option>
+                      <option value="chime">Chime</option>
+                      <option value="bell">Bell</option>
+                      <option value="deep">Deep</option>
                       <option value="none">None</option>
                     </select>
                     <button

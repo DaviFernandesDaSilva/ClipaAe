@@ -1,5 +1,5 @@
 [package]
-name = "encore-recorder"
+name = "clipaae-recorder"
 edition.workspace = true
 version.workspace = true
 authors.workspace = true
@@ -13,8 +13,8 @@ FileDescription = "Encore Background Game & Audio Replay Recorder"
 ProductName = "Encore"
 CompanyName = "Encore"
 LegalCopyright = "Copyright (C) 2026 Encore Contributors (GPL-3.0)"
-OriginalFilename = "encore-recorder.exe"
-InternalName = "encore-recorder"
+OriginalFilename = "clipaae-recorder.exe"
+InternalName = "clipaae-recorder"
 
 [dependencies]
 encore-common = { path = "../../crates/common" }

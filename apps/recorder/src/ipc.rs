@@ -130,7 +130,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         let config = shared.config.lock().unwrap().clone();
                         let mut screen = shared.screen.lock().unwrap();
                         if stop.load(Ordering::Relaxed) {
-                            IpcResponse::Err("Encore is shutting down".into())
+                            IpcResponse::Err("ClipaAe is shutting down".into())
                         } else {
                             match screen.start(&config) {
                                 Ok(()) => IpcResponse::Ok,

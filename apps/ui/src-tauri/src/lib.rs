@@ -1,4 +1,4 @@
-//! Tauri backend exposing Encore recorder IPC, config/autostart, clip library, waveforms, and editor commands.
+//! Tauri backend exposing ClipaAe recorder IPC, config/autostart, clip library, waveforms, and editor commands.
 mod tray;
 mod lifecycle;
 #[cfg(target_os = "linux")]
@@ -159,7 +159,7 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
         return Ok(());
     }
     let exe = find_recorder_exe(res_dir)
-        .ok_or_else(|| "Could not find the Encore recorder helper".to_string())?;
+        .ok_or_else(|| "Could not find the ClipaAe recorder helper".to_string())?;
     let log_path = Config::dir().join("recorder.log");
     let _ = std::fs::create_dir_all(Config::dir());
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)
@@ -183,7 +183,7 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
                 use std::io::Write;
                 let exit = child.wait();
                 if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
-                    let _ = writeln!(log, "Encore recorder process ended: {exit:?}");
+                    let _ = writeln!(log, "ClipaAe recorder process ended: {exit:?}");
                 }
             });
             return Ok(());
@@ -390,7 +390,7 @@ async fn save_config(app: AppHandle, cfg: Config) -> Result<(), String> {
             let exe = match target_exe.as_deref() {
                 Some(exe) => exe,
                 None if !cfg.start_with_windows => Path::new(""),
-                None => return Err("Could not find the Encore recorder helper for login startup".into()),
+                None => return Err("Could not find the ClipaAe recorder helper for login startup".into()),
             };
             autostart::set_autostart(exe, cfg.start_with_windows)
                 .map_err(|e| format!("Failed updating startup setting: {e}"))?;
@@ -414,7 +414,7 @@ async fn save_config(app: AppHandle, cfg: Config) -> Result<(), String> {
 #[tauri::command]
 async fn pick_clips_folder(current: Option<String>) -> Option<String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let mut dlg = rfd::FileDialog::new().set_title("Select Encore Clips Folder");
+        let mut dlg = rfd::FileDialog::new().set_title("Select ClipaAe Clips Folder");
         if let Some(ref cur) = current {
             let p = Path::new(cur);
             if p.exists() {
@@ -612,7 +612,7 @@ async fn build_montage_cmd(
                 .collect::<Result<Vec<_>, _>>()?
         };
         let cfg = Config::load();
-        let stem = format!("Encore_Montage_{}", now_unix());
+        let stem = format!("ClipaAe_Montage_{}", now_unix());
         let dst = unique_output_path(&cfg.clips_dir, &stem, "");
         let ff = ffmpeg_path();
         build_montage(&ff, &inputs, &dst)?;
@@ -829,10 +829,8 @@ pub fn run() {
     let Some(_instance_guard) = tray::acquire_single_instance() else {
         return;
     };
-    let state = AppState::open().expect("failed to open Encore clip database");
+    let state = AppState::open().expect("failed to open ClipaAe clip database");
     let builder = tauri::Builder::default();
-    #[cfg(any(windows, target_os = "macos"))]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
         .manage(updater::UpdateState::default())
         .manage(state)
@@ -915,7 +913,7 @@ pub fn run() {
             reveal_in_explorer,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Encore application");
+        .expect("error while running ClipaAe application");
 }
 
 #[cfg(test)]

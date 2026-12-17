@@ -930,7 +930,7 @@ fn run_session(
                     if replay.saver.pending() >= 2 { return Err("Replay save queue is busy; wait for the current clips to finish".into()); }
                     let snapshot = writer.snapshot(std::time::Duration::from_secs(cfg.buffer_secs.max(1) as u64)).map_err(|e| e.to_string())?;
                     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-                    replay.saver.submit(snapshot, cfg.clips_dir.join(format!("Encore_{stamp}.mp4")))
+                    replay.saver.submit(snapshot, cfg.clips_dir.join(format!("ClipaAe_{stamp}.mp4")))
                 })();
                 if let Err(error) = result {
                     eprintln!("Replay save request: {error}");

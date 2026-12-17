@@ -27,7 +27,7 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
     let deadline = std::time::Instant::now() + Duration::from_secs(2);
     while std::time::Instant::now() < deadline {
         unsafe {
-            let handle = CreateMutexW(None, false, w!("Local\\EncoreUiSingleton")).ok()?;
+            let handle = CreateMutexW(None, false, w!("Local\\ClipaAeUiSingleton")).ok()?;
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 return Some(SingleInstanceGuard(handle));
             }
@@ -60,7 +60,7 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
             Err(error) => {
                 if ipc::send_ui_command("show").unwrap_or(false) { return None; }
                 if std::time::Instant::now() >= deadline {
-                    eprintln!("Could not acquire Encore library instance: {error}");
+                    eprintln!("Could not acquire ClipaAe library instance: {error}");
                     return None;
                 }
                 std::thread::sleep(Duration::from_millis(50));

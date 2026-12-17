@@ -25,11 +25,13 @@ import {
 } from '../api';
 import type { ClipRecord, SortOrder } from '../types';
 
-const SIDEBAR_MESSAGE_DISMISSED_KEY = 'encore.sidebarMessageDismissed';
+const SIDEBAR_MESSAGE_DISMISSED_KEY = 'clipaae.sidebarMessageDismissed';
+const LEGACY_SIDEBAR_MESSAGE_DISMISSED_KEY = 'encore.sidebarMessageDismissed';
 
 function isSidebarMessageDismissed(): boolean {
   try {
-    return localStorage.getItem(SIDEBAR_MESSAGE_DISMISSED_KEY) === 'true';
+    return (localStorage.getItem(SIDEBAR_MESSAGE_DISMISSED_KEY)
+      ?? localStorage.getItem(LEGACY_SIDEBAR_MESSAGE_DISMISSED_KEY)) === 'true';
   } catch {
     return false;
   }

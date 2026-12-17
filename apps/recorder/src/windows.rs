@@ -1,4 +1,4 @@
-//! Encore headless recorder: multi-track WGC/MF capture, tray icon, named-pipe IPC, global save hotkey.
+//! ClipaAe headless recorder: multi-track WGC/MF capture, tray icon, named-pipe IPC, global save hotkey.
 #[path = "audio.rs"]
 pub(crate) mod audio;
 #[path = "clip.rs"]
@@ -105,15 +105,15 @@ fn format_status_text(st: &RecorderStatus) -> (String, String) {
         ScreenRecordingState::Idle => None,
     };
     if let Some(text) = screen_status {
-        return (format!("Encore - {text}"), format!("Status: {text}"));
+        return (format!("ClipaAe - {text}"), format!("Status: {text}"));
     }
     if st.clipper_enabled == Some(false) {
-        return ("Encore - Clipper off".into(), "Status: Clipper off".into());
+        return ("ClipaAe - Clipper off".into(), "Status: Clipper off".into());
     }
     let tip = match st.state {
-        RecorderState::Idle => format!("Encore - Ready ({:?})", st.mode),
-        RecorderState::Recording => format!("Encore - Recording {}", st.target.as_deref().unwrap_or("")),
-        RecorderState::Saving => "Encore - Saving clip...".into(),
+        RecorderState::Idle => format!("ClipaAe - Ready ({:?})", st.mode),
+        RecorderState::Recording => format!("ClipaAe - Recording {}", st.target.as_deref().unwrap_or("")),
+        RecorderState::Saving => "ClipaAe - Saving clip...".into(),
     };
     let menu = match st.state {
         RecorderState::Idle => "Status: Ready to capture".into(),
@@ -165,7 +165,7 @@ fn create_message_window() -> HWND {
     unsafe {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(msg_wnd_proc),
-            lpszClassName: w!("EncoreRecorderMsgWin"),
+            lpszClassName: w!("ClipaAeRecorderMsgWin"),
             ..Default::default()
         };
         RegisterClassW(&wc);
@@ -173,8 +173,8 @@ fn create_message_window() -> HWND {
         // invisible top-level tool window instead (no taskbar or Alt+Tab entry).
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
-            w!("EncoreRecorderMsgWin"),
-            w!("EncoreRecorder"),
+            w!("ClipaAeRecorderMsgWin"),
+            w!("ClipaAeRecorder"),
             WS_POPUP,
             0,
             0,
@@ -234,9 +234,9 @@ pub fn main() {
 
     // Single-instance lock so two recorders don't fight over the hotkey and IPC pipe.
     let _singleton = unsafe {
-        let h = CreateMutexW(None, false, w!("Local\\EncoreRecorderSingleton")).ok();
+        let h = CreateMutexW(None, false, w!("Local\\ClipaAeRecorderSingleton")).ok();
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            eprintln!("Encore recorder is already running.");
+            eprintln!("ClipaAe recorder is already running.");
             return;
         }
         h
@@ -246,7 +246,7 @@ pub fn main() {
     apply_cli_overrides(&mut initial_cfg, &args);
     let res_label = if initial_cfg.height == 0 { "native".to_string() } else { format!("{}p", initial_cfg.height) };
     println!(
-        "Encore recorder - mode {:?}, hotkey {}, clip length {}s, {}, {} fps",
+        "ClipaAe recorder - mode {:?}, hotkey {}, clip length {}s, {}, {} fps",
         initial_cfg.mode, initial_cfg.hotkey, initial_cfg.buffer_secs, res_label, initial_cfg.fps
     );
 

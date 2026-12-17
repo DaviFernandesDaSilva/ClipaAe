@@ -1,5 +1,5 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
-    encore_ui_lib::run();
+    clipaae_ui_lib::run();
 }

@@ -13,9 +13,9 @@ import type { MacosPermissions, PermissionKind, PermissionState } from '../types
 // contains the recorder, but Input Monitoring under the recorder bundle itself.
 // Naming the right entry matters: switching on the other one changes nothing.
 const ITEMS: { kind: PermissionKind; label: string; detail: string; listedAs: string }[] = [
-  { kind: 'screen', label: 'Screen & System Audio Recording', detail: 'Captures the game window, plus game and chat audio.', listedAs: 'Encore' },
-  { kind: 'microphone', label: 'Microphone', detail: 'Records your voice as its own track.', listedAs: 'Encore' },
-  { kind: 'input_monitoring', label: 'Input Monitoring', detail: 'Lets the save shortcut work while a game is focused.', listedAs: 'Encore Recorder' },
+  { kind: 'screen', label: 'Screen & System Audio Recording', detail: 'Captures the game window, plus game and chat audio.', listedAs: 'ClipaAe' },
+  { kind: 'microphone', label: 'Microphone', detail: 'Records your voice as its own track.', listedAs: 'ClipaAe' },
+  { kind: 'input_monitoring', label: 'Input Monitoring', detail: 'Lets the save shortcut work while a game is focused.', listedAs: 'ClipaAe Recorder' },
 ];
 
 const STATE_LABEL: Record<PermissionState, string> = {
@@ -148,7 +148,7 @@ export function PermissionSettings() {
 
       {permissions.running && permissions.independent === false && (
         <div className="permission-notice" role="status">
-          <span>This recorder was started by an older Encore, so macOS may file permissions under “Encore”. Restart it to keep them in one place.</span>
+          <span>This recorder was started by an older ClipaAe, so macOS may file permissions under “ClipaAe”. Restart it to keep them in one place.</span>
           <button type="button" className="btn-secondary" disabled={!!working}
             onClick={() => void run('restart', restartRecorder)}>
             {working === 'restart' ? 'Restarting…' : 'Restart recorder'}
@@ -165,7 +165,7 @@ export function PermissionSettings() {
 
       <div className="permission-reset">
         <span className="capture-mode-help">
-          Permission switch missing or stuck? Reset clears every Encore entry, including ones left by older builds,
+          Permission switch missing or stuck? Reset clears every ClipaAe entry, including ones left by older builds,
           and restarts the recorder so macOS asks again.
         </span>
         {confirmReset ? (

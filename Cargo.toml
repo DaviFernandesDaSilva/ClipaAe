@@ -4,7 +4,7 @@ members = ["crates/common", "crates/encode", "crates/clipstore", "crates/editor"
 
 [workspace.package]
 edition = "2021"
-version = "0.8.0"
+version = "0.1.0"
 authors = ["Encore Contributors"]
 license = "GPL-3.0-only"
 homepage = "https://github.com/yancelic/Encore"

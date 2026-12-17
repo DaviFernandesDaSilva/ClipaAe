@@ -8,14 +8,14 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
   const platform = usePlatform();
   if (!platform.updates) return <section className="settings-section">
     <h3>App updates</h3>
-    <p className="capture-mode-help">Encore {version} · Update this preview through the download page or your package manager.</p>
+    <p className="capture-mode-help">ClipaAe {version} · Update this preview through the download page or your package manager.</p>
   </section>;
   return (
     <section className="settings-section update-settings" aria-labelledby="updates-heading">
       <div className="update-row">
         <div>
           <h3 id="updates-heading">App updates</h3>
-          <p className="capture-mode-help">Encore {version} · Checks when you open the library.</p>
+          <p className="capture-mode-help">ClipaAe {version} · Checks when you open the library.</p>
         </div>
         <button type="button" className="btn-secondary" disabled={updater.phase === 'checking' || updater.busy}
           onClick={() => void updater.check()}>
@@ -26,7 +26,7 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
         {updater.phase === 'upToDate' && <p className="capture-mode-help">You’re up to date.</p>}
         {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         {updater.update && <button type="button" className="btn-ghost" onClick={updater.review}>
-          Review Encore {updater.update.version}
+          Review ClipaAe {updater.update.version}
         </button>}
       </div>
     </section>
@@ -38,7 +38,7 @@ export function UpdateNotice({ updater }: { updater: Updater }) {
   return (
     <aside className="update-notice" aria-label="App update available">
       <ArrowDownToLine size={16} aria-hidden="true" />
-      <p>Encore {updater.update.version} is available.</p>
+      <p>ClipaAe {updater.update.version} is available.</p>
       <button type="button" className="btn-secondary" onClick={updater.review}>Review update</button>
       <button type="button" className="btn-ghost" onClick={updater.dismiss}>Later</button>
     </aside>
@@ -53,7 +53,7 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
     <Modal titleId="update-title" busy={updater.busy} onClose={updater.close}>
       <div className="modal-header">
         <div>
-          <h2 id="update-title">Encore {updater.update.version}</h2>
+          <h2 id="update-title">ClipaAe {updater.update.version}</h2>
           <p className="modal-subtitle">Ready when you are.</p>
         </div>
         <button type="button" className="btn-icon" aria-label="Close update" disabled={updater.busy} onClick={updater.close}>
@@ -62,7 +62,7 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
       </div>
       <div className="modal-body update-body">
         {updater.update.notes && <div className="update-notes">{updater.update.notes}</div>}
-        <p>Encore will download the update, finish accepted saves and exports, then restart.
+        <p>ClipaAe will download the update, finish accepted saves and exports, then restart.
           Recording pauses during installation and resumes if it was running.
           Your saved clips and settings stay in place.</p>
         <p>Save any settings you have changed and any replay you want to keep before continuing.
@@ -72,8 +72,8 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
             <p>Downloading update{percent === undefined ? '…' : ` · ${percent}%`}</p>
             <progress aria-label="Update download" max={100} value={percent} />
           </>}
-          {updater.phase === 'preparing' && <p>Finishing saves and exports. Please keep Encore open…</p>}
-          {updater.phase === 'installing' && <p>Starting the installer. Encore will reopen after the update…</p>}
+          {updater.phase === 'preparing' && <p>Finishing saves and exports. Please keep ClipaAe open…</p>}
+          {updater.phase === 'installing' && <p>Starting the installer. ClipaAe will reopen after the update…</p>}
           {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         </div>
       </div>

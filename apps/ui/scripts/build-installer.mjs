@@ -31,7 +31,7 @@ function run(command, args, cwd) {
 
 run(
   'cargo',
-  ['build', '--locked', '--release', '--bin', 'encore-recorder'],
+  ['build', '--locked', '--release', '--bin', 'clipaae-recorder'],
   root,
 );
 run(

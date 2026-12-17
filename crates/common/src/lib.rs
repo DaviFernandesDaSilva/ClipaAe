@@ -1,4 +1,4 @@
-//! Shared configuration, IPC types, and platform services for Encore.
+//! Shared configuration, IPC types, and platform services for ClipaAe.
 #[cfg(windows)]
 #[path = "platform/windows/autostart.rs"]
 pub mod autostart;
@@ -52,11 +52,16 @@ pub enum AudioMode {
 #[serde(rename_all = "snake_case")]
 pub enum ClipSound {
     #[default]
-    Default,
-    Button,
-    Confirmation,
-    Tone11,
-    Tone33,
+    #[serde(alias = "default")]
+    Classic,
+    #[serde(alias = "button")]
+    Click,
+    #[serde(alias = "confirmation")]
+    Chime,
+    #[serde(alias = "tone11")]
+    Bell,
+    #[serde(alias = "tone33")]
+    Deep,
     None,
 }
 
@@ -133,8 +138,8 @@ impl Default for Config {
             mic_device: Some("default".into()),
             start_with_windows: false,
             notify_on_clip_saved: true,
-            clip_sound: ClipSound::Default,
-            clips_dir: videos.join("Encore"),
+            clip_sound: ClipSound::Classic,
+            clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             recording: RecordingProfile::default(),
         }
@@ -221,7 +226,7 @@ impl Config {
         if self.audio_mode == AudioMode::Applications {
             if !processes::application_loopback_supported() {
                 return Err(if cfg!(windows) { "Application audio requires Windows build 20348 or later. Select Devices instead." }
-                    else { "The native application audio runtime is missing. Reinstall Encore or select Devices." }.into());
+                    else { "The native application audio runtime is missing. Reinstall ClipaAe or select Devices." }.into());
             }
             if self.chat_application.as_deref().is_some_and(|exe| !processes::valid_executable(exe)) {
                 return Err("Select a chat executable filename such as Chat.exe, not a window title or file path.".into());
@@ -576,7 +581,10 @@ mod tests {
         // Settings files written before the toggle existed must keep notifying.
         let c: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
         assert!(c.notify_on_clip_saved);
-        assert_eq!(c.clip_sound, ClipSound::Default);
+        assert_eq!(c.clip_sound, ClipSound::Classic);
+        let legacy: Config =
+            serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"tone11"}"#).unwrap();
+        assert_eq!(legacy.clip_sound, ClipSound::Bell);
         let silent: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"none"}"#).unwrap();
         assert_eq!(silent.clip_sound, ClipSound::None);

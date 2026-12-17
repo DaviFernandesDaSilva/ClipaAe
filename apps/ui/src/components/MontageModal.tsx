@@ -19,7 +19,7 @@ export function MontageModal({
 }: MontageModalProps) {
   const [items, setItems] = useState<ClipRecord[]>(initialClips);
   const [title, setTitle] = useState(
-    `${initialClips[0]?.game ?? 'Encore'} Highlight Montage`,
+    `${initialClips[0]?.game ?? 'ClipaAe'} Highlight Montage`,
   );
 
   const totalMs = useMemo(

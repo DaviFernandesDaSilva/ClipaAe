@@ -65,7 +65,7 @@ impl Lifecycle {
     pub fn begin_task(self: &Arc<Self>) -> Result<TaskGuard, String> {
         let mut state = self.state.lock().unwrap();
         if state.closing.is_some() || state.exiting || state.updating {
-            return Err("Encore is preparing to close or update".into());
+            return Err("ClipaAe is preparing to close or update".into());
         }
         state.tasks += 1;
         Ok(TaskGuard(self.clone()))
@@ -74,7 +74,7 @@ impl Lifecycle {
     pub fn begin_update(self: &Arc<Self>) -> Result<UpdateGuard, String> {
         let mut state = self.state.lock().unwrap();
         if state.closing.is_some() || state.exiting || state.updating {
-            return Err("Encore is closing or already updating. Try again shortly.".into());
+            return Err("ClipaAe is closing or already updating. Try again shortly.".into());
         }
         state.updating = true;
         Ok(UpdateGuard(self.clone()))
@@ -83,7 +83,7 @@ impl Lifecycle {
     pub fn ensure_available(&self) -> Result<(), String> {
         let state = self.state.lock().unwrap();
         if state.updating || state.exiting || state.closing.is_some() {
-            Err("Encore is preparing to close or update".into())
+            Err("ClipaAe is preparing to close or update".into())
         } else {
             Ok(())
         }
@@ -92,7 +92,7 @@ impl Lifecycle {
     pub fn begin_export(self: &Arc<Self>) -> Result<ExportGuard, String> {
         let mut state = self.state.lock().unwrap();
         if state.closing.is_some() || state.exiting || state.updating {
-            return Err("Encore library is closing".into());
+            return Err("ClipaAe library is closing".into());
         }
         state.exports += 1;
         Ok(ExportGuard(self.clone()))

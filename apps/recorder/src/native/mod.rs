@@ -100,7 +100,7 @@ impl Saves {
             .duration_since(UNIX_EPOCH)
             .map_err(|e| e.to_string())?
             .as_nanos();
-        let path = config.clips_dir.join(format!("Encore_{stem}_{time}.mp4"));
+        let path = config.clips_dir.join(format!("ClipaAe_{stem}_{time}.mp4"));
         self.pending.fetch_add(1, Ordering::AcqRel);
         if self
             .sender
@@ -286,7 +286,7 @@ fn handle_control(
                 Ok(IpcResponse::Ok)
             }
             IpcRequest::Shutdown => {
-                eprintln!("Encore recorder: stopping because an IPC Shutdown request was received");
+                eprintln!("ClipaAe recorder: stopping because an IPC Shutdown request was received");
                 stop.store(true, Ordering::Release);
                 Ok(IpcResponse::Ok)
             }
@@ -336,9 +336,9 @@ fn run() -> Result<(), String> {
         screen_recording: Default::default(),
     }));
     let server = Arc::new(ipc::LocalServer::bind(ipc::PIPE_NAME)?);
-    eprintln!("Encore recorder: initializing native runtime at {}", runtime.display());
+    eprintln!("ClipaAe recorder: initializing native runtime at {}", runtime.display());
     let mut engine = ffi::Engine::open(api.clone(), &runtime, replay.clone())?;
-    eprintln!("Encore recorder: applying capture settings");
+    eprintln!("ClipaAe recorder: applying capture settings");
     let answer = engine.request(&configuration(&config)?)?;
     if let Some(error) = answer["error"].as_str().filter(|error| !error.is_empty()) {
         return Err(error.into());
@@ -361,7 +361,7 @@ fn run() -> Result<(), String> {
         libc::signal(libc::SIGTERM, terminate as *const () as libc::sighandler_t);
         libc::signal(libc::SIGINT, terminate as *const () as libc::sighandler_t);
     }
-    eprintln!("Encore recorder: background service ready (pid {})", std::process::id());
+    eprintln!("ClipaAe recorder: background service ready (pid {})", std::process::id());
     while !stop.load(Ordering::Acquire) && TERMINATE.load(Ordering::Acquire) == 0 {
         while let Ok(control) = receiver.try_recv() {
             handle_control(
@@ -380,7 +380,7 @@ fn run() -> Result<(), String> {
             match engine.request(&json!({"action":"status"})) {
                 Ok(native) => {
                     if native["quit_requested"].as_bool().unwrap_or(false) {
-                        eprintln!("Encore recorder: stopping because Quit Encore was selected in the native menu");
+                        eprintln!("ClipaAe recorder: stopping because Quit ClipaAe was selected in the native menu");
                         let _ = ipc::send_ui_command("quit");
                         stop.store(true, Ordering::Release);
                     }
@@ -445,7 +445,7 @@ fn run() -> Result<(), String> {
         thread::sleep(Duration::from_millis(10));
     }
     let signal = TERMINATE.load(Ordering::Acquire);
-    if signal != 0 { eprintln!("Encore recorder: stopping because signal {signal} was received"); }
+    if signal != 0 { eprintln!("ClipaAe recorder: stopping because signal {signal} was received"); }
     stop.store(true, Ordering::Release);
     // Drain accepted exports before releasing the IPC singleton or native library.
     drop(engine);
@@ -461,13 +461,13 @@ fn open_library() -> Result<(), String> {
     #[cfg(target_os = "macos")]
     for ancestor in executable.ancestors() {
         if ancestor.extension().is_some_and(|extension| extension == "app")
-            && ancestor.file_name().is_some_and(|name| name != "Encore Recorder.app") {
+            && ancestor.file_name().is_some_and(|name| name != "ClipaAe Recorder.app") {
             Command::new("open").arg("-a").arg(ancestor).spawn().map_err(|e| e.to_string())?;
             return Ok(());
         }
     }
     for ancestor in executable.ancestors().skip(1) {
-        for relative in ["encore-ui", "bin/encore-ui"] {
+        for relative in ["clipaae-ui", "bin/clipaae-ui"] {
             let candidate = ancestor.join(relative);
             if candidate.is_file() {
                 Command::new(candidate).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
@@ -476,7 +476,7 @@ fn open_library() -> Result<(), String> {
             }
         }
     }
-    Err("Encore library executable is missing; reinstall the application".into())
+    Err("ClipaAe library executable is missing; reinstall the application".into())
 }
 
 pub fn main() {
@@ -484,13 +484,13 @@ pub fn main() {
     let result = if arguments.get(1).map(String::as_str) == Some("--idle-self-test") {
         match arguments.get(2) {
             Some(directory) => idle_self_test(PathBuf::from(directory)),
-            None => Err("Usage: encore-recorder --idle-self-test OUTPUT_DIRECTORY".into()),
+            None => Err("Usage: clipaae-recorder --idle-self-test OUTPUT_DIRECTORY".into()),
         }
     } else if arguments.get(1).map(String::as_str) == Some("--autostart") {
         match arguments.get(2).map(String::as_str) {
             Some("yes") => background_permission(true),
             Some("no") => background_permission(false),
-            _ => Err("Usage: encore-recorder --autostart yes|no".into()),
+            _ => Err("Usage: clipaae-recorder --autostart yes|no".into()),
         }
     } else if arguments.get(1).map(String::as_str) == Some("--save") {
         match ipc::send_request(&IpcRequest::SaveClip) {
@@ -501,18 +501,18 @@ pub fn main() {
     } else if arguments.get(1).map(String::as_str) == Some("--query") {
         match arguments.get(2).map(String::as_str) {
             Some(action @ ("applications" | "audio_applications" | "audio_devices" | "diagnostics")) => query(action),
-            _ => Err("Usage: encore-recorder --query applications|audio_applications|audio_devices|diagnostics".into()),
+            _ => Err("Usage: clipaae-recorder --query applications|audio_applications|audio_devices|diagnostics".into()),
         }
     } else if matches!(arguments.get(1).map(String::as_str), Some("--self-test" | "--capture-self-test")) {
         match arguments.get(2) {
             Some(directory) => self_test(PathBuf::from(directory), arguments[1] == "--capture-self-test"),
-            None => Err("Usage: encore-recorder --self-test OUTPUT_DIRECTORY".into()),
+            None => Err("Usage: clipaae-recorder --self-test OUTPUT_DIRECTORY".into()),
         }
     } else {
         run()
     };
     if let Err(error) = result {
-        eprintln!("Encore recorder: {error}");
+        eprintln!("ClipaAe recorder: {error}");
         std::process::exit(1);
     }
 }
@@ -543,7 +543,7 @@ fn idle_self_test(directory: PathBuf) -> Result<(), String> {
     request["config"]["diagnostic_no_permission_prompts"] = json!(true);
     let answer = engine.request(&request)?;
     if let Some(error) = answer["error"].as_str().filter(|error| !error.is_empty()) { return Err(error.into()); }
-    eprintln!("Encore idle regression: configured; polling devices and background events");
+    eprintln!("ClipaAe idle regression: configured; polling devices and background events");
     let mut device_queries = 0;
     let started = Instant::now();
     let mut next_devices = started;
@@ -554,11 +554,11 @@ fn idle_self_test(directory: PathBuf) -> Result<(), String> {
         }
         engine.tick();
         if Instant::now() >= next_devices {
-            if device_queries == 0 { eprintln!("Encore idle regression: first audio device query"); }
+            if device_queries == 0 { eprintln!("ClipaAe idle regression: first audio device query"); }
             let devices = engine.request(&json!({"action":"audio_devices"}))?;
             if !devices["devices"].is_array() { return Err("Device discovery returned an invalid response".into()); }
             device_queries += 1;
-            if device_queries == 1 { eprintln!("Encore idle regression: first audio device query completed"); }
+            if device_queries == 1 { eprintln!("ClipaAe idle regression: first audio device query completed"); }
             next_devices = Instant::now() + Duration::from_millis(250);
         }
         let status = engine.request(&json!({"action":"status"}))?;
@@ -683,7 +683,7 @@ fn self_test(directory: PathBuf, desktop_window: bool) -> Result<(), String> {
                     packets,
                     formats,
                     path: output,
-                    game: "Encore diagnostics".into(),
+                    game: "ClipaAe diagnostics".into(),
                 },
             )
         }

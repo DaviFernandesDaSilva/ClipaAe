@@ -10,7 +10,7 @@ mod transport;
 mod transport;
 pub use transport::*;
 
-pub const PIPE_NAME: &str = r"\\.\pipe\EncoreRecorderIpc";
+pub const PIPE_NAME: &str = r"\\.\pipe\ClipaAeRecorderIpc";
 pub const UI_WAKE_PIPE: &str = r"\\.\pipe\EncoreUiWake";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

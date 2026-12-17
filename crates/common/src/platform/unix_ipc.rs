@@ -19,15 +19,15 @@ fn runtime_dir() -> Result<PathBuf, String> {
     if let Some(app_id) = std::env::var_os("FLATPAK_ID") {
         parent = parent.join("app").join(app_id);
     }
-    let directory = parent.join(format!("encore-{uid}"));
+    let directory = parent.join(format!("clipaae-{uid}"));
     match std::fs::DirBuilder::new().mode(0o700).create(&directory) {
         Ok(()) => (),
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
-        Err(e) => return Err(format!("Could not create Encore IPC directory: {e}")),
+        Err(e) => return Err(format!("Could not create ClipaAe IPC directory: {e}")),
     }
     let metadata = std::fs::symlink_metadata(&directory).map_err(|e| e.to_string())?;
     if !metadata.is_dir() || metadata.uid() != uid || metadata.mode() & 0o077 != 0 {
-        return Err("Encore IPC directory must be private and owned by this user".into());
+        return Err("ClipaAe IPC directory must be private and owned by this user".into());
     }
     Ok(directory)
 }
@@ -36,7 +36,7 @@ pub fn socket_path(name: &str) -> Result<PathBuf, String> {
     let file = match name {
         PIPE_NAME => "recorder.sock",
         UI_WAKE_PIPE => "library.sock",
-        _ => return Err("Unknown Encore IPC endpoint".into()),
+        _ => return Err("Unknown ClipaAe IPC endpoint".into()),
     };
     Ok(runtime_dir()?.join(file))
 }
@@ -166,7 +166,7 @@ impl LocalServer {
             .open(path.with_extension("lock"))
             .map_err(|e| e.to_string())?;
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return Err("Encore is already running".into());
+            return Err("ClipaAe is already running".into());
         }
         match std::fs::remove_file(&path) {
             Ok(()) => (),

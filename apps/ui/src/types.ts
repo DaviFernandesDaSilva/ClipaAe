@@ -35,7 +35,7 @@ export interface Config {
   recording?: RecordingProfile;
 }
 
-export type ClipSound = 'default' | 'button' | 'confirmation' | 'tone11' | 'tone33' | 'none';
+export type ClipSound = 'classic' | 'click' | 'chime' | 'bell' | 'deep' | 'none';
 
 export type RecorderState = 'Idle' | 'Recording' | 'Saving';
 

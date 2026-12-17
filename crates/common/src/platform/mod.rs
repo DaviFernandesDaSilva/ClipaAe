@@ -41,17 +41,46 @@ fn is_stable_version(version: &str) -> bool {
     !version.contains('-')
 }
 
-/// Preserve the existing Windows location so upgrades retain config and library data.
 pub fn config_dir() -> PathBuf {
     #[cfg(windows)]
-    return std::env::var_os("APPDATA")
+    let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Encore");
+        .unwrap_or_else(|| PathBuf::from("."));
     #[cfg(not(windows))]
-    dirs::config_dir()
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default())
-        .join("Encore")
+    let base = dirs::config_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
+    let dir = base.join("ClipaAe");
+    migrate_legacy_config_dir(&base.join("Encore"), &dir);
+    dir
+}
+
+/// ClipaAe began as a fork of Encore: on first run, copy the Encore data
+/// directory (config, clip library, logs) so nothing is lost. The old
+/// directory is left in place; migration runs at most once per process.
+fn migrate_legacy_config_dir(legacy: &Path, dir: &Path) {
+    static MIGRATED: OnceLock<()> = OnceLock::new();
+    MIGRATED.get_or_init(|| {
+        if dir.exists() || !legacy.is_dir() {
+            return;
+        }
+        if copy_dir_recursive(legacy, dir).is_err() {
+            // A partial copy must not shadow the intact legacy data.
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    });
+}
+
+fn copy_dir_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn videos_dir() -> PathBuf {
@@ -70,9 +99,9 @@ pub fn set_resource_dir(path: PathBuf) {
 }
 
 pub fn recorder_path(resources: Option<&Path>) -> Option<PathBuf> {
-    let name = if cfg!(windows) { "encore-recorder.exe" } else { "encore-recorder" };
+    let name = if cfg!(windows) { "clipaae-recorder.exe" } else { "clipaae-recorder" };
     for root in resources.into_iter().chain(RESOURCE_DIR.get().map(PathBuf::as_path)) {
-        for relative in [PathBuf::from(name), Path::new("Encore Recorder.app/Contents/MacOS").join(name)] {
+        for relative in [PathBuf::from(name), Path::new("ClipaAe Recorder.app/Contents/MacOS").join(name)] {
             let candidate = root.join(relative);
             if candidate.is_file() { return Some(candidate); }
         }
@@ -81,7 +110,7 @@ pub fn recorder_path(resources: Option<&Path>) -> Option<PathBuf> {
         for ancestor in executable.ancestors().skip(1) {
             for relative in [PathBuf::from(name), Path::new("resources").join(name),
                 Path::new("target/release").join(name), Path::new("target/debug").join(name),
-                Path::new("../Resources/Encore Recorder.app/Contents/MacOS").join(name)] {
+                Path::new("../Resources/ClipaAe Recorder.app/Contents/MacOS").join(name)] {
                 let candidate = ancestor.join(relative);
                 if candidate.is_file() { return Some(candidate); }
             }
@@ -117,7 +146,7 @@ pub fn native_helper_request(arguments: &[&str]) -> Result<serde_json::Value, St
         .stdin(std::process::Stdio::null()).output().map_err(|e| e.to_string())?;
     if !output.status.success() {
         let log = String::from_utf8_lossy(&output.stderr);
-        let error = log.lines().rev().find_map(|line| line.strip_prefix("Encore recorder: ")).unwrap_or("The native helper failed; check the recorder log");
+        let error = log.lines().rev().find_map(|line| line.strip_prefix("ClipaAe recorder: ")).unwrap_or("The native helper failed; check the recorder log");
         return Err(error.chars().take(512).collect());
     }
     let text = String::from_utf8_lossy(&output.stdout);

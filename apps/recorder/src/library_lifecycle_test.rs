@@ -147,7 +147,7 @@ fn library_window(pid: u32) -> Option<HWND> {
         if pid == search.pid {
             let mut title = [0u16; 64];
             let len = unsafe { GetWindowTextW(window, &mut title) };
-            if String::from_utf16_lossy(&title[..len as usize]) == "Encore" {
+            if String::from_utf16_lossy(&title[..len as usize]) == "ClipaAe" {
                 search.result = Some(window);
                 return false.into();
             }
@@ -163,7 +163,7 @@ fn library_window(pid: u32) -> Option<HWND> {
 
 fn native_tray_command(owner: &OwnedProcesses, command: usize) {
     let window =
-        unsafe { FindWindowW(w!("EncoreRecorderMsgWin"), w!("EncoreRecorder")).unwrap() };
+        unsafe { FindWindowW(w!("ClipaAeRecorderMsgWin"), w!("ClipaAeRecorder")).unwrap() };
     let mut pid = 0;
     unsafe {
         GetWindowThreadProcessId(window, Some(&mut pid));
@@ -195,17 +195,17 @@ fn open_library(owner: &mut OwnedProcesses) -> u32 {
 #[test]
 #[ignore = "requires release binaries, an interactive Windows desktop and permission for own-window capture/WebView2"]
 fn native_library_close_releases_webview_and_keeps_recording() {
-    assert!(status().is_none(), "close existing Encore before running this isolated smoke test");
+    assert!(status().is_none(), "close existing ClipaAe before running this isolated smoke test");
     assert!(
         !processes().iter().any(|p| p.name.eq_ignore_ascii_case("encore-ui.exe")),
-        "close the existing Encore library first"
+        "close the existing ClipaAe library first"
     );
     let release = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release");
-    let recorder = release.join("encore-recorder.exe");
+    let recorder = release.join("clipaae-recorder.exe");
     assert!(recorder.exists() && release.join("encore-ui.exe").exists(), "build --release --workspace first");
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
     let root = std::env::temp_dir().join(format!("encore_library_lifecycle_{}_{}", std::process::id(), stamp));
-    let config_dir = root.join("roaming/Encore");
+    let config_dir = root.join("roaming/ClipaAe");
     std::fs::create_dir_all(&config_dir).unwrap();
     let fixture = crate::test_window::TestWindow::new();
     let test_exe = std::env::current_exe().unwrap();

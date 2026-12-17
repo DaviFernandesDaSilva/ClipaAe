@@ -1,4 +1,4 @@
-//! Win32 system tray icon and context menu for `encore-recorder`.
+//! Win32 system tray icon and context menu for `clipaae-recorder`.
 use std::path::Path;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -258,10 +258,10 @@ impl TrayIcon {
             let shortcut = HSTRING::from(format!("{recording} ({recording_key})"));
             let flags = if screen == ScreenRecordingState::Saving { MF_STRING | MF_GRAYED } else { MF_STRING };
             let _ = AppendMenuW(menu, flags, CMD_TOGGLE_RECORDING, PCWSTR(shortcut.as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, w!("Open Encore"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, w!("Open ClipaAe"));
             let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_FOLDER, w!("Open Clips Folder"));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit Encore"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit ClipaAe"));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -293,13 +293,13 @@ impl Drop for TrayIcon {
     }
 }
 
-/// Wake an already-running library, otherwise launch the Encore UI executable
+/// Wake an already-running library, otherwise launch the ClipaAe UI executable
 /// next to this binary, falling back to opening `clips_dir`.
 pub fn launch_ui_or_folder(clips_dir: &Path) {
     if ipc::send_ui_command("show").unwrap_or(false) { return; }
     if let Ok(exe) = std::env::current_exe() {
         for base in exe.ancestors().skip(1).take(2) {
-            for name in ["Encore.exe", "encore-ui.exe"] {
+            for name in ["ClipaAe.exe", "clipaae-ui.exe"] {
                 let cand = base.join(name);
                 if cand.exists() && Command::new(cand).creation_flags(0x0800_0000).stdin(Stdio::null())
                         .stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
@@ -419,11 +419,11 @@ mod tests {
         tray.retry("Ready", TrayBadge::Ready);
         assert!(tray.added);
 
-        tray.show_notification("Clip saved", "Encore_VALORANT_123.mp4");
+        tray.show_notification("Clip saved", "ClipaAe_VALORANT_123.mp4");
         SHELL.with_borrow(|shell| {
             assert_eq!(shell.calls.last(), Some(&NIM_MODIFY));
             assert_eq!(shell.info_title, "Clip saved");
-            assert_eq!(shell.info_body, "Encore_VALORANT_123.mp4");
+            assert_eq!(shell.info_body, "ClipaAe_VALORANT_123.mp4");
             assert_eq!(
                 shell.info_flags,
                 (NIIF_INFO | NIIF_RESPECT_QUIET_TIME).0,

@@ -13,7 +13,7 @@ import {
   Video,
   Volume2,
 } from 'lucide-react';
-import encoreIcon from '../assets/encore-mark.svg';
+import clipaaeIcon from '../assets/clipaae-mark.svg';
 import type { RecordingTelemetry } from '../recordingTelemetry';
 import type { CaptureMode, Config, RecorderStatus } from '../types';
 
@@ -142,9 +142,9 @@ export function TopBar({
   return (
     <>
     <header className="top-bar">
-      <div className="brand" aria-label="Encore">
-        <img className="brand-mark-img" src={encoreIcon} alt="" />
-        <span className="brand-title">encore<span className="brand-period">.</span></span>
+      <div className="brand" aria-label="ClipaAe">
+        <img className="brand-mark-img" src={clipaaeIcon} alt="" />
+        <span className="brand-title">clipaae<span className="brand-period">.</span></span>
       </div>
 
       <div className="top-center">

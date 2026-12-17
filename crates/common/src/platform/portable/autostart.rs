@@ -38,7 +38,7 @@ pub fn set_autostart(executable: &Path, enabled: bool) -> Result<(), String> {
         if text.chars().any(char::is_control) { return Err("Executable path contains control characters".into()); }
         let escaped = text.replace('\\', "\\\\\\\\").replace('"', "\\\\\\\"")
             .replace('`', "\\\\`").replace('$', "\\\\$").replace('%', "%%");
-        format!("[Desktop Entry]\nType=Application\nName=Encore Recorder\nExec=\"{escaped}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+        format!("[Desktop Entry]\nType=Application\nName=ClipaAe Recorder\nExec=\"{escaped}\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
     };
     std::fs::create_dir_all(path.parent().ok_or("Invalid startup path")?).map_err(|e| e.to_string())?;
     std::fs::write(path, content).map_err(|e| e.to_string())

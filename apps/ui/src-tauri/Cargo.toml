@@ -1,5 +1,5 @@
 [package]
-name = "encore-ui"
+name = "clipaae-ui"
 edition.workspace = true
 version.workspace = true
 authors.workspace = true
@@ -13,11 +13,11 @@ FileDescription = "Encore Game Clipping & Multi-Track Replay Studio"
 ProductName = "Encore"
 CompanyName = "Encore"
 LegalCopyright = "Copyright (C) 2026 Encore Contributors (GPL-3.0)"
-OriginalFilename = "encore-ui.exe"
+OriginalFilename = "clipaae-ui.exe"
 InternalName = "encore-ui"
 
 [lib]
-name = "encore_ui_lib"
+name = "clipaae_ui_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
@@ -39,7 +39,6 @@ tauri = { version = "2.12.5", features = ["test"] }
 gtk = "0.18.2"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = [

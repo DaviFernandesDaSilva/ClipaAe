@@ -69,7 +69,7 @@ fn select_applications(
             || matches!(
                 key.as_str(),
                 "encore-ui.exe"
-                    | "encore-recorder.exe"
+                    | "clipaae-recorder.exe"
                     | "msedgewebview2.exe"
                     | "explorer.exe"
                     | "searchhost.exe"

@@ -26,11 +26,11 @@ pub fn play_save_sound(success: bool, choice: ClipSound) {
 /// Play one of the selectable clip sounds (also used for Settings previews).
 pub fn play_clip_sound(choice: ClipSound) {
     let wav: &[u8] = match choice {
-        ClipSound::Default => include_bytes!("../assets/sounds/default.wav"),
-        ClipSound::Button => include_bytes!("../assets/sounds/button.wav"),
-        ClipSound::Confirmation => include_bytes!("../assets/sounds/confirmation.wav"),
-        ClipSound::Tone11 => include_bytes!("../assets/sounds/tone11.wav"),
-        ClipSound::Tone33 => include_bytes!("../assets/sounds/tone33.wav"),
+        ClipSound::Classic => include_bytes!("../assets/sounds/classic.wav"),
+        ClipSound::Click => include_bytes!("../assets/sounds/click.wav"),
+        ClipSound::Chime => include_bytes!("../assets/sounds/chime.wav"),
+        ClipSound::Bell => include_bytes!("../assets/sounds/bell.wav"),
+        ClipSound::Deep => include_bytes!("../assets/sounds/deep.wav"),
         ClipSound::None => return,
     };
     play_wav(wav);
@@ -93,11 +93,11 @@ mod tests {
     #[test]
     fn embedded_sounds_are_valid_wav_images() {
         for wav in [
-            include_bytes!("../assets/sounds/default.wav").as_slice(),
-            include_bytes!("../assets/sounds/button.wav").as_slice(),
-            include_bytes!("../assets/sounds/confirmation.wav").as_slice(),
-            include_bytes!("../assets/sounds/tone11.wav").as_slice(),
-            include_bytes!("../assets/sounds/tone33.wav").as_slice(),
+            include_bytes!("../assets/sounds/classic.wav").as_slice(),
+            include_bytes!("../assets/sounds/click.wav").as_slice(),
+            include_bytes!("../assets/sounds/chime.wav").as_slice(),
+            include_bytes!("../assets/sounds/bell.wav").as_slice(),
+            include_bytes!("../assets/sounds/deep.wav").as_slice(),
         ] {
             assert_eq!(&wav[0..4], b"RIFF");
             assert_eq!(&wav[8..12], b"WAVE");

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Encore",
-  "version": "0.8.0",
-  "identifier": "com.encore.clipper",
+  "productName": "ClipaAe",
+  "version": "0.1.0",
+  "identifier": "com.davi.clipaae",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Encore",
+        "title": "ClipaAe",
         "width": 1340,
         "height": 840,
         "minWidth": 1020,
@@ -33,11 +33,11 @@
   },
   "bundle": {
     "active": true,
-    "publisher": "Encore",
-    "copyright": "Copyright (C) 2026 Encore Contributors (GPL-3.0)",
+    "publisher": "Davi Fernandes da Silva",
+    "copyright": "Copyright (C) 2026 ClipaAe contributors; based on Encore by yancelic (GPL-3.0)",
     "shortDescription": "Game clipping and multi-track replay studio",
-    "longDescription": "Encore is a game clipping and multi-track replay studio built with Rust and Tauri 2.",
-    "homepage": "https://github.com/yancelic/Encore",
+    "longDescription": "ClipaAe is a game clipping and multi-track replay studio built with Rust and Tauri 2, based on the open-source Encore project.",
+    "homepage": "https://github.com/DaviFernandesDaSilva/ClipaAe",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
