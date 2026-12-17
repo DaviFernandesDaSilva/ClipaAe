@@ -28,6 +28,9 @@ pub struct ClipRecord {
     pub size_bytes: u64,
     pub created_at: i64,
     pub thumb_path: String,
+    /// False until the user has had the clip in front of them (opened,
+    /// clicked, or the new-clip notice expired); drives the "new" badge.
+    pub seen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -252,6 +255,23 @@ impl ClipStore {
             );",
         )
         .map_err(|e| e.to_string())?;
+        // seen_at arrived after the first schema: add it once and treat
+        // everything already indexed as seen, so only future clips badge.
+        let has_seen_at: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('clips') WHERE name = 'seen_at'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if !has_seen_at {
+            conn.execute_batch(
+                "ALTER TABLE clips ADD COLUMN seen_at INTEGER;
+                 UPDATE clips SET seen_at = created_at;",
+            )
+            .map_err(|e| e.to_string())?;
+        }
         Ok(Self {
             conn,
             thumbs_dir: thumbs_dir.to_path_buf(),
@@ -417,7 +437,7 @@ impl ClipStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path
+                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at
                  FROM clips",
             )
             .map_err(|e| e.to_string())?;
@@ -439,6 +459,7 @@ impl ClipStore {
                     size_bytes: r.get::<_, i64>(12)? as u64,
                     created_at: r.get(13)?,
                     thumb_path: r.get(14)?,
+                    seen: r.get::<_, Option<i64>>(15)?.is_some(),
                 })
             })
             .map_err(|e| e.to_string())?
@@ -478,7 +499,7 @@ impl ClipStore {
     pub fn get(&self, id: &str) -> Result<ClipRecord, String> {
         self.conn
             .query_row(
-                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path
+                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at
                  FROM clips WHERE id = ?1",
                 params![id],
                 |r| {
@@ -498,10 +519,31 @@ impl ClipStore {
                         size_bytes: r.get::<_, i64>(12)? as u64,
                         created_at: r.get(13)?,
                         thumb_path: r.get(14)?,
+                        seen: r.get::<_, Option<i64>>(15)?.is_some(),
                     })
                 },
             )
             .map_err(|e| e.to_string())
+    }
+
+    pub fn set_seen(&self, id: &str) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE clips SET seen_at = CAST(strftime('%s','now') AS INTEGER) WHERE id = ?1 AND seen_at IS NULL",
+                params![id],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn mark_all_seen(&self) -> Result<(), String> {
+        self.conn
+            .execute(
+                "UPDATE clips SET seen_at = CAST(strftime('%s','now') AS INTEGER) WHERE seen_at IS NULL",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     pub fn set_favorite(&self, id: &str, fav: bool) -> Result<(), String> {
@@ -650,6 +692,9 @@ mod tests {
         assert!(rec.duration_ms >= 1900 && rec.duration_ms <= 2200);
         assert!(Path::new(&rec.thumb_path).exists());
 
+        assert!(!rec.seen, "freshly indexed clips start unseen");
+        store.set_seen(&rec.id).unwrap();
+        assert!(store.get(&rec.id).unwrap().seen);
         store.set_favorite(&rec.id, true).unwrap();
         store.update_details(&rec.id, "Ace on Ascent", "Ace", "4k vandal clutch").unwrap();
         let filtered = store

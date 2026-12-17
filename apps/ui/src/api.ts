@@ -73,6 +73,12 @@ export const syncAndListClips = (query: ClipQuery): Promise<ClipRecord[]> =>
 export const toggleFavorite = (id: string, favorite: boolean): Promise<void> =>
   invoke<void>('toggle_favorite', { id, favorite });
 
+export const markClipSeen = (id: string): Promise<void> =>
+  invoke<void>('mark_clip_seen', { id });
+
+export const markAllClipsSeen = (): Promise<void> =>
+  invoke<void>('mark_all_clips_seen');
+
 export const updateClipDetails = (
   id: string,
   title: string,

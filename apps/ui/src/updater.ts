@@ -12,7 +12,7 @@ export type UpdateProgress =
   | { phase: 'downloading'; downloaded: number; total: number | null }
   | { phase: 'preparing' | 'installing' };
 
-type Phase = 'idle' | 'checking' | 'available' | 'upToDate' | 'error' | UpdateProgress['phase'];
+type Phase = 'idle' | 'checking' | 'available' | 'upToDate' | 'error' | 'opened' | UpdateProgress['phase'];
 
 export function useUpdater() {
   const platform = usePlatform();
@@ -64,6 +64,9 @@ export function useUpdater() {
         if (event.phase === 'downloading') setProgress(event);
       };
       await invoke<void>('install_update', { onProgress });
+      // Manual channel: the download opened in the browser; the user
+      // runs the installer themselves, so the UI unlocks again.
+      setPhase('opened');
     } catch (e) {
       setError(String(e));
       setPhase('error');

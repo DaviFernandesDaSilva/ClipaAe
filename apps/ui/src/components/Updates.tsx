@@ -27,6 +27,7 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
       <div aria-live="polite">
         {updater.phase === 'upToDate' && <p className="capture-mode-help">{t('updates.upToDate')}</p>}
         {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
+        {updater.phase === 'opened' && <p className="capture-mode-help">{t('updates.openedDownload')}</p>}
         {updater.update && <button type="button" className="btn-ghost" onClick={updater.review}>
           {t('updates.reviewVersion', { version: updater.update.version })}
         </button>}
@@ -51,8 +52,6 @@ export function UpdateNotice({ updater }: { updater: Updater }) {
 export function UpdateDialog({ updater }: { updater: Updater }) {
   const t = useT();
   if (!updater.dialogOpen || !updater.update) return null;
-  const percent = updater.progress.total
-    ? Math.min(100, Math.round(updater.progress.downloaded / updater.progress.total * 100)) : undefined;
   return (
     <Modal titleId="update-title" busy={updater.busy} onClose={updater.close}>
       <div className="modal-header">
@@ -66,23 +65,19 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
       </div>
       <div className="modal-body update-body">
         {updater.update.notes && <div className="update-notes">{updater.update.notes}</div>}
-        <p>{t('updates.willRestart')}</p>
-        <p>{t('updates.saveBefore')}</p>
+        <p>{t('updates.manualHelp')}</p>
         <div aria-live="polite">
-          {updater.phase === 'downloading' && <>
-            <p>{percent === undefined ? t('updates.downloading') : t('updates.downloadingPercent', { percent })}</p>
-            <progress aria-label={t('updates.downloadAria')} max={100} value={percent} />
-          </>}
-          {updater.phase === 'preparing' && <p>{t('updates.finishing')}</p>}
-          {updater.phase === 'installing' && <p>{t('updates.installing')}</p>}
+          {(updater.phase === 'preparing' || updater.phase === 'installing' || updater.phase === 'downloading') && <p>{t('updates.openingDownload')}</p>}
+          {updater.phase === 'opened' && <p>{t('updates.openedDownload')}</p>}
           {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         </div>
       </div>
       <div className="modal-footer">
         <button type="button" className="btn-ghost" onClick={updater.close} disabled={updater.busy}>{t('updates.later')}</button>
         {updater.phase === 'error' ? <button type="button" className="btn-primary" onClick={() => void updater.check()}>{t('updates.checkAgain')}</button>
+          : updater.phase === 'opened' ? <button type="button" className="btn-primary" onClick={updater.close}>{t('updates.closeUpdate')}</button>
           : <button type="button" className="btn-primary" disabled={updater.busy || updater.phase === 'checking'} onClick={() => void updater.install()}>
-            {updater.busy ? t('updates.updating') : t('updates.updateAndRestart')}
+            {updater.busy ? t('updates.updating') : t('updates.downloadUpdate')}
           </button>}
       </div>
     </Modal>

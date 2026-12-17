@@ -110,6 +110,7 @@ export interface ClipRecord {
   size_bytes: number;
   created_at: number;
   thumb_path: string;
+  seen: boolean;
 }
 
 export type SortOrder = 'Newest' | 'Oldest' | 'Longest' | 'FavoritesFirst';

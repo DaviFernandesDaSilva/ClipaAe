@@ -630,6 +630,24 @@ async fn sync_and_list_clips(state: State<'_, AppState>, query: ClipQuery) -> Re
 }
 
 #[tauri::command]
+async fn mark_clip_seen(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    let store = state.store.clone();
+    run_blocking(move || {
+        store.lock().map_err(|_| "store mutex poisoned".to_string())?.set_seen(&id)
+    })
+    .await
+}
+
+#[tauri::command]
+async fn mark_all_clips_seen(state: State<'_, AppState>) -> Result<(), String> {
+    let store = state.store.clone();
+    run_blocking(move || {
+        store.lock().map_err(|_| "store mutex poisoned".to_string())?.mark_all_seen()
+    })
+    .await
+}
+
+#[tauri::command]
 async fn toggle_favorite(state: State<'_, AppState>, id: String, favorite: bool) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
@@ -1077,6 +1095,13 @@ pub fn run() {
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
+                    // Closing the library counts as having seen the new
+                    // clips: their badges do not come back next launch.
+                    if let Some(state) = window.app_handle().try_state::<AppState>() {
+                        if let Ok(store) = state.store.lock() {
+                            let _ = store.mark_all_seen();
+                        }
+                    }
                     tray::close_library(window.app_handle());
                 }
             }
@@ -1108,6 +1133,8 @@ pub fn run() {
             pick_clips_folder,
             sync_and_list_clips,
             toggle_favorite,
+            mark_clip_seen,
+            mark_all_clips_seen,
             update_clip_details,
             delete_clip,
             get_clip_waveforms,

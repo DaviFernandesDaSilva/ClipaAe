@@ -55,31 +55,30 @@ test('offline startup leaves the library usable and manual retry can find a rele
   expect(errors).toEqual([]);
 });
 
-test('confirmation shows progress and locks dismissal while capture is prepared', async ({ page }, testInfo) => {
+test('confirmation opens the browser download and unlocks the UI', async ({ page }, testInfo) => {
   const errors = await mockDesktop(page, { update: '0.5.0' });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Encore 0.5.0' });
   await page.screenshot({ path: testInfo.outputPath('update-confirmation.png') });
-  await dialog.getByRole('button', { name: 'Update and restart', exact: true }).click();
-  await expect(dialog.getByRole('progressbar')).toHaveAttribute('value', '50');
-  await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeDisabled();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('Finishing saves and exports');
-  await page.screenshot({ path: testInfo.outputPath('update-preparing.png') });
+  await expect(dialog).toContainText('The download opens in your browser');
+  await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
+  await expect(dialog).toContainText('Download opened in your browser');
+  await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => window.__uiCalls.filter((c) => c.command === 'install_update').length)).toBe(1);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('failed download or signature verification unlocks the UI and allows a fresh check', async ({ page }) => {
+test('failed download opening unlocks the UI and allows a fresh check', async ({ page }) => {
   const errors = await mockDesktop(page, { update: '0.5.0', updateInstallError: true });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Encore 0.5.0' });
-  await dialog.getByRole('button', { name: 'Update and restart', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('signature verification failed');
+  await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Could not open the download page');
   await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Check again', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Update and restart', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Download update', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Open Overtime winner' })).toBeVisible();

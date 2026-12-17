@@ -15,6 +15,7 @@ import {
   stopRecorder,
   syncAndListClips,
   toggleFavorite,
+  markClipSeen,
   triggerSaveClip,
   trimClip,
   updateClipDetails,
@@ -340,6 +341,37 @@ export function App() {
     });
   }, [performSaveConfig]);
 
+  // New-clip badges: a clip stays "new" until the user interacts with
+  // it, 20 minutes pass with the library open, or the app closes
+  // (closing marks everything seen on the Rust side).
+  const NEW_BADGE_MS = 20 * 60 * 1000;
+  const badgeShownAtRef = useRef<Map<string, number>>(new Map());
+  const markSeen = useCallback((clip: ClipRecord) => {
+    if (clip.seen) return;
+    badgeShownAtRef.current.delete(clip.id);
+    setClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, seen: true } : c)));
+    void markClipSeen(clip.id).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const now = Date.now();
+    for (const clip of clips) {
+      if (!clip.seen && !badgeShownAtRef.current.has(clip.id)) {
+        badgeShownAtRef.current.set(clip.id, now);
+      }
+    }
+    const timer = window.setInterval(() => {
+      const cutoff = Date.now() - NEW_BADGE_MS;
+      const expired = [...badgeShownAtRef.current.entries()]
+        .filter(([, shownAt]) => shownAt <= cutoff)
+        .map(([id]) => id);
+      if (expired.length === 0) return;
+      for (const id of expired) badgeShownAtRef.current.delete(id);
+      setClips((prev) => prev.map((c) => (expired.includes(c.id) ? { ...c, seen: true } : c)));
+      for (const id of expired) void markClipSeen(id).catch(() => {});
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [clips]);
+
   const handleToggleFavorite = async (clip: ClipRecord) => {
     const next = !clip.favorite;
     setClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, favorite: next } : c)));
@@ -550,7 +582,8 @@ export function App() {
           onGameFilterChange={setGameFilter}
           onFavoritesOnlyChange={setFavoritesOnly}
           onSortOrderChange={setSortOrder}
-          onOpenClip={(c) => setActiveClipId(c.id)}
+          onOpenClip={(c) => { markSeen(c); setActiveClipId(c.id); }}
+          onClipSeen={markSeen}
           onToggleFavorite={handleToggleFavorite}
           onCopyClip={(c) => handleCopyClip(c.id)}
           onRevealClip={(c) => handleReveal(c.path)}

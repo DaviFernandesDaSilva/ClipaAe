@@ -410,3 +410,18 @@ test('select all picks every visible clip and Escape exits selection', async ({
   ).toBeVisible();
   expect(await calls(page, 'delete_clip')).toHaveLength(0);
 });
+
+test('new clips carry a badge that clears on click and after 20 minutes', async ({ page }) => {
+  await page.clock.install();
+  const errors = await mockDesktop(page, { unseen: 3 });
+  await expect(page.locator('.new-clip-badge')).toHaveCount(3);
+  await expect(page.locator('.nav-new-count')).toHaveText('3');
+  await page.getByRole('button', { name: 'Open Overtime winner' }).click();
+  await expect(page.locator('.new-clip-badge')).toHaveCount(2);
+  expect(await page.evaluate(() => window.__uiCalls.some((c) => c.command === 'mark_clip_seen' && c.args.id === '1'))).toBe(true);
+  await page.getByRole('button', { name: 'Back to library' }).click();
+  await page.clock.fastForward(21 * 60 * 1000);
+  await expect(page.locator('.new-clip-badge')).toHaveCount(0);
+  await expect(page.locator('.nav-new-count')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

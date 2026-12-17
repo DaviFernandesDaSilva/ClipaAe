@@ -54,6 +54,7 @@ export const clips: ClipRecord[] = [
   audio_tracks: 3,
   size_bytes: 26_000_000 + index * 2_000_000,
   created_at: now - index * 60,
+  seen: true,
 }));
 
 declare global {
@@ -72,7 +73,7 @@ declare global {
 /** The bridge only exists inside the test browser. Nothing is added to app code. */
 export async function mockDesktop(
   page: Page,
-  options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean;
+  options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; unseen?: number;
     captureApplications?: { exe: string; title: string }[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
     audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config> } = {},
@@ -98,7 +99,7 @@ export async function mockDesktop(
   });
   await page.addInitScript(
     ({ initialClips, initialConfig, options }) => {
-      let records = options.empty ? [] : initialClips;
+      let records = options.empty ? [] : initialClips.map((c, i) => ({ ...c, seen: i >= (options.unseen ?? 0) }));
       let cfg = initialConfig;
       let status: RecorderStatus | null = options.offline
         ? null
@@ -133,12 +134,11 @@ export async function mockDesktop(
               if (options.updateCheckError) throw new Error('Network unavailable');
               return options.update ? { version: options.update, notes: 'Better capture and a smoother library.' } : null;
             case 'install_update':
-              args.onProgress.onmessage({ phase: 'downloading', downloaded: 21_000_000, total: 42_000_000 });
-              await new Promise((resolve) => setTimeout(resolve, 400));
-              if (options.updateInstallError) throw new Error('Update download or signature verification failed');
               args.onProgress.onmessage({ phase: 'preparing' });
-              // A successful Windows install exits the app rather than resolving.
-              return new Promise(() => {});
+              await new Promise((resolve) => setTimeout(resolve, 200));
+              if (options.updateInstallError) throw new Error('Could not open the download page');
+              args.onProgress.onmessage({ phase: 'installing' });
+              return;
             case 'plugin:window|set_theme':
             case 'plugin:window|set_background_color':
               return;
@@ -207,6 +207,12 @@ export async function mockDesktop(
               return;
             case 'reveal_config_dir':
             case 'reveal_in_explorer':
+              return;
+            case 'mark_clip_seen':
+              records = records.map((c) => (c.id === args.id ? { ...c, seen: true } : c));
+              return;
+            case 'mark_all_clips_seen':
+              records = records.map((c) => ({ ...c, seen: true }));
               return;
             case 'toggle_favorite':
               records = records.map((c) =>

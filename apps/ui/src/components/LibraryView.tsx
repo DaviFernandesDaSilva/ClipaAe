@@ -55,6 +55,7 @@ interface LibraryViewProps {
   onFavoritesOnlyChange: (f: boolean) => void;
   onSortOrderChange: (s: SortOrder) => void;
   onOpenClip: (clip: ClipRecord) => void;
+  onClipSeen: (clip: ClipRecord) => void;
   onToggleFavorite: (clip: ClipRecord) => void;
   onCopyClip: (clip: ClipRecord) => Promise<boolean>;
   onRevealClip: (clip: ClipRecord) => void;
@@ -78,6 +79,7 @@ export function LibraryView({
   onFavoritesOnlyChange,
   onSortOrderChange,
   onOpenClip,
+  onClipSeen,
   onToggleFavorite,
   onCopyClip,
   onRevealClip,
@@ -97,6 +99,7 @@ export function LibraryView({
   const [copyingId, setCopyingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const filtered = Boolean(search || gameFilter || favoritesOnly);
+  const newCount = clips.filter((clip) => !clip.seen).length;
 
   const dismissSidebarMessage = () => {
     setMessageDismissed(true);
@@ -168,6 +171,8 @@ export function LibraryView({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [selectionMode, confirmBulkDelete, deletingBulk]);
   const openClip = (clip: ClipRecord) => {
+    // Any click on the card counts as having seen the clip.
+    onClipSeen(clip);
     if (selectionMode)
       setSelectedClips((selected) =>
         selected.some((item) => item.id === clip.id)
@@ -261,6 +266,11 @@ export function LibraryView({
             aria-pressed={!favoritesOnly && !gameFilter}
           >
             <Film size={17} /> {t('library.allReplays')}
+            {newCount > 0 && (
+              <span className="nav-new-count" aria-label={t('library.newCount', { count: newCount })}>
+                {newCount}
+              </span>
+            )}
           </button>
           <button
             className={`nav-item ${favoritesOnly ? 'active' : ''}`}
@@ -596,6 +606,9 @@ export function LibraryView({
                               fill={clip.favorite ? 'currentColor' : 'none'}
                             />
                           </button>
+                          {!clip.seen && (
+                            <span className="new-clip-badge">{t('library.newBadge')}</span>
+                          )}
                           <span className="duration-badge">
                             {formatDuration(clip.duration_ms)}
                           </span>

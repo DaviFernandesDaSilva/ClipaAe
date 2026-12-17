@@ -9,7 +9,10 @@
     "core:window:allow-set-background-color",
     {
       "identifier": "opener:allow-open-url",
-      "allow": [{ "url": "https://wa.me/*" }]
+      "allow": [
+        { "url": "https://wa.me/*" },
+        { "url": "https://github.com/DaviFernandesDaSilva/ClipaAe/*" }
+      ]
     }
   ]
 }
