@@ -1,6 +1,6 @@
 //! Rate-limited WGC capture + continuous Media Foundation encoding + bounded RAM replay.
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
@@ -777,8 +777,55 @@ fn run_session(
         let mut audio_peaks = [0; 3];
         let mut metering_active = false;
         let mut letterbox = LetterboxPool::new(active_dims);
+        // Encoder stall watchdog: a hardware encoder that stops
+        // accepting samples blocks WriteSample and freezes the whole
+        // capture loop (testers reported the app hanging, one PC-wide).
+        // Count slow submits; after a sustained stall, restart the
+        // replay encoder epoch instead of hanging forever.
+        let mut slow_writes: u32 = 0;
+        let mut restart_encoder = false;
+
+        // Hard-hang watchdog: the slow-write counter above only runs
+        // after write_video returns, so a WriteSample that never
+        // returns would still freeze the loop forever. A separate
+        // thread watches a heartbeat the loop refreshes every tick;
+        // if it goes stale, the recorder exits with code 75 and the
+        // interface relaunches it (see lib.rs). The 1.5 s grace after
+        // the first stale reading keeps OS sleep/wake from tripping it.
+        let session_start = Instant::now();
+        let heartbeat_ms = Arc::new(AtomicU64::new(0));
+        let watchdog_done = Arc::new(AtomicBool::new(false));
+        {
+            let heartbeat_ms = heartbeat_ms.clone();
+            let watchdog_done = watchdog_done.clone();
+            thread::spawn(move || {
+                let mut stale_since: Option<Instant> = None;
+                while !watchdog_done.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(500));
+                    let age_ms = (session_start.elapsed().as_millis() as u64)
+                        .saturating_sub(heartbeat_ms.load(Ordering::Relaxed));
+                    if age_ms > 5_000 {
+                        match stale_since {
+                            None => stale_since = Some(Instant::now()),
+                            Some(since) if since.elapsed() > Duration::from_millis(1_500) => {
+                                eprintln!("capture loop heartbeat stale for {age_ms} ms; exiting for watchdog restart");
+                                std::process::exit(75);
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        stale_since = None;
+                    }
+                }
+            });
+        }
+        // Manual watchdog test: CLIPAAE_SIMULATE_ENCODER_STALL=1 makes
+        // the loop sleep 8 s once, ~5 s into the session.
+        let simulate_stall = std::env::var_os("CLIPAAE_SIMULATE_ENCODER_STALL").is_some();
+        let mut stall_simulated = false;
 
         while !stop.load(Ordering::Relaxed) {
+            heartbeat_ms.store(session_start.elapsed().as_millis() as u64, Ordering::Relaxed);
             // Closed events are not delivered reliably on every Windows/driver combination.
             // Poll window lifetime independently, including before the very first frame.
             if Instant::now() >= next_target_check {
@@ -833,6 +880,26 @@ fn run_session(
                 let tex = st.slots[s].clone();
                 (s, tex, st.dims, st.seq, st.latest_qpc)
             };
+
+            if restart_encoder {
+                restart_encoder = false;
+                slow_writes = 0;
+                if let Some(replay) = &replay {
+                    eprintln!("encoder stall watchdog: restarting replay encoder");
+                    if let Some(CaptureWriter::Replay(writer)) = active.take() {
+                        if let Err(error) = writer.finish() { eprintln!("draining stalled replay encoder: {error}"); }
+                    }
+                    replay.buffer.lock().unwrap().clear();
+                    local_idx = 0;
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality) {
+                        Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
+                        Err(e) => {
+                            interruption = Some(format!("Replay encoder restart failed after stall: {e}"));
+                            break;
+                        }
+                    }
+                }
+            }
 
             // Drain the old epoch before clearing history. Pending saves still own their
             // immutable old-size snapshots and remain charged to this same memory budget.
@@ -895,9 +962,24 @@ fn run_session(
                 let writer = active.as_ref().unwrap().samples();
                 let v_pts = encoder::ticks_100ns(local_idx, fps);
                 let v_dur = encoder::ticks_100ns(local_idx + 1, fps) - v_pts;
+                if simulate_stall && !stall_simulated && global_idx > fps as u64 * 5 {
+                    stall_simulated = true;
+                    eprintln!("simulating an 8 s encoder stall (CLIPAAE_SIMULATE_ENCODER_STALL)");
+                    thread::sleep(Duration::from_secs(8));
+                }
                 let submit_start = Instant::now();
                 let frame_age = clock::qpc_100ns() - frame_qpc;
                 let result = writer.write_video(&encode_tex, v_pts, v_dur);
+                let submit_ms = submit_start.elapsed().as_millis();
+                if submit_ms > 250 {
+                    slow_writes += 1;
+                    eprintln!("slow write_video submit: {submit_ms} ms (slow #{slow_writes})");
+                    if submit_ms > 2000 || slow_writes >= 5 {
+                        restart_encoder = true;
+                    }
+                } else if slow_writes > 0 {
+                    slow_writes -= 1;
+                }
                 if let Some(stats) = stats.as_mut() {
                     stats.video(result.is_ok(), seq == last_seq, submit_start.elapsed().as_nanos(), frame_age);
                 }
@@ -975,6 +1057,7 @@ fn run_session(
                 }
             }
         }
+        watchdog_done.store(true, Ordering::Relaxed);
     }
 
     if let Some((session, _)) = &screen { session.saving(); }

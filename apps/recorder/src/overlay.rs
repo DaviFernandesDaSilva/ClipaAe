@@ -374,7 +374,27 @@ fn load_thumbnail(clip: &std::path::Path) -> Option<ThumbImage> {
             .arg(&out)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
-        cmd.status().is_ok_and(|s| s.success()) && out.exists()
+        // Never let a hung ffmpeg freeze the overlay thread: cap the
+        // thumbnail extraction at 2.5 s and kill the child past that.
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(_) => return false,
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2500);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status.success() && out.exists(),
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break false;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(_) => break false,
+            }
+        }
     };
     if !run(&["-sseof", "-1.2"]) && !run(&["-ss", "0.3"]) {
         return None;

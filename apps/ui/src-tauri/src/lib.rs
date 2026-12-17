@@ -146,6 +146,26 @@ async fn get_recorder_status() -> Option<RecorderStatus> {
     .ok()
 }
 
+/// Exit code the recorder's stall watchdog uses when the capture loop
+/// stops answering (see recorder.rs). The interface relaunches the
+/// recorder on this code only, never on a normal shutdown.
+const RECORDER_WATCHDOG_EXIT: i32 = 75;
+
+/// Allow at most 3 watchdog restarts in any 5-minute window, so a
+/// recorder that hangs on every start cannot loop forever.
+fn watchdog_restart_allowed() -> bool {
+    use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+    static RESTARTS: AtomicU32 = AtomicU32::new(0);
+    static WINDOW_START: AtomicU64 = AtomicU64::new(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now.saturating_sub(WINDOW_START.load(Ordering::Relaxed)) >= 300 {
+        WINDOW_START.store(now, Ordering::Relaxed);
+        RESTARTS.store(1, Ordering::Relaxed);
+        return true;
+    }
+    RESTARTS.fetch_add(1, Ordering::Relaxed) < 3
+}
+
 pub fn launch_recorder_blocking(res_dir: Option<&Path>) -> Result<(), String> {
     launch_recorder_with_args(res_dir, &[])
 }
@@ -180,11 +200,27 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
         .map_err(|e| format!("Failed to start {}: {e}", exe.display()))?;
     for _ in 0..100 {
         if matches!(ipc::send_request(&IpcRequest::GetStatus), Ok(IpcResponse::Status(_))) {
+            let res_dir_owned: Option<PathBuf> = res_dir.map(|p| p.to_path_buf());
             std::thread::spawn(move || {
                 use std::io::Write;
                 let exit = child.wait();
+                let code = exit.as_ref().ok().and_then(|status| status.code());
                 if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
                     let _ = writeln!(log, "ClipaAe recorder process ended: {exit:?}");
+                }
+                if code == Some(RECORDER_WATCHDOG_EXIT) {
+                    if watchdog_restart_allowed() {
+                        if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
+                            let _ = writeln!(log, "Recorder watchdog exit; relaunching recorder");
+                        }
+                        if let Err(error) = launch_recorder_with_args(res_dir_owned.as_deref(), clipper_launch_args()) {
+                            if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
+                                let _ = writeln!(log, "Recorder watchdog relaunch failed: {error}");
+                            }
+                        }
+                    } else if let Ok(mut log) = std::fs::OpenOptions::new().append(true).open(&log_path) {
+                        let _ = writeln!(log, "Recorder watchdog restart limit reached; not relaunching");
+                    }
                 }
             });
             return Ok(());
