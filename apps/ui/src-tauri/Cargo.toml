@@ -6,12 +6,12 @@ authors.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Encore Game Clipping & Multi-Track Replay Studio"
+description = "ClipaAe Game Clipping & Multi-Track Replay Studio"
 
 [package.metadata.tauri-winres]
-FileDescription = "Encore Game Clipping & Multi-Track Replay Studio"
-ProductName = "Encore"
-CompanyName = "Encore"
+FileDescription = "ClipaAe Game Clipping & Multi-Track Replay Studio"
+ProductName = "ClipaAe"
+CompanyName = "ClipaAe"
 LegalCopyright = "Copyright (C) 2026 Encore Contributors (GPL-3.0)"
 OriginalFilename = "clipaae-ui.exe"
 InternalName = "encore-ui"

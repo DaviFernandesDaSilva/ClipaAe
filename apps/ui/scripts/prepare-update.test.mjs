@@ -14,10 +14,10 @@ function fixture(t) {
   });
   mkdirSync(join(root, 'apps/ui/src-tauri'), { recursive: true });
   mkdirSync(join(root, 'target/release/bundle/nsis'), { recursive: true });
-  writeFileSync(join(root, 'apps/ui/src-tauri/tauri.conf.json'), JSON.stringify({ productName: 'Encore', version: '1.2.3' }));
+  writeFileSync(join(root, 'apps/ui/src-tauri/tauri.conf.json'), JSON.stringify({ productName: 'ClipaAe', version: '1.2.3' }));
   writeFileSync(join(root, 'apps/ui/package.json'), JSON.stringify({ version: '1.2.3' }));
   writeFileSync(join(root, 'Cargo.toml'), '[workspace.package]\nversion = "1.2.3"\n');
-  const installer = join(root, 'target/release/bundle/nsis/Encore_1.2.3_x64-setup.exe');
+  const installer = join(root, 'target/release/bundle/nsis/ClipaAe_1.2.3_x64-setup.exe');
   writeFileSync(installer, 'test installer');
   writeFileSync(`${installer}.sig`, 'signed-update-fixture\n');
   return { root, installer };
@@ -26,7 +26,7 @@ function fixture(t) {
 test('metadata names the exact versioned installer and includes signature contents', (t) => {
   const { root } = fixture(t);
   const manifest = prepareUpdate({ root, notes: 'A new release\nSecond line' });
-  assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/yancelic/Encore/releases/download/v1.2.3/Encore_1.2.3_x64-setup.exe');
+  assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/DaviFernandesDaSilva/ClipaAe/releases/download/v1.2.3/ClipaAe_1.2.3_x64-setup.exe');
   assert.equal(manifest.platforms['windows-x86_64'].signature, 'signed-update-fixture');
   assert.equal(manifest.notes, 'A new release\nSecond line');
   assert.deepEqual(JSON.parse(readFileSync(join(root, 'target/release/bundle/nsis/latest.json'), 'utf8')), manifest);
@@ -52,16 +52,16 @@ test('the signed macOS archive from the matching stable run is added for Apple S
   const { root } = fixture(t);
   const macosDir = join(root, 'macos-artifact');
   mkdirSync(macosDir);
-  const archive = join(macosDir, 'Encore_1.2.3_aarch64.app.tar.gz');
+  const archive = join(macosDir, 'ClipaAe_1.2.3_aarch64.app.tar.gz');
   writeFileSync(archive, 'test archive');
-  assert.throws(() => prepareUpdate({ root, macosDir }), /signed Encore_1.2.3_aarch64.app.tar.gz/);
+  assert.throws(() => prepareUpdate({ root, macosDir }), /signed ClipaAe_1.2.3_aarch64.app.tar.gz/);
   writeFileSync(`${archive}.sig`, '');
   assert.throws(() => prepareUpdate({ root, macosDir }), /macOS update archive signature is empty/);
   writeFileSync(`${archive}.sig`, 'signed-macos-fixture\n');
   const manifest = prepareUpdate({ root, macosDir });
   assert.deepEqual(manifest.platforms['darwin-aarch64'], {
     signature: 'signed-macos-fixture',
-    url: 'https://github.com/yancelic/Encore/releases/download/v1.2.3/Encore_1.2.3_aarch64.app.tar.gz',
+    url: 'https://github.com/DaviFernandesDaSilva/ClipaAe/releases/download/v1.2.3/ClipaAe_1.2.3_aarch64.app.tar.gz',
   });
   assert.equal(manifest.platforms['windows-x86_64'].signature, 'signed-update-fixture');
 });

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Create a self-signed code-signing identity for local Encore builds (run once per Mac).
+# Create a self-signed code-signing identity for local ClipaAe builds (run once per Mac).
 #
 # macOS privacy permissions follow an app's code signature. Ad-hoc builds get a new
 # identity on every rebuild, so Screen Recording, Microphone and Input Monitoring had
@@ -10,7 +10,7 @@
 # Developer ID: builds signed with it are for development and are not notarized.
 set -euo pipefail
 
-NAME="Encore Local Development"
+NAME="ClipaAe Local Development"
 KEYCHAIN="$HOME/Library/Keychains/login.keychain-db"
 
 if security find-identity -p codesigning | grep -q "\"$NAME\""; then
@@ -48,5 +48,5 @@ security add-trusted-cert -r trustAsRoot -p codeSign -k "$KEYCHAIN" "$work/cert.
 
 security find-identity -p codesigning | grep "\"$NAME\"" >/dev/null \
   || { echo "The identity was not imported into the login keychain." >&2; exit 1; }
-echo "Created \"$NAME\". Rebuild Encore; permissions now persist across builds."
+echo "Created \"$NAME\". Rebuild ClipaAe; permissions now persist across builds."
 echo "If codesign asks to use the key, choose Always Allow."

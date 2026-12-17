@@ -11,9 +11,9 @@ import tempfile
 if sys.platform != 'darwin':
     raise SystemExit('This bundling step requires macOS')
 root = Path(__file__).resolve().parents[3]
-app = root / 'target/release/bundle/macos/Encore.app'
+app = root / 'target/release/bundle/macos/ClipaAe.app'
 resources = app / 'Contents/Resources'
-for name in ['obs-runtime', 'Encore Recorder.app']:
+for name in ['obs-runtime', 'ClipaAe Recorder.app']:
     destination = resources / name
     if not destination.resolve().is_relative_to(app.resolve()):
         raise RuntimeError(f'Unexpected bundle destination: {destination}')
@@ -30,15 +30,15 @@ shortcut = staging / 'Applications'
 if not shortcut.is_symlink():
     os.symlink('/Applications', shortcut)
 version = __import__('json').loads((root / 'apps/ui/src-tauri/tauri.conf.json').read_text())['version']
-output = root / f'target/release/bundle/dmg/Encore_{version}_aarch64.dmg'
+output = root / f'target/release/bundle/dmg/ClipaAe_{version}_aarch64.dmg'
 output.parent.mkdir(exist_ok=True)
-subprocess.check_call(['hdiutil', 'create', '-volname', 'Encore', '-srcfolder', str(staging),
+subprocess.check_call(['hdiutil', 'create', '-volname', 'ClipaAe', '-srcfolder', str(staging),
     '-ov', '-format', 'UDZO', str(output)])
 
 # Tauri's own updater artifact would archive the bundle before the resources above are added
 # and signed, so build it here. The updater skips the first path component and expects it to
 # be the .app; Python's tarfile keeps framework symlinks and adds no AppleDouble entries.
-archive = output.parent / f'Encore_{version}_aarch64.app.tar.gz'
+archive = output.parent / f'ClipaAe_{version}_aarch64.app.tar.gz'
 with tarfile.open(archive, 'w:gz') as tar:
     tar.add(app, arcname=app.name)
 with tempfile.TemporaryDirectory() as extracted:

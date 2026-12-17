@@ -2,9 +2,9 @@
 //!
 //! macOS attributes a privacy request to the *responsible* process. A helper spawned
 //! directly by the library inherits the library as responsible process, while the
-//! login agent starts it on its own. Grants were therefore split between "Encore"
-//! and "Encore Recorder" depending on how the recorder started. Launching the helper
-//! bundle through LaunchServices makes "Encore Recorder" the single owner of screen,
+//! login agent starts it on its own. Grants were therefore split between "ClipaAe"
+//! and "ClipaAe Recorder" depending on how the recorder started. Launching the helper
+//! bundle through LaunchServices makes "ClipaAe Recorder" the single owner of screen,
 //! audio, microphone and input monitoring access in every case.
 use encore_common::ipc::{self, IpcRequest, IpcResponse, NativeCommand};
 use serde_json::{json, Value};
@@ -64,7 +64,7 @@ fn query(command: NativeCommand) -> Result<Value, String> {
     }
 }
 
-/// A recorder left running by an earlier Encore build rejects the permission
+/// A recorder left running by an earlier ClipaAe build rejects the permission
 /// commands while deserializing them ("unknown variant").
 fn outdated(error: &str) -> bool {
     error.contains("unknown variant")
@@ -129,7 +129,7 @@ pub fn open_settings(kind: &str) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err("System Settings could not be opened".into()) }
 }
 
-/// Remove every Encore privacy decision, including stale entries left by earlier
+/// Remove every ClipaAe privacy decision, including stale entries left by earlier
 /// ad-hoc builds and grants that were attributed to the library app, then restart
 /// the recorder so its next request shows fresh system prompts.
 pub fn reset(resources: Option<&Path>) -> Result<Value, String> {

@@ -6,12 +6,12 @@ authors.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Encore Background Game & Audio Replay Recorder"
+description = "ClipaAe Background Game & Audio Replay Recorder"
 
 [package.metadata.winres]
-FileDescription = "Encore Background Game & Audio Replay Recorder"
-ProductName = "Encore"
-CompanyName = "Encore"
+FileDescription = "ClipaAe Background Game & Audio Replay Recorder"
+ProductName = "ClipaAe"
+CompanyName = "ClipaAe"
 LegalCopyright = "Copyright (C) 2026 Encore Contributors (GPL-3.0)"
 OriginalFilename = "clipaae-recorder.exe"
 InternalName = "clipaae-recorder"

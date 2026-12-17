@@ -23,7 +23,7 @@ export function prepareUpdate({
   }
   const signature = readFileSync(`${installer}.sig`, 'utf8').trim();
   if (!signature) throw new Error('The installer signature is empty.');
-  const download = (file) => `https://github.com/yancelic/Encore/releases/download/v${version}/${encodeURIComponent(basename(file))}`;
+  const download = (file) => `https://github.com/DaviFernandesDaSilva/ClipaAe/releases/download/v${version}/${encodeURIComponent(basename(file))}`;
   const manifest = {
     version,
     notes,

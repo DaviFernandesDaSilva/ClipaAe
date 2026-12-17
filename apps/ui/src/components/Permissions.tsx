@@ -10,7 +10,7 @@ import {
 import type { MacosPermissions, PermissionKind, PermissionState } from '../types';
 import { useT, type TranslationKey } from '../i18n';
 
-// macOS files Screen Recording and Microphone under the outer Encore app that
+// macOS files Screen Recording and Microphone under the outer ClipaAe app that
 // contains the recorder, but Input Monitoring under the recorder bundle itself.
 // Naming the right entry matters: switching on the other one changes nothing.
 const ITEMS: { kind: PermissionKind; labelKey: TranslationKey; detailKey: TranslationKey; listedAs: string }[] = [
@@ -29,7 +29,7 @@ const STATE_LABEL: Record<PermissionState, TranslationKey> = {
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /**
- * macOS only: every capture permission belongs to the Encore Recorder bundle, so
+ * macOS only: every capture permission belongs to the ClipaAe Recorder bundle, so
  * this panel reads and requests them through the running recorder.
  */
 export function PermissionSettings() {
@@ -74,7 +74,7 @@ export function PermissionSettings() {
     }
   };
 
-  // The recorder asks macOS first (that adds Encore Recorder to the list), then
+  // The recorder asks macOS first (that adds ClipaAe Recorder to the list), then
   // opens the matching System Settings pane wherever the switch has to be turned on.
   const allow = (kind: PermissionKind) => run(kind, () => {
     return requestMacosPermission(kind);

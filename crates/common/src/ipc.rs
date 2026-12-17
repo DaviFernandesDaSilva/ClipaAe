@@ -11,7 +11,7 @@ mod transport;
 pub use transport::*;
 
 pub const PIPE_NAME: &str = r"\\.\pipe\ClipaAeRecorderIpc";
-pub const UI_WAKE_PIPE: &str = r"\\.\pipe\EncoreUiWake";
+pub const UI_WAKE_PIPE: &str = r"\\.\pipe\ClipaAeUiWake";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecorderState {

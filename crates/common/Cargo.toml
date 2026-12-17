@@ -6,7 +6,7 @@ authors.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-description = "Shared configuration, IPC protocol, and platform services for Encore"
+description = "Shared configuration, IPC protocol, and platform services for ClipaAe"
 
 [dependencies]
 global-hotkey = "0.10.0"

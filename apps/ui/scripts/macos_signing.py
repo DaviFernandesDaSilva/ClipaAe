@@ -15,7 +15,7 @@ import os
 import re
 import subprocess
 
-DEV_IDENTITY_NAME = 'Encore Local Development'
+DEV_IDENTITY_NAME = 'ClipaAe Local Development'
 _cached = None
 
 

@@ -28,7 +28,7 @@ unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::c
     }
     let mut pid = 0;
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    // Never send WM_GETTEXT to Encore's own UI thread from the worker.
+    // Never send WM_GETTEXT to ClipaAe's own UI thread from the worker.
     if pid == 0 || pid == std::process::id() {
         return true.into();
     }

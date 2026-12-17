@@ -296,6 +296,30 @@ impl Config {
 }
 
 
+/// Move `from` to `to`, merging without overwriting: an absent target is a
+/// plain rename; an existing target receives only non-colliding entries and
+/// collisions stay behind. Best-effort — failures leave data where it was.
+fn move_dir_contents(from: &Path, to: &Path) {
+    if !from.is_dir() {
+        return;
+    }
+    if !to.exists() && std::fs::rename(from, to).is_ok() {
+        return;
+    }
+    if std::fs::create_dir_all(to).is_err() {
+        return;
+    }
+    if let Ok(entries) = std::fs::read_dir(from) {
+        for entry in entries.flatten() {
+            let dest = to.join(entry.file_name());
+            if !dest.exists() {
+                let _ = std::fs::rename(entry.path(), dest);
+            }
+        }
+    }
+    let _ = std::fs::remove_dir(from);
+}
+
 /// Compute even encoded dimensions from source size and `target_height` (`0` or `>= src_h` = native).
 pub fn scale_dimensions(src_w: u32, src_h: u32, target_height: u32) -> (u32, u32) {
     let sw = (src_w & !1).max(2);
@@ -577,6 +601,24 @@ mod tests {
         assert_eq!(scale_dimensions(1919, 1079, 0), (1918, 1078));
     }
 
+
+    #[test]
+    fn move_dir_contents_merges_without_overwriting() {
+        let base = std::env::temp_dir().join(format!("clipaae_move_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let from = base.join("Encore");
+        let to = base.join("ClipaAe");
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a.mp4"), b"old").unwrap();
+        std::fs::write(from.join("b.mp4"), b"new").unwrap();
+        std::fs::write(to.join("a.mp4"), b"keep").unwrap();
+        move_dir_contents(&from, &to);
+        assert_eq!(std::fs::read(to.join("a.mp4")).unwrap(), b"keep");
+        assert_eq!(std::fs::read(to.join("b.mp4")).unwrap(), b"new");
+        assert!(from.join("a.mp4").exists(), "collisions stay behind");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn target_bitrate_scales_within_bounds() {

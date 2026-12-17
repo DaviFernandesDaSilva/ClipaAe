@@ -80,13 +80,13 @@ mod tests {
 
     #[test]
     fn saved_outcomes_name_the_file() {
-        let clip = SaveOutcome::ClipSaved(PathBuf::from("Videos").join("Encore").join("clip.mp4"));
+        let clip = SaveOutcome::ClipSaved(PathBuf::from("Videos").join("ClipaAe").join("clip.mp4"));
         assert_eq!(
             notification_text(&clip, Language::En),
             ("Clip saved".into(), "clip.mp4".into())
         );
         let recording =
-            SaveOutcome::RecordingSaved(PathBuf::from("Videos").join("Encore").join("rec.mp4"));
+            SaveOutcome::RecordingSaved(PathBuf::from("Videos").join("ClipaAe").join("rec.mp4"));
         assert_eq!(
             notification_text(&recording, Language::En),
             ("Recording saved".into(), "rec.mp4".into())

@@ -14,7 +14,9 @@ use windows::Win32::System::Registry::{
 use windows::core::{HSTRING, PCWSTR};
 
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const VALUE_NAME: &str = "EncoreRecorder";
+const VALUE_NAME: &str = "ClipaAeRecorder";
+/// Run-key value written by Encore before the ClipaAe rebrand.
+const LEGACY_VALUE_NAME: &str = "EncoreRecorder";
 
 struct RegKeyGuard(HKEY);
 
@@ -123,12 +125,15 @@ fn is_autostart_enabled_in_key(subkey: &str, value_name: &str) -> bool {
 
 /// Enable or disable launching `exe_path` on Windows sign-in.
 pub fn set_autostart(exe_path: &Path, enabled: bool) -> Result<(), String> {
+    // Drop the pre-rebrand entry so Windows does not launch a stale path.
+    let _ = set_autostart_in_key(RUN_SUBKEY, LEGACY_VALUE_NAME, exe_path, false);
     set_autostart_in_key(RUN_SUBKEY, VALUE_NAME, exe_path, enabled)
 }
 
 /// Check whether the per-user autostart registry entry currently exists.
 pub fn is_autostart_enabled() -> bool {
     is_autostart_enabled_in_key(RUN_SUBKEY, VALUE_NAME)
+        || is_autostart_enabled_in_key(RUN_SUBKEY, LEGACY_VALUE_NAME)
 }
 
 #[cfg(test)]

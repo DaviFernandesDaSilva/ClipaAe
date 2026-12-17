@@ -12,9 +12,9 @@ fn xml_path(path: &Path) -> Result<String, String> {
 
 pub(super) fn launch_agent(executable: &Path, log_path: &Path) -> Result<String, String> {
     // launchd starts the recorder directly, so it is its own responsible process and
-    // privacy grants stay with Encore Recorder, exactly as with a manual launch.
+    // privacy grants stay with ClipaAe Recorder, exactly as with a manual launch.
     // Running the bundled executable (not /usr/bin/open) also lets Login Items
-    // show the item as "Encore" instead of "open" for builds without a Team ID.
+    // show the item as "ClipaAe" instead of "open" for builds without a Team ID.
     Ok(format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
         <plist version=\"1.0\"><dict>\

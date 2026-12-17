@@ -209,7 +209,19 @@ fn generate_thumbnail(ffmpeg: &Path, src: &Path, thumb: &Path, duration_ms: u64)
 impl ClipStore {
     pub fn open_default() -> Result<Self, String> {
         let dir = Config::dir();
-        Self::open_at(&dir.join("encore.db"), &dir.join("thumbs"), &dir.join("waveforms"))
+        let db = dir.join("clipaae.db");
+        // ClipaAe began as a fork of Encore: adopt its library database.
+        let legacy = dir.join("encore.db");
+        if !db.exists() && legacy.exists() {
+            let _ = std::fs::rename(&legacy, &db);
+            for suffix in ["-wal", "-shm"] {
+                let from = dir.join(format!("encore.db{suffix}"));
+                if from.exists() {
+                    let _ = std::fs::rename(from, dir.join(format!("clipaae.db{suffix}")));
+                }
+            }
+        }
+        Self::open_at(&db, &dir.join("thumbs"), &dir.join("waveforms"))
     }
 
     pub fn open_at(db_path: &Path, thumbs_dir: &Path, waveforms_dir: &Path) -> Result<Self, String> {
@@ -247,6 +259,48 @@ impl ClipStore {
         })
     }
 
+    /// A clip whose file moved (e.g. the clips folder was renamed) keeps its
+    /// row — title, tag, favourite — under the new path-derived id. Matching
+    /// is by file name against files not already claimed by another row.
+    fn rekey_moved_files(&self, files: &[PathBuf], disk_ids: &HashSet<String>) -> Result<(), String> {
+        let mut stmt = self.conn.prepare("SELECT id, path FROM clips").map_err(|e| e.to_string())?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| e.to_string())?
+            .flatten()
+            .collect();
+        drop(stmt);
+        let row_ids: HashSet<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+        for (old_id, old_path) in &rows {
+            if disk_ids.contains(old_id) {
+                continue;
+            }
+            let Some(file_name) = Path::new(old_path).file_name() else { continue };
+            let Some(new_path) = files.iter().find(|f| {
+                f.file_name() == Some(file_name) && !row_ids.contains(stable_id(f).as_str())
+            }) else { continue };
+            let new_id = stable_id(new_path);
+            let new_thumb = self.thumbs_dir.join(format!("{new_id}.jpg"));
+            let _ = std::fs::rename(self.thumbs_dir.join(format!("{old_id}.jpg")), &new_thumb);
+            let _ = std::fs::rename(
+                self.waveforms_dir.join(format!("{old_id}.json")),
+                self.waveforms_dir.join(format!("{new_id}.json")),
+            );
+            self.conn
+                .execute(
+                    "UPDATE clips SET id = ?1, path = ?2, thumb_path = ?3 WHERE id = ?4",
+                    params![
+                        &new_id,
+                        new_path.to_string_lossy().as_ref(),
+                        new_thumb.to_string_lossy().as_ref(),
+                        old_id,
+                    ],
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Scan `clips_dir`, prune deleted files, and index/thumbnail any new or changed `.mp4` files.
     pub fn sync_dir(&self, clips_dir: &Path, ffmpeg: &Path) -> Result<(), String> {
         let _ = std::fs::create_dir_all(clips_dir);
@@ -266,8 +320,12 @@ impl ClipStore {
         }
 
         for path in &files {
+            disk_ids.insert(stable_id(path));
+        }
+        self.rekey_moved_files(&files, &disk_ids)?;
+
+        for path in &files {
             let id = stable_id(path);
-            disk_ids.insert(id.clone());
             let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
             let size_bytes = meta.len();
             if size_bytes < 1024 {
@@ -337,7 +395,7 @@ impl ClipStore {
             }
         }
 
-        // Prune DB rows whose files were removed outside Encore.
+        // Prune DB rows whose files were removed outside ClipaAe.
         let mut stmt = self.conn.prepare("SELECT id, path FROM clips").map_err(|e| e.to_string())?;
         let rows: Vec<(String, String)> = stmt
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -558,7 +616,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let clips_dir = dir.join("clips");
         std::fs::create_dir_all(&clips_dir).unwrap();
-        let clip_path = clips_dir.join("Encore_test_clip.mp4");
+        let clip_path = clips_dir.join("ClipaAe_test_clip.mp4");
 
         // Create a 2-second 3-track synthetic MP4 using FFmpeg lavfi.
         let st = Command::new(&ff)
@@ -579,7 +637,7 @@ mod tests {
             .unwrap();
         assert!(st.success());
 
-        let store = ClipStore::open_at(&dir.join("encore.db"), &dir.join("thumbs"), &dir.join("waves")).unwrap();
+        let store = ClipStore::open_at(&dir.join("clipaae.db"), &dir.join("thumbs"), &dir.join("waves")).unwrap();
         store.sync_dir(&clips_dir, &ff).unwrap();
 
         let items = store.list(&ClipQuery::default()).unwrap();
@@ -611,6 +669,20 @@ mod tests {
         assert!(waves[0].iter().copied().fold(0.0f32, f32::max) > 0.1);
         assert!(waves[1].iter().copied().fold(0.0f32, f32::max) < 0.01); // silent middle track
         assert!(waves[2].iter().copied().fold(0.0f32, f32::max) > 0.1);
+
+        // Moving the file to a renamed clips folder keeps its metadata.
+        let moved_dir = dir.join("moved");
+        std::fs::create_dir_all(&moved_dir).unwrap();
+        let moved_path = moved_dir.join("ClipaAe_test_clip.mp4");
+        std::fs::rename(&clip_path, &moved_path).unwrap();
+        store.sync_dir(&moved_dir, &ff).unwrap();
+        let moved = store.list(&ClipQuery::default()).unwrap();
+        assert_eq!(moved.len(), 1);
+        assert_eq!(moved[0].path, moved_path.to_string_lossy());
+        assert_eq!(moved[0].title, "Ace on Ascent");
+        assert_eq!(moved[0].tag, "Ace");
+        assert!(moved[0].favorite);
+        assert!(Path::new(&moved[0].thumb_path).exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
