@@ -56,16 +56,29 @@ pub fn config_dir() -> PathBuf {
 /// ClipaAe began as a fork of Encore: on first run, copy the Encore data
 /// directory (config, clip library, logs) so nothing is lost. The old
 /// directory is left in place; migration runs at most once per process.
+///
+/// A marker file in the legacy directory makes the migration one-shot for
+/// good: deleting or renaming the ClipaAe directory later (clean-install
+/// test, fresh start) must not resurrect the stale Encore config, whose
+/// clips folder still points at Videos\\Encore.
 fn migrate_legacy_config_dir(legacy: &Path, dir: &Path) {
     static MIGRATED: OnceLock<()> = OnceLock::new();
     MIGRATED.get_or_init(|| {
-        if dir.exists() || !legacy.is_dir() {
+        if !legacy.is_dir() {
+            return;
+        }
+        let marker = legacy.join(".clipaae-migrated");
+        if dir.exists() || marker.exists() {
+            // Already migrated (or ClipaAe data exists): never copy again.
+            let _ = std::fs::write(&marker, b"migrated to ClipaAe\n");
             return;
         }
         if copy_dir_recursive(legacy, dir).is_err() {
             // A partial copy must not shadow the intact legacy data.
             let _ = std::fs::remove_dir_all(dir);
+            return;
         }
+        let _ = std::fs::write(&marker, b"migrated to ClipaAe\n");
     });
 }
 

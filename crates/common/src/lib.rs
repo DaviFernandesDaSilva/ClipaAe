@@ -515,6 +515,13 @@ impl Config {
             cfg.recording_hotkey = "Alt+Shift+S".into();
             let _ = cfg.save();
         }
+        // Configs migrated from Encore still point the clips folder at the
+        // old Videos\\Encore default. Move only that untouched legacy
+        // default; a folder the user picked themselves is never rewritten.
+        if let Some(moved) = migrated_clips_dir(&cfg.clips_dir, &platform::videos_dir()) {
+            cfg.clips_dir = moved;
+            let _ = cfg.save();
+        }
         cfg
     }
 
@@ -791,6 +798,19 @@ pub fn validate_hotkey(s: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_encore_clips_dir_moves_to_clipaae() {
+        let videos = std::path::Path::new("/home/user/Videos");
+        assert_eq!(
+            migrated_clips_dir(&videos.join("Encore"), videos),
+            Some(videos.join("ClipaAe"))
+        );
+        assert_eq!(migrated_clips_dir(&videos.join("ClipaAe"), videos), None);
+        assert_eq!(migrated_clips_dir(std::path::Path::new("/mnt/games/clips"), videos), None);
+        // A user folder that merely ends in Encore elsewhere is untouched.
+        assert_eq!(migrated_clips_dir(std::path::Path::new("/mnt/Encore"), videos), None);
+    }
 
     #[test]
     fn hotkey_failure_cache_remembers_and_clears() {
@@ -1090,6 +1110,17 @@ mod tests {
         assert!(validate_hotkey("Alt+\"").is_err());
         assert!(validate_hotkey("").is_err());
         assert!(validate_hotkey("Alt+F25").is_err());
+    }
+}
+
+
+/// The ClipaAe clips folder for a config still on the untouched Encore
+/// default (`<Videos>/Encore`), or None when the folder is anything else.
+pub fn migrated_clips_dir(current: &std::path::Path, videos: &std::path::Path) -> Option<PathBuf> {
+    if current == videos.join("Encore") {
+        Some(videos.join("ClipaAe"))
+    } else {
+        None
     }
 }
 
