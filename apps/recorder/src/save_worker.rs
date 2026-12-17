@@ -143,6 +143,7 @@ mod tests {
             audio_warnings: Default::default(),
             clipper_enabled: None,
             screen_recording: Default::default(),
+            perf: None,
         }));
         let (started_tx, started_rx) = mpsc::channel();
         let (permit_tx, permit_rx) = mpsc::channel();
@@ -197,6 +198,7 @@ mod tests {
             audio_warnings: Default::default(),
             clipper_enabled: None,
             screen_recording: Default::default(),
+            perf: None,
         }));
         let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

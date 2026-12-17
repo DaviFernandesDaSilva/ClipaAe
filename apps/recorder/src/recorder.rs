@@ -1412,6 +1412,7 @@ mod tests {
             audio_warnings: Default::default(),
             clipper_enabled: None,
             screen_recording: Default::default(),
+            perf: None,
         }))
     }
 

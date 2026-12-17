@@ -126,6 +126,7 @@ fn application_audio_filters_tree_and_reconnects() {
         audio_warnings: Default::default(),
         clipper_enabled: None,
         screen_recording: Default::default(),
+            perf: None,
     }));
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel(32);

@@ -64,6 +64,35 @@ pub struct RecorderStatus {
     pub audio_warnings: [Option<String>; 3],
     #[serde(default)]
     pub screen_recording: ScreenRecordingStatus,
+    /// Live performance numbers for the Settings "Desempenho" tab.
+    /// `None` when no capture session is active (or from an older recorder).
+    #[serde(default)]
+    pub perf: Option<PerfStats>,
+}
+
+/// Live recorder performance snapshot, filled while a capture session runs.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PerfStats {
+    /// Bytes currently held in the replay ring buffer.
+    pub buffer_bytes: u64,
+    /// Ring buffer byte cap (512 MiB).
+    pub buffer_max_bytes: u64,
+    /// Seconds of footage the buffer currently covers.
+    pub buffer_secs_held: f32,
+    /// Encoder display name inferred from the GPU vendor,
+    /// e.g. "NVENC (placa NVIDIA)".
+    pub encoder_name: String,
+    /// Measured encoded bitrate over a short window; `None` until the
+    /// window has at least a second of data.
+    pub measured_bitrate_bps: Option<u64>,
+    /// Capture frames dropped since the clipper was enabled
+    /// (accumulates across watchdog restarts).
+    pub dropped_frames: u64,
+    /// Working set of the recorder process; `None` off Windows.
+    pub process_memory_bytes: Option<u64>,
+    /// Output dimensions of the active capture.
+    pub out_width: u32,
+    pub out_height: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,4 +155,35 @@ pub struct AudioDeviceInfo {
     pub name: String,
     pub kind: AudioDeviceKind,
     pub is_default: bool,
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn status_without_perf_still_deserializes() {
+        let json = r#"{"state":"Idle","target":null,"mode":"GameDetection","fps":60,"height":1080,"buffer_secs":60,"hotkey":"Alt+S","last_clip":null,"error":null}"#;
+        let st: RecorderStatus = serde_json::from_str(json).unwrap();
+        assert!(st.perf.is_none());
+    }
+
+    #[test]
+    fn perf_round_trips() {
+        let perf = PerfStats {
+            buffer_bytes: 165_000_000,
+            buffer_max_bytes: 536_870_912,
+            buffer_secs_held: 58.0,
+            encoder_name: "NVENC (placa NVIDIA)".into(),
+            measured_bitrate_bps: Some(29_800_000),
+            dropped_frames: 0,
+            process_memory_bytes: Some(174_000_000),
+            out_width: 1920,
+            out_height: 1080,
+        };
+        let back: PerfStats = serde_json::from_str(&serde_json::to_string(&perf).unwrap()).unwrap();
+        assert_eq!(back.buffer_bytes, 165_000_000);
+        assert_eq!(back.measured_bitrate_bps, Some(29_800_000));
+        assert_eq!(back.out_width, 1920);
+    }
 }
