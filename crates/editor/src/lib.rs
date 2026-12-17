@@ -79,9 +79,9 @@ fn run_ffmpeg_progress(
 fn h264_encoder_args(encoder: &str) -> Vec<String> {
     let mut args = vec!["-c:v".into(), encoder.into()];
     let quality = match encoder {
-        "h264_videotoolbox" => vec!["-b:v", "16M"],
-        "h264_nvenc" => vec!["-preset", "p4", "-cq", "20"],
-        _ => vec!["-preset", "veryfast", "-crf", "20"],
+        "h264_videotoolbox" => vec!["-b:v", "24M"],
+        "h264_nvenc" => vec!["-preset", "p5", "-cq", "18"],
+        _ => vec!["-preset", "fast", "-crf", "18"],
     };
     args.extend(quality.into_iter().map(str::to_string));
     args

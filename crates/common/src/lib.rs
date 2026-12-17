@@ -507,7 +507,7 @@ pub fn scale_dimensions(src_w: u32, src_h: u32, target_height: u32) -> (u32, u32
 pub fn target_bitrate(out_w: u32, out_h: u32, fps: u32) -> u32 {
     let px_per_sec = (out_w as u64) * (out_h as u64) * (fps.max(1) as u64);
     let base_px = 1920u64 * 1080 * 60;
-    let bps = (px_per_sec * 20_000_000) / base_px;
+    let bps = (px_per_sec * 30_000_000) / base_px;
     bps.clamp(8_000_000, 80_000_000) as u32
 }
 
@@ -793,7 +793,7 @@ mod tests {
 
     #[test]
     fn target_bitrate_scales_within_bounds() {
-        assert_eq!(target_bitrate(1920, 1080, 60), 20_000_000);
+        assert_eq!(target_bitrate(1920, 1080, 60), 30_000_000);
         assert_eq!(target_bitrate(1280, 720, 30), 8_000_000);
         assert_eq!(target_bitrate(1920, 1080, 240), 80_000_000);
     }
