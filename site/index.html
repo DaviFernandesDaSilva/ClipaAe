@@ -6,7 +6,7 @@
   <title>ClipaAe — seus clips, do seu jeito</title>
   <link rel="canonical" href="https://clipaae.vercel.app/" />
   <meta name="theme-color" content="#100709" />
-  <meta name="description" content="ClipaAe é o gravador de clips em Rust que usa só ~7 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem." />
+  <meta name="description" content="ClipaAe é o gravador de clips em Rust que usa só 7–11 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem." />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="ClipaAe — seus clips, do seu jeito" />
   <meta property="og:description" content="Gravador de clips e replays pra jogos no Windows. Alt+S salva, o aviso na tela confirma. Grátis e código aberto." />
@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=8" />
+  <link rel="stylesheet" href="styles.css?v=9" />
   <script>document.documentElement.classList.add('js');</script>
   <script type="application/ld+json">
   {
@@ -25,7 +25,7 @@
     "name": "ClipaAe",
     "operatingSystem": "Windows 10, Windows 11",
     "applicationCategory": "MultimediaApplication",
-    "description": "Gravador de clips em Rust que usa só ~7 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem.",
+    "description": "Gravador de clips em Rust que usa só 7–11 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem.",
     "url": "https://clipaae.vercel.app/",
     "downloadUrl": "https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest",
     "softwareVersion": "0.1.0",
@@ -64,6 +64,7 @@
   </header>
 
   <div class="scroll-progress" aria-hidden="true"></div>
+  <div class="cursor-glow" aria-hidden="true"></div>
 
   <main id="topo">
     <section class="hero">
@@ -77,13 +78,14 @@
       <h1 class="hero-anim" style="--d:.3s">Seus clips,<br /><span class="accent-grad">do seu jeito.</span></h1>
       <p class="hero-sub hero-anim" style="--d:.55s">
         O ClipaAe guarda os últimos segundos do teu jogo e salva com <strong>Alt+S</strong> —
-        com um gravador em Rust que usa só <strong>~7 MB de RAM</strong> e codifica na GPU,
+        com um gravador em Rust que usa só <strong>7–11 MB de RAM</strong> e codifica na GPU,
         deixando a CPU livre pro jogo. Leve a ponto de esquecer que tá rodando.
       </p>
       <div class="hero-actions hero-anim" style="--d:.8s">
         <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar pra Windows</a>
         <a class="btn btn-ghost btn-big" href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">Ver no GitHub</a>
       </div>
+      <p class="live-pill hero-anim" style="--d:.9s"><span class="live-dot"></span> Buffer de replay sempre pronto — Alt+S e clipou</p>
       <p class="release-info" id="release-info" hidden></p>
       <p class="social-proof hero-anim" style="--d:.95s" id="social-proof" hidden></p>
       <figure class="shot shot-hero hero-anim tilt" style="--d:1.1s">
@@ -94,17 +96,17 @@
 
     <div class="marquee" aria-hidden="true">
       <div class="marquee-track">
-        <span>ALT+S PRA CLIPAR</span><span>~7 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
-        <span>ALT+S PRA CLIPAR</span><span>~7 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
+        <span>ALT+S PRA CLIPAR</span><span>7–11 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
+        <span>ALT+S PRA CLIPAR</span><span>7–11 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
       </div>
     </div>
 
     <section class="numbers reveal" aria-labelledby="desempenho-titulo">
       <p class="section-eyebrow">Desempenho</p>
       <h2 id="desempenho-titulo">Desempenho que não rouba teu FPS</h2>
-      <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o processo que fica em segundo plano usa só ~7 MB de RAM.</p>
+      <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o processo que fica em segundo plano usa só 7–11 MB de RAM.</p>
       <ul class="stat-row reveal">
-        <li><strong data-count="7" data-prefix="~" data-suffix=" MB">~7 MB</strong><span>de RAM no gravador em segundo plano</span></li>
+        <li><strong>7–11 MB</strong><span>de RAM no gravador em segundo plano</span></li>
         <li><strong>GPU</strong><span>codificação por hardware, CPU livre pro jogo</span></li>
         <li><strong data-count="512" data-suffix=" MiB">512 MiB</strong><span>teto de memória do buffer de replay</span></li>
         <li><strong>0 Electron</strong><span>app nativo em Rust + Tauri, sem navegador embutido</span></li>
@@ -116,7 +118,7 @@
           </thead>
           <tbody>
             <tr><td>Runtime</td><td class="highlight-cell">Rust nativo + WebView do sistema</td><td>Um Chromium inteiro embutido no app</td></tr>
-            <tr><td>RAM em segundo plano</td><td class="highlight-cell">~7 MB no gravador</td><td>Dezenas a centenas de MB só do runtime</td></tr>
+            <tr><td>RAM em segundo plano</td><td class="highlight-cell">7–11 MB no gravador</td><td>Dezenas a centenas de MB só do runtime</td></tr>
             <tr><td>Codificação de vídeo</td><td class="highlight-cell">Encoder de hardware da GPU</td><td>Varia; muitos caem pra CPU</td></tr>
             <tr><td>Conta e nuvem</td><td class="highlight-cell">Nenhuma: tudo fica no teu PC</td><td>Conta e upload costumam ser o padrão</td></tr>
           </tbody>
@@ -134,7 +136,7 @@
         </article>
         <article>
           <h3>Memória sob controle</h3>
-          <p>Sem vazamentos silenciosos: o buffer de replay tem teto fixo de 512 MiB e o processo em segundo plano fica na casa dos 7 MB. Tu sabe exatamente quanto ele usa — hoje e daqui a 3 horas de jogo.</p>
+          <p>Sem vazamentos silenciosos: o buffer de replay tem teto fixo de 512 MiB e o processo em segundo plano fica entre 7 e 11 MB. Tu sabe exatamente quanto ele usa — hoje e daqui a 3 horas de jogo.</p>
         </article>
         <article>
           <h3>Tauri, não Electron</h3>
@@ -158,6 +160,7 @@
       <article class="feature reverse reveal">
         <div class="feature-text">
           <h3>Alt+S e pronto — com confirmação na tela</h3>
+          <p class="keycaps" aria-hidden="true"><kbd>Alt</kbd><span>+</span><kbd class="key-s">S</kbd></p>
           <p>Apertou o atalho, o clip salva e um aviso aparece por cima do jogo com a miniatura do clip e um som de confirmação. Tu sabe na hora que funcionou, sem alt-tab. O aviso nunca entra na gravação, e posição, duração e som são configuráveis.</p>
         </div>
         <figure class="shot tilt"><img src="assets/notificacoes.webp" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
@@ -249,7 +252,7 @@
       </details>
       <details>
         <summary>Quais são os requisitos?</summary>
-        <p>Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits. O gravador usa o encoder de hardware da tua GPU (AMD, NVIDIA ou Intel) e fica em torno de 7 MB de RAM.</p>
+        <p>Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits. O gravador usa o encoder de hardware da tua GPU (AMD, NVIDIA ou Intel) e fica entre 7 e 11 MB de RAM.</p>
       </details>
       <details>
         <summary>Onde os clips ficam salvos?</summary>
@@ -286,7 +289,7 @@
     <p class="footer-note">Feito por Davi Fernandes da Silva - 2026</p>
   </footer>
 
-  <script src="main.js?v=8" defer></script>
+  <script src="main.js?v=9" defer></script>
   <script defer src="/_vercel/insights/script.js"></script>
   <div class="mobile-download" id="mobile-download">
     <div class="mobile-download-text"><strong>ClipaAe!</strong><span data-version-label>Grátis pra Windows</span></div>

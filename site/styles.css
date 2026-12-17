@@ -725,7 +725,104 @@ html.js .reveal.visible .stat-row li:nth-child(4) { transition-delay: 0.3s; }
   50% { opacity: 1; transform: scale(1.06); }
 }
 
-.tilt { transition: transform 0.25s ease, box-shadow 0.25s ease; will-change: transform; }
+.tilt {
+  position: relative;
+  transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 0.45s ease;
+  will-change: transform;
+  transform-style: preserve-3d;
+}
+.tilt.tilting { transition: transform 0.08s linear, box-shadow 0.2s ease; }
+html.js .feature.visible .shot.tilting { transition: transform 0.08s linear, box-shadow 0.2s ease; }
+html.js .feature.visible .shot.tilt { transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1), box-shadow 0.45s ease; }
+.tilt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(480px circle at var(--gx, 50%) var(--gy, 50%), rgba(255, 255, 255, 0.14), transparent 55%);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  pointer-events: none;
+}
+.tilt:hover::after { opacity: 1; }
+.tilt:hover { box-shadow: 0 30px 70px rgba(0, 0, 0, 0.6), 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); }
+
+/* Cursor ambient glow */
+.cursor-glow {
+  position: fixed;
+  width: 520px;
+  height: 520px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 1;
+  background: radial-gradient(circle, rgba(232, 27, 48, 0.07), transparent 65%);
+  transform: translate(-50%, -50%);
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .cursor-glow { display: block; }
+}
+
+/* Live pill + keycaps */
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 18px;
+  padding: 7px 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--onyx-2);
+  font-size: 0.9rem;
+  color: var(--text-dim);
+}
+.live-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent-lit);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(232, 27, 48, 0.55); }
+  70% { box-shadow: 0 0 0 9px rgba(232, 27, 48, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(232, 27, 48, 0); }
+}
+
+.keycaps { display: flex; align-items: center; gap: 8px; margin: 4px 0 14px; }
+.keycaps kbd {
+  font-family: Manrope, sans-serif;
+  font-weight: 800;
+  font-size: 0.95rem;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--onyx-3);
+  border: 1px solid var(--line);
+  border-bottom-width: 3px;
+  color: var(--text);
+}
+.keycaps .key-s { animation: key-press 2.4s ease-in-out infinite; }
+@keyframes key-press {
+  0%, 55%, 100% { transform: translateY(0); border-bottom-width: 3px; background: var(--onyx-3); }
+  65%, 80% { transform: translateY(2px); border-bottom-width: 1px; background: var(--accent); color: #fff; }
+}
+
+/* Card hover lift */
+.stat-row li, .rust-grid article, .steps-grid li {
+  transition: transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1), border-color 0.3s ease, box-shadow 0.3s ease;
+}
+.stat-row li:hover, .rust-grid article:hover, .steps-grid li:hover {
+  transform: translateY(-5px);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+/* Hero screenshot idle float */
+.shot-hero img { animation: hero-float 6s ease-in-out infinite; }
+@keyframes hero-float {
+  0%, 100% { transform: scale(1.07) translateY(0); }
+  50% { transform: scale(1.07) translateY(-6px); }
+}
 .btn:hover { transform: translateY(-2px); }
 .btn-primary:hover { box-shadow: 0 10px 28px rgba(194, 1, 20, 0.35); }
 .btn:active { transform: translateY(0); }

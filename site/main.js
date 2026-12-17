@@ -56,18 +56,66 @@
   );
   for (const el of document.querySelectorAll('[data-count]')) countObserver.observe(el);
 
-  if (!reduced && window.matchMedia('(hover: hover)').matches) {
+  if (window.matchMedia('(hover: hover)').matches) {
     for (const el of document.querySelectorAll('.tilt')) {
+      el.addEventListener('mouseenter', () => el.classList.add('tilting'));
       el.addEventListener('mousemove', (event) => {
         const rect = el.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width - 0.5;
         const y = (event.clientY - rect.top) / rect.height - 0.5;
-        el.style.transform = `perspective(1100px) rotateX(${(-y * 4).toFixed(2)}deg) rotateY(${(x * 5).toFixed(2)}deg) translateY(-3px)`;
+        el.style.transform = `perspective(900px) rotateX(${(-y * 13).toFixed(2)}deg) rotateY(${(x * 16).toFixed(2)}deg) scale(1.03) translateY(-4px)`;
+        el.style.setProperty('--gx', `${(x + 0.5) * 100}%`);
+        el.style.setProperty('--gy', `${(y + 0.5) * 100}%`);
       });
       el.addEventListener('mouseleave', () => {
+        el.classList.remove('tilting');
         el.style.transform = '';
       });
     }
+
+    // Ambient glow trailing the cursor.
+    const glow = document.querySelector('.cursor-glow');
+    if (glow) {
+      let gx = innerWidth / 2;
+      let gy = innerHeight / 3;
+      let tx = gx;
+      let ty = gy;
+      window.addEventListener('mousemove', (event) => {
+        tx = event.clientX;
+        ty = event.clientY;
+      }, { passive: true });
+      const followGlow = () => {
+        gx += (tx - gx) * 0.08;
+        gy += (ty - gy) * 0.08;
+        glow.style.left = `${gx}px`;
+        glow.style.top = `${gy}px`;
+        requestAnimationFrame(followGlow);
+      };
+      requestAnimationFrame(followGlow);
+    }
+  }
+
+  // Marquee driven by JS: speeds up with scroll velocity.
+  const marqueeTrack = document.querySelector('.marquee-track');
+  if (marqueeTrack) {
+    marqueeTrack.style.animation = 'none';
+    let pos = 0;
+    let velocity = 0;
+    let lastY = window.scrollY;
+    let hovering = false;
+    marqueeTrack.parentElement.addEventListener('mouseenter', () => { hovering = true; });
+    marqueeTrack.parentElement.addEventListener('mouseleave', () => { hovering = false; });
+    const marqueeStep = () => {
+      const dy = window.scrollY - lastY;
+      lastY = window.scrollY;
+      velocity = velocity * 0.92 + Math.abs(dy) * 0.35;
+      if (!hovering) pos -= 0.55 + Math.min(velocity, 14);
+      const half = marqueeTrack.scrollWidth / 2;
+      if (half > 0 && -pos >= half) pos += half;
+      marqueeTrack.style.transform = `translateX(${pos}px)`;
+      requestAnimationFrame(marqueeStep);
+    };
+    requestAnimationFrame(marqueeStep);
   }
 
   const nav = document.querySelector('.nav');
