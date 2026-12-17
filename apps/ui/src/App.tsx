@@ -23,6 +23,7 @@ import { EditorView } from './components/EditorView';
 import { LibraryView } from './components/LibraryView';
 import { MontageModal } from './components/MontageModal';
 import { SettingsModal } from './components/SettingsModal';
+import { OnboardingModal } from './components/OnboardingModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './theme';
 import { useLanguage, useT } from './i18n';
@@ -525,6 +526,24 @@ export function App() {
           onRevealClip={(c) => handleReveal(c.path)}
           onDeleteClip={handleDeleteClip}
           onCreateMontage={(picked) => setMontageClips(picked)}
+        />
+      )}
+
+      {config && !config.onboarding_done && (
+        <OnboardingModal
+          config={config}
+          onFinish={(next) => {
+            void (async () => {
+              try {
+                await handleSaveConfig({ ...next, onboarding_done: true });
+                if (next.start_clipper_on_launch && platform.recording) {
+                  await startRecorder().catch(() => {});
+                }
+              } catch (e) {
+                pushToast('error', String(e));
+              }
+            })();
+          }}
         />
       )}
 

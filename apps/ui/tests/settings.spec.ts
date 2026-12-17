@@ -160,3 +160,33 @@ test('clipper autostart toggle and diagnostics export work', async ({ page }) =>
   await expect(page.getByText(/Saved to .*clipaae-diagnostico/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible();
 });
+
+test('first-run onboarding walks through the essentials and saves them', async ({ page }) => {
+  await mockDesktop(page, { config: { onboarding_done: false } });
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await expect(page.getByText(/idealized and developed by Davi Fernandes/)).toBeVisible();
+  await page.getByRole('button', { name: 'Get started' }).click();
+  await page.locator('#onboarding-hotkey').click();
+  await page.keyboard.press('Alt+F9');
+  await expect(page.locator('#onboarding-hotkey')).toContainText('Alt+F9');
+  await page.getByRole('radio', { name: '30s' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByRole('button', { name: 'Blue' }).click();
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await expect(page.getByText(/Press Alt\+F9 in game to save the last 30 seconds/)).toBeVisible();
+  await page.getByRole('button', { name: 'Start clipping' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeHidden();
+  const accentBase = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
+  expect(accentBase).toBe('#1971c2');
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('radio', { name: '30s' })).toBeChecked();
+});
+
+test('first-run onboarding can be skipped', async ({ page }) => {
+  await mockDesktop(page, { config: { onboarding_done: false } });
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+});

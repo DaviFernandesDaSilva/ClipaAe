@@ -21,6 +21,7 @@ export const config: Config = {
   language: 'en',
   accent_color: '#c20114',
   start_clipper_on_launch: true,
+  onboarding_done: true,
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
 };

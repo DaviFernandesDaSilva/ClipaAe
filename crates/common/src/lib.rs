@@ -145,6 +145,8 @@ pub struct Config {
     /// Start the replay clipper as soon as the app opens.
     #[serde(default = "default_start_clipper_on_launch")]
     pub start_clipper_on_launch: bool,
+    /// Whether the first-run welcome flow has been completed or skipped.
+    pub onboarding_done: bool,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -176,6 +178,7 @@ impl Default for Config {
             language: Language::PtBr,
             accent_color: default_accent_color(),
             start_clipper_on_launch: default_start_clipper_on_launch(),
+            onboarding_done: false,
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -680,6 +683,8 @@ mod tests {
         assert_eq!(english.accent_color, "#c20114");
         // ...and the clipper starts with the app.
         assert!(english.start_clipper_on_launch);
+        // Legacy configs have not seen the welcome flow yet.
+        assert!(!english.onboarding_done);
         let off: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
         assert!(!off.notify_on_clip_saved);

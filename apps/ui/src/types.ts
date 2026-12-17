@@ -33,6 +33,7 @@ export interface Config {
   language: Language;
   accent_color: string;
   start_clipper_on_launch: boolean;
+  onboarding_done: boolean;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;

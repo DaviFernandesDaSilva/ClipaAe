@@ -49,9 +49,9 @@ interface AudioProfileValues {
   mic_device: string | null;
 }
 
-const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
-const FPS_OPTIONS = [30, 60, 120, 144, 240];
-const HEIGHT_OPTIONS: { label: string; value: number }[] = [
+export const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
+export const FPS_OPTIONS = [30, 60, 120, 144, 240];
+export const HEIGHT_OPTIONS: { label: string; value: number }[] = [
   { label: 'Native', value: 0 },
   { label: '1440p', value: 1440 },
   { label: '1080p', value: 1080 },
@@ -133,7 +133,7 @@ function mapCodeToHotkeyToken(e: KeyboardEvent): string | null {
   return null;
 }
 
-function formatKeyCombo(e: KeyboardEvent): string | null {
+export function formatKeyCombo(e: KeyboardEvent): string | null {
   const ignoreKeys = [
     'Control',
     'Alt',
