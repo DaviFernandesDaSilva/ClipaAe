@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClipaAe — seus clips, do seu jeito</title>
+  <meta name="description" content="ClipaAe grava os últimos segundos do teu jogo com um atalho: aviso na tela, áudio em faixas separadas, editor com Ctrl+V e só ~7 MB de RAM. Grátis e código aberto pra Windows." />
+  <link rel="canonical" href="https://clipaae.vercel.app/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="ClipaAe — seus clips, do seu jeito" />
+  <meta property="og:description" content="Gravador de clips e replays pra jogos no Windows. Alt+S salva, o aviso na tela confirma. Grátis e código aberto." />
+  <meta property="og:url" content="https://clipaae.vercel.app/" />
+  <meta property="og:image" content="https://clipaae.vercel.app/assets/og.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="#topo" aria-label="ClipaAe — início">
+      <img src="assets/icon.png" alt="" width="32" height="32" />
+      <span>ClipaAe<em>!</em></span>
+    </a>
+    <nav class="nav-links" aria-label="Seções">
+      <a href="#recursos">Recursos</a>
+      <a href="#como-funciona">Como funciona</a>
+      <a href="#faq">FAQ</a>
+      <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <a class="btn btn-primary btn-nav" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar</a>
+  </header>
+
+  <main id="topo">
+    <section class="hero">
+      <p class="eyebrow">Windows · Grátis · Código aberto</p>
+      <h1>Seus clips,<br />do seu jeito.</h1>
+      <p class="hero-sub">
+        O ClipaAe guarda os últimos segundos do teu jogo e salva com <strong>Alt+S</strong> —
+        com aviso na tela, áudio em faixas separadas e um gravador que usa só
+        <strong>~7 MB de RAM</strong>. Sem conta, sem nuvem: os clips ficam no teu PC.
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar pra Windows</a>
+        <a class="btn btn-ghost btn-big" href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">Ver no GitHub</a>
+      </div>
+      <p class="release-info" id="release-info" hidden></p>
+      <figure class="shot shot-hero">
+        <img src="assets/biblioteca.png" alt="Biblioteca do ClipaAe com replays organizados por jogo, selo Novo e botão Salvar clip" width="1340" height="840" />
+      </figure>
+    </section>
+
+    <section class="numbers" aria-labelledby="numeros-titulo">
+      <h2 id="numeros-titulo">Números honestos</h2>
+      <p class="section-sub">Tu escolhe o equilíbrio entre nitidez e tamanho. Estes são os tamanhos reais de um clip de 30 segundos em 1080p60:</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Preset</th><th>Bitrate</th><th>Clip de 30s</th><th>Pra quem</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Economia</td><td>12 Mbps</td><td>~45 MB</td><td>Compartilhar rápido, disco apertado</td></tr>
+            <tr class="highlight"><td>Equilibrada</td><td>20 Mbps</td><td>~75 MB</td><td>O padrão: nítido sem pesar</td></tr>
+            <tr><td>Alta</td><td>30 Mbps</td><td>~113 MB</td><td>Máxima nitidez pra editar depois</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <ul class="stat-row">
+        <li><strong>~7 MB</strong><span>de RAM no gravador</span></li>
+        <li><strong>3 faixas</strong><span>de áudio: jogo, chat e microfone</span></li>
+        <li><strong>0 contas</strong><span>sem cadastro, sem nuvem</span></li>
+        <li><strong>100% grátis</strong><span>código aberto (GPL-3.0)</span></li>
+      </ul>
+    </section>
+
+    <section id="recursos" class="features">
+      <h2>Feito pra clipar sem sair do jogo</h2>
+
+      <article class="feature">
+        <div class="feature-text">
+          <h3>Alt+S e pronto — com confirmação na tela</h3>
+          <p>Apertou o atalho, o clip salva e um aviso aparece por cima do jogo com a miniatura do clip e um som de confirmação. Tu sabe na hora que funcionou, sem alt-tab. O aviso nunca entra na gravação, e posição, duração e som são configuráveis.</p>
+        </div>
+        <figure class="shot"><img src="assets/notificacoes.png" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
+      </article>
+
+      <article class="feature reverse">
+        <div class="feature-text">
+          <h3>Biblioteca que se organiza sozinha</h3>
+          <p>Clips agrupados por jogo, selo <strong>Novo</strong> nos que tu ainda não viu, busca, tags e favoritos. O nome do arquivo segue o teu padrão — <code>ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}</code> — pra achar qualquer jogada depois.</p>
+        </div>
+        <figure class="shot"><img src="assets/clips-novos.png" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
+      </article>
+
+      <article class="feature">
+        <div class="feature-text">
+          <h3>Qualidade do teu tamanho</h3>
+          <p>Presets de qualidade com o tamanho estimado na tela, resolução até Nativa e 30–120 FPS. O bitrate escala de forma inteligente com resolução e FPS, então clip em 1440p ou 120 FPS não explode de tamanho.</p>
+        </div>
+        <figure class="shot"><img src="assets/qualidade.png" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
+      </article>
+
+      <article class="feature reverse">
+        <div class="feature-text">
+          <h3>Editor e Ctrl+V direto pro Discord</h3>
+          <p>Corta o pedaço que importa, ajusta o volume de cada faixa de áudio, monta highlights e clica em compartilhar: o clip vai pro teu Ctrl+V já comprimido pra compartilhar. É só colar no Discord ou no WhatsApp.</p>
+        </div>
+        <figure class="shot"><img src="assets/editor.png" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
+      </article>
+
+      <article class="feature">
+        <div class="feature-text">
+          <h3>Do teu jeito, em português</h3>
+          <p>Interface em PT-BR (com inglês incluso), cor de destaque personalizável, sons de confirmação à escolha e um onboarding rápido na primeira abertura. Feito em Rust + Tauri pra ser leve de verdade.</p>
+        </div>
+        <figure class="shot"><img src="assets/onboarding.png" alt="Tela de boas-vindas do ClipaAe na primeira abertura" width="1340" height="840" loading="lazy" /></figure>
+      </article>
+    </section>
+
+    <section id="como-funciona" class="steps">
+      <h2>Como funciona</h2>
+      <ol class="steps-grid">
+        <li>
+          <span class="step-num">1</span>
+          <h3>Baixa e instala</h3>
+          <p>Um instalador só, sem pedir administrador. O ClipaAe já abre com o clipper ligado.</p>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <h3>Entra no jogo</h3>
+          <p>Ele detecta os jogos mais comuns automaticamente — e dá pra adicionar qualquer outro nas configurações.</p>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <h3>Aperta Alt+S</h3>
+          <p>Os últimos segundos viram clip, o aviso confirma na tela e a jogada fica guardada na biblioteca.</p>
+        </li>
+      </ol>
+      <figure class="shot shot-installer">
+        <img src="assets/instalador.png" alt="Instalador do ClipaAe com a identidade visual do app" width="1006" height="772" loading="lazy" />
+      </figure>
+    </section>
+
+    <section id="faq" class="faq">
+      <h2>Perguntas frequentes</h2>
+      <details>
+        <summary>O Windows mostrou um aviso azul ao instalar. É seguro?</summary>
+        <p>É o SmartScreen avisando que o instalador ainda não tem assinatura digital — comum em projetos independentes. Clica em <strong>Mais informações</strong> → <strong>Executar assim mesmo</strong>. O código é aberto e tu pode conferir tudo no GitHub.</p>
+      </details>
+      <details>
+        <summary>Quais são os requisitos?</summary>
+        <p>Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits. O gravador usa o encoder de hardware da tua GPU (AMD, NVIDIA ou Intel) e fica em torno de 7 MB de RAM.</p>
+      </details>
+      <details>
+        <summary>Onde os clips ficam salvos?</summary>
+        <p>Na pasta <code>Vídeos\ClipaAe</code>, no teu PC. Nada é enviado pra nuvem e não precisa de conta. A pasta pode ser trocada nas configurações.</p>
+      </details>
+      <details>
+        <summary>Como funcionam as atualizações?</summary>
+        <p>O app verifica se há versão nova e avisa. A atualização é instalar a versão nova por cima — configurações e clips são mantidos.</p>
+      </details>
+      <details>
+        <summary>Achei um bug. Como mando feedback?</summary>
+        <p>No app, em <strong>Configurações → Suporte</strong>, os botões de sugestão e problema abrem o WhatsApp do desenvolvedor com a mensagem pronta. Se der, anexa o diagnóstico gerado na mesma tela — ele traz versão, configurações e logs, sem os teus clips.</p>
+      </details>
+    </section>
+
+    <section class="cta-final">
+      <h2>Experimenta aí</h2>
+      <p>Instala em um minuto e clipa a próxima jogada.</p>
+      <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar o ClipaAe</a>
+      <p class="release-info" data-release-info hidden></p>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-brand">
+      <img src="assets/icon.png" alt="" width="28" height="28" />
+      <span>ClipaAe<em>!</em></span>
+    </div>
+    <nav class="footer-links" aria-label="Rodapé">
+      <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://wa.me/5588992597379" target="_blank" rel="noopener">Feedback no WhatsApp</a>
+      <a href="#faq">FAQ</a>
+    </nav>
+    <p class="footer-note">Feito por Davi Fernandes da Silva. Fork brasileiro do <a href="https://github.com/yancelic/Encore" target="_blank" rel="noopener">Encore</a>, código aberto sob GPL-3.0.</p>
+  </footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # ClipaAe Landing Site Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Build the ClipaAe landing page in `site/` (static, Vercel-served) per the approved design.
 
@@ -38,50 +38,50 @@
 - Create: `site/assets/og.png` (social preview image)
 - Create: `site/assets/fonts/Manrope-Regular.ttf`, `Manrope-SemiBold.ttf`, `Manrope-ExtraBold.ttf`, `BarlowCondensed-Medium.ttf`, `BarlowCondensed-SemiBold.ttf` (copies from `apps/ui/src/assets/fonts/`)
 
-- [ ] Copy assets; downscale any image wider than 1600 px; record final dimensions/sizes.
-- [ ] Verify each file exists and is a valid image/font (`file` command).
+- [x] Copy assets; downscale any image wider than 1600 px; record final dimensions/sizes.
+- [x] Verify each file exists and is a valid image/font (`file` command).
 
 ### Task 2: Page structure and copy
 
 **Files:**
 - Create: `site/index.html`
 
-- [ ] Head: title, meta description, OG/Twitter tags, favicon (icon.png), font preloads, stylesheet.
-- [ ] Fixed nav: icon + ClipaAe!, links Recursos/Como funciona/FAQ, GitHub link, Baixar button (`data-download`).
-- [ ] Hero: headline, value line with bold numbers, download + GitHub buttons, version/size line (`#release-info`), hero screenshot (biblioteca.png).
-- [ ] Numbers band: presets table (Economia/Equilibrada/Alta, Mbps + MB/30 s), RAM, "sem conta, sem nuvem".
-- [ ] Feature sections alternating text/screenshot: aviso na tela; biblioteca e selo Novo; editor + Ctrl+V; áudio em faixas; qualidade configurável; PT-BR e cor personalizável.
-- [ ] Como funciona: 3 numbered steps.
-- [ ] FAQ (`<details>`): SmartScreen, requisitos, onde ficam os clips, atualizações, feedback/diagnóstico.
-- [ ] Final CTA + footer (WhatsApp, GitHub, GPL/Encore credit, author).
-- [ ] Verify: open the file, all sections render, anchors resolve, alt texts present.
+- [x] Head: title, meta description, OG/Twitter tags, favicon (icon.png), font preloads, stylesheet.
+- [x] Fixed nav: icon + ClipaAe!, links Recursos/Como funciona/FAQ, GitHub link, Baixar button (`data-download`).
+- [x] Hero: headline, value line with bold numbers, download + GitHub buttons, version/size line (`#release-info`), hero screenshot (biblioteca.png).
+- [x] Numbers band: presets table (Economia/Equilibrada/Alta, Mbps + MB/30 s), RAM, "sem conta, sem nuvem".
+- [x] Feature sections alternating text/screenshot: aviso na tela; biblioteca e selo Novo; editor + Ctrl+V; áudio em faixas; qualidade configurável; PT-BR e cor personalizável.
+- [x] Como funciona: 3 numbered steps.
+- [x] FAQ (`<details>`): SmartScreen, requisitos, onde ficam os clips, atualizações, feedback/diagnóstico.
+- [x] Final CTA + footer (WhatsApp, GitHub, GPL/Encore credit, author).
+- [x] Verify: open the file, all sections render, anchors resolve, alt texts present.
 
 ### Task 3: Styling
 
 **Files:**
 - Create: `site/styles.css`
 
-- [ ] Tokens from spec; layout max-width ~1120 px; responsive breakpoints at 900/640 px; nav collapses to icon + Baixar on small screens.
-- [ ] Buttons: primary red, ghost secondary; focus-visible states; reduced-motion respect.
-- [ ] Screenshot frames: subtle border/radius/shadow on onyx; alternating feature rows stack on mobile.
-- [ ] Verify via screenshots (Task 5).
+- [x] Tokens from spec; layout max-width ~1120 px; responsive breakpoints at 900/640 px; nav collapses to icon + Baixar on small screens.
+- [x] Buttons: primary red, ghost secondary; focus-visible states; reduced-motion respect.
+- [x] Screenshot frames: subtle border/radius/shadow on onyx; alternating feature rows stack on mobile.
+- [x] Verify via screenshots (Task 5).
 
 ### Task 4: Download resolver
 
 **Files:**
 - Create: `site/main.js`
 
-- [ ] On load, fetch `https://api.github.com/repos/DaviFernandesDaSilva/ClipaAe/releases/latest`; find asset ending `_x64-setup.exe`; set all `[data-download]` hrefs to its `browser_download_url`; fill `#release-info` with `tag_name` + size in MB.
-- [ ] On any failure, leave hrefs at the releases/latest fallback and hide the version line.
-- [ ] Verify: with network, button resolves to the v0.1.0 asset; with fetch blocked (devtools), fallback still downloads.
+- [x] On load, fetch `https://api.github.com/repos/DaviFernandesDaSilva/ClipaAe/releases/latest`; find asset ending `_x64-setup.exe`; set all `[data-download]` hrefs to its `browser_download_url`; fill `#release-info` with `tag_name` + size in MB.
+- [x] On any failure, leave hrefs at the releases/latest fallback and hide the version line.
+- [x] Verify: with network, button resolves to the v0.1.0 asset; with fetch blocked (devtools), fallback still downloads.
 
 ### Task 5: Verification
 
-- [ ] Serve `site/` locally (`python3 -m http.server`), screenshot desktop 1440×900 and mobile 390×844 with Playwright; inspect for overflow, contrast, alignment.
-- [ ] Click-through: nav anchors, FAQ toggles, download button target, WhatsApp/GitHub links.
-- [ ] Fix issues found; re-screenshot.
+- [x] Serve `site/` locally (`python3 -m http.server`), screenshot desktop 1440×900 and mobile 390×844 with Playwright; inspect for overflow, contrast, alignment.
+- [x] Click-through: nav anchors, FAQ toggles, download button target, WhatsApp/GitHub links.
+- [x] Fix issues found; re-screenshot.
 
 ### Task 6: Ship
 
-- [ ] Commit `site/` + plan/spec updates; `git format-patch --binary` for Davi (`git am --3way` from Downloads).
-- [ ] Davi: push, create Vercel project (Import repo, Root Directory `site`, framework Other), confirm `clipaae.vercel.app` serves the page and the download button resolves.
+- [x] Commit `site/` + plan/spec updates; `git format-patch --binary` for Davi (`git am --3way` from Downloads).
+- [x] Davi: push, create Vercel project (Import repo, Root Directory `site`, framework Other), confirm `clipaae.vercel.app` serves the page and the download button resolves.
