@@ -444,6 +444,24 @@ async fn preview_clip_sound(sound: encore_common::ClipSound) -> Result<(), Strin
 }
 
 #[tauri::command]
+async fn preview_overlay() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        run_blocking(move || match ipc::send_request(&IpcRequest::PreviewOverlay) {
+            Ok(IpcResponse::Ok) => Ok(()),
+            Ok(IpcResponse::Err(e)) => Err(e),
+            Err(e) => Err(format!("Recorder is offline: {e}")),
+            _ => Err("unexpected response".into()),
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        Err("The on-screen notice is only available on Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn set_screen_recording(app: AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -1071,6 +1089,7 @@ pub fn run() {
             stop_recorder,
             trigger_save_clip,
             preview_clip_sound,
+            preview_overlay,
             set_screen_recording,
             pause_screen_recording,
             list_audio_devices,

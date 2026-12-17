@@ -36,6 +36,8 @@ export const triggerSaveClip = (): Promise<void> =>
 export const previewClipSound = (sound: ClipSound): Promise<void> =>
   invoke<void>('preview_clip_sound', { sound });
 
+export const previewOverlay = (): Promise<void> => invoke<void>('preview_overlay');
+
 export const setScreenRecording = (enabled: boolean): Promise<void> =>
   invoke<void>('set_screen_recording', { enabled });
 

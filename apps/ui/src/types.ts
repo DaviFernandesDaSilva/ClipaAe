@@ -30,6 +30,10 @@ export interface Config {
   start_with_windows: boolean;
   notify_on_clip_saved: boolean;
   clip_sound: ClipSound;
+  overlay_enabled: boolean;
+  overlay_position: OverlayPosition;
+  overlay_duration_secs: number;
+  overlay_show_thumbnail: boolean;
   language: Language;
   accent_color: string;
   start_clipper_on_launch: boolean;
@@ -40,6 +44,7 @@ export interface Config {
 }
 
 export type ClipSound = 'classic' | 'click' | 'chime' | 'bell' | 'deep' | 'none';
+export type OverlayPosition = 'top_left' | 'top_right' | 'bottom_left' | 'bottom_right';
 
 export type Language = 'pt-BR' | 'en';
 

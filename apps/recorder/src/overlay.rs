@@ -1,0 +1,604 @@
+//! On-screen save notice: a small topmost panel shown over the game when a
+//! clip or recording finishes saving.
+//!
+//! The panel is an ordinary layered window kept in the topmost band and
+//! re-asserted every fade tick, so it stays visible over borderless and
+//! flip-model fullscreen games (the presentation mode Windows uses for
+//! most fullscreen titles). It is excluded from capture, so it never
+//! appears inside the saved clip, and clicks pass through it. True
+//! exclusive-fullscreen games composite nothing above themselves; there
+//! the sound and tray notification remain the signal. No injection into
+//! the game process is used, so anti-cheat software sees nothing unusual.
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::sync::OnceLock;
+
+use encore_common::OverlayPosition;
+use windows::core::w;
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DeleteDC, DeleteObject, DrawTextW,
+    GetDC, GetDeviceCaps, GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER,
+    BLENDFUNCTION, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_END_ELLIPSIS,
+    DT_LEFT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_BOLD, FW_NORMAL, LOGPIXELSX,
+    MONITORINFO, MONITOR_DEFAULTTOPRIMARY, OUT_DEFAULT_PRECIS, PROOF_QUALITY, RGBQUAD,
+    TRANSPARENT,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::WindowsAndMessaging::{
+    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetForegroundWindow,
+    GetMessageW, KillTimer, PostMessageW, PostQuitMessage, RegisterClassW, SetTimer,
+    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, TranslateMessage, UpdateLayeredWindow,
+    WDA_EXCLUDEFROMCAPTURE, WM_APP, WM_DESTROY, WM_TIMER, WNDCLASSW, HWND_TOPMOST, SW_HIDE,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, ULW_ALPHA, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+};
+
+const WM_OVERLAY_SHOW: u32 = WM_APP + 11;
+const TIMER_ID: usize = 1;
+const TICK_MS: u32 = 16;
+
+pub struct OverlayRequest {
+    pub title: String,
+    pub body: String,
+    pub success: bool,
+    pub clip_path: Option<PathBuf>,
+    pub position: OverlayPosition,
+    pub duration_secs: u32,
+    pub show_thumbnail: bool,
+}
+
+static SENDER: OnceLock<mpsc::Sender<OverlayRequest>> = OnceLock::new();
+static THREAD_HWND: OnceLock<isize> = OnceLock::new();
+
+/// Queue a notice for the overlay thread, starting it on first use.
+pub fn show(request: OverlayRequest) {
+    let sender = SENDER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<OverlayRequest>();
+        std::thread::Builder::new()
+            .name("clipaae-overlay".into())
+            .spawn(move || overlay_thread(rx))
+            .expect("overlay thread");
+        tx
+    });
+    let _ = sender.send(request);
+    if let Some(hwnd) = THREAD_HWND.get() {
+        unsafe {
+            let _ = PostMessageW(Some(HWND(*hwnd as *mut _)), WM_OVERLAY_SHOW, WPARAM(0), LPARAM(0));
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Phase {
+    Hidden,
+    FadeIn,
+    Hold,
+    FadeOut,
+}
+
+struct OverlayState {
+    phase: Phase,
+    alpha: u8,
+    hold_until_ms: u64,
+    duration_ms: u64,
+    width: i32,
+    height: i32,
+    pixels: Vec<u8>,
+}
+
+fn overlay_thread(rx: mpsc::Receiver<OverlayRequest>) {
+    unsafe {
+        let instance = GetModuleHandleW(None).unwrap_or_default();
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(overlay_wndproc),
+            hInstance: instance.into(),
+            lpszClassName: w!("ClipaAeOverlay"),
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        let hwnd = match CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            w!("ClipaAeOverlay"),
+            w!("ClipaAe"),
+            WS_POPUP,
+            0,
+            0,
+            10,
+            10,
+            None,
+            None,
+            Some(instance.into()),
+            None,
+        ) {
+            Ok(hwnd) => hwnd,
+            Err(_) => return,
+        };
+        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+        let _ = THREAD_HWND.set(hwnd.0 as isize);
+
+        let mut state = OverlayState {
+            phase: Phase::Hidden,
+            alpha: 0,
+            hold_until_ms: 0,
+            duration_ms: 3000,
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        };
+        let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            match msg.message {
+                WM_OVERLAY_SHOW => {
+                    let mut latest = None;
+                    while let Ok(req) = rx.try_recv() {
+                        latest = Some(req);
+                    }
+                    if let Some(req) = latest {
+                        present(hwnd, &mut state, &req);
+                    }
+                }
+                WM_TIMER if msg.wParam.0 == TIMER_ID => tick(hwnd, &mut state),
+                _ => {}
+            }
+        }
+    }
+}
+
+unsafe extern "system" fn overlay_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_DESTROY {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Render the panel for `req`, place it, and start the fade-in.
+unsafe fn present(hwnd: HWND, state: &mut OverlayState, req: &OverlayRequest) {
+    unsafe {
+        let scale = dpi_scale();
+        let thumb = if req.show_thumbnail && req.success {
+            req.clip_path.as_deref().and_then(load_thumbnail)
+        } else {
+            None
+        };
+        let (pixels, width, height) = render_panel(req, thumb.as_ref(), scale);
+        state.pixels = pixels;
+        state.width = width;
+        state.height = height;
+        state.duration_ms = (req.duration_secs.clamp(1, 10) as u64) * 1000;
+        state.phase = Phase::FadeIn;
+        let (x, y) = corner_position(req.position, width, height, scale);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            x,
+            y,
+            width,
+            height,
+            SWP_NOACTIVATE,
+        );
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        push_frame(hwnd, state);
+        SetTimer(Some(hwnd), TIMER_ID, TICK_MS, None);
+    }
+}
+
+unsafe fn tick(hwnd: HWND, state: &mut OverlayState) {
+    unsafe {
+        // Games can take the topmost band back; re-assert it every tick.
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        match state.phase {
+            Phase::FadeIn => {
+                state.alpha = state.alpha.saturating_add(34);
+                if state.alpha >= 255 {
+                    state.alpha = 255;
+                    state.phase = Phase::Hold;
+                    state.hold_until_ms = now_ms() + state.duration_ms;
+                }
+                push_frame(hwnd, state);
+            }
+            Phase::Hold => {
+                if now_ms() >= state.hold_until_ms {
+                    state.phase = Phase::FadeOut;
+                }
+            }
+            Phase::FadeOut => {
+                state.alpha = state.alpha.saturating_sub(17);
+                if state.alpha == 0 {
+                    state.phase = Phase::Hidden;
+                    let _ = KillTimer(Some(hwnd), TIMER_ID);
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                    return;
+                }
+                push_frame(hwnd, state);
+            }
+            Phase::Hidden => {
+                let _ = KillTimer(Some(hwnd), TIMER_ID);
+            }
+        }
+    }
+}
+
+/// Push the rendered panel to the layered window at the current alpha.
+unsafe fn push_frame(hwnd: HWND, state: &OverlayState) {
+    unsafe {
+        if state.width <= 0 || state.height <= 0 || state.pixels.is_empty() {
+            return;
+        }
+        let screen_dc = GetDC(None);
+        let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: state.width,
+                biHeight: -state.height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..Default::default()
+            },
+            bmiColors: [RGBQUAD::default()],
+        };
+        let bitmap = CreateDIBSection(Some(mem_dc), &info, windows::Win32::Graphics::Gdi::DIB_RGB_COLORS, &mut bits, None, 0);
+        if let Ok(bitmap) = bitmap {
+            std::ptr::copy_nonoverlapping(state.pixels.as_ptr(), bits as *mut u8, state.pixels.len());
+            let old = SelectObject(mem_dc, bitmap.into());
+            let size = SIZE { cx: state.width, cy: state.height };
+            let src = POINT { x: 0, y: 0 };
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8,
+                BlendFlags: 0,
+                SourceConstantAlpha: state.alpha,
+                AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let _ = UpdateLayeredWindow(
+                hwnd,
+                Some(screen_dc),
+                None,
+                Some(&size),
+                Some(mem_dc),
+                Some(&src),
+                COLORREF(0),
+                Some(&blend),
+                ULW_ALPHA,
+            );
+            SelectObject(mem_dc, old);
+            let _ = DeleteObject(bitmap.into());
+        }
+        let _ = DeleteDC(mem_dc);
+        ReleaseDC(None, screen_dc);
+    }
+}
+
+fn dpi_scale() -> f32 {
+    unsafe {
+        let dc = GetDC(None);
+        let dpi = GetDeviceCaps(Some(dc), LOGPIXELSX);
+        ReleaseDC(None, dc);
+        if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 }
+    }
+}
+
+unsafe fn corner_position(position: OverlayPosition, width: i32, height: i32, scale: f32) -> (i32, i32) {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        let monitor = MonitorFromWindow(foreground, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let work = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            info.rcWork
+        } else {
+            RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
+        };
+        let margin = (16.0 * scale) as i32;
+        let x = match position {
+            OverlayPosition::TopLeft | OverlayPosition::BottomLeft => work.left + margin,
+            OverlayPosition::TopRight | OverlayPosition::BottomRight => work.right - margin - width,
+        };
+        let y = match position {
+            OverlayPosition::TopLeft | OverlayPosition::TopRight => work.top + margin,
+            OverlayPosition::BottomLeft | OverlayPosition::BottomRight => work.bottom - margin - height,
+        };
+        (x, y)
+    }
+}
+
+// --- Thumbnail -----------------------------------------------------------
+
+struct ThumbImage {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+
+/// Extract a frame near the end of the saved clip with ffmpeg and decode it.
+fn load_thumbnail(clip: &std::path::Path) -> Option<ThumbImage> {
+    let out = std::env::temp_dir().join("clipaae-overlay-thumb.jpg");
+    let ffmpeg = crate::clip::ffmpeg_path();
+    let run = |seek_args: &[&str]| -> bool {
+        let mut cmd = std::process::Command::new(&ffmpeg);
+        cmd.args(["-y"]).args(seek_args).arg("-i").arg(clip)
+            .args(["-vframes", "1", "-vf", "scale=256:-2", "-q:v", "4"])
+            .arg(&out)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        cmd.status().is_ok_and(|s| s.success()) && out.exists()
+    };
+    if !run(&["-sseof", "-1.2"]) && !run(&["-ss", "0.3"]) {
+        return None;
+    }
+    let img = image::open(&out).ok()?.to_rgba8();
+    let _ = std::fs::remove_file(&out);
+    let (width, height) = img.dimensions();
+    Some(ThumbImage { width, height, rgba: img.into_raw() })
+}
+
+// --- Rendering -----------------------------------------------------------
+
+const PANEL_W: f32 = 380.0;
+const PANEL_H: f32 = 104.0;
+
+/// Software-render the panel as premultiplied BGRA.
+fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) -> (Vec<u8>, i32, i32) {
+    let w = (PANEL_W * scale) as i32;
+    let h = (PANEL_H * scale) as i32;
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    let radius = 12.0 * scale;
+    let accent = if req.success { (47u8, 191u8, 113u8) } else { (255u8, 90u8, 90u8) };
+
+    // Panel body + accent bar + border.
+    for y in 0..h {
+        for x in 0..w {
+            let cov = rounded_coverage(x as f32 + 0.5, y as f32 + 0.5, w as f32, h as f32, radius);
+            if cov <= 0.0 {
+                continue;
+            }
+            let edge = rounded_coverage(x as f32 + 0.5, y as f32 + 0.5, w as f32 - 2.0, h as f32 - 2.0, radius - 1.0);
+            let (mut r, mut g, mut b) = (17u8, 17u8, 21u8);
+            let mut a = 244.0f32;
+            if (x as f32) < 5.0 * scale {
+                (r, g, b) = accent;
+                a = 255.0;
+            } else if edge < 1.0 {
+                // 1px border ring.
+                (r, g, b) = (70, 70, 80);
+                a = 255.0;
+            }
+            blend_px(&mut buf, w, x, y, r, g, b, (a * cov) as u8);
+        }
+    }
+
+    let pad = 14.0 * scale;
+    let text_x;
+    if let Some(thumb) = thumb {
+        let tw = 128.0 * scale;
+        let th = 72.0 * scale;
+        let tx = pad + 4.0 * scale;
+        let ty = (h as f32 - th) / 2.0;
+        draw_thumb(&mut buf, w, thumb, tx, ty, tw, th, 7.0 * scale);
+        text_x = tx + tw + 12.0 * scale;
+    } else {
+        let cx = pad + 6.0 * scale + 19.0 * scale;
+        let cy = h as f32 / 2.0;
+        draw_status_icon(&mut buf, w, cx, cy, 19.0 * scale, accent, req.success);
+        text_x = pad + 6.0 * scale + 38.0 * scale + 12.0 * scale;
+    }
+
+    let text_w = w as f32 - text_x - pad;
+    let title_y = h as f32 / 2.0 - 26.0 * scale;
+    let body_y = h as f32 / 2.0 + 2.0 * scale;
+    draw_text(&mut buf, w, h, &req.title, text_x, title_y, text_w, 30.0 * scale, 16.0 * scale, true, (245, 245, 248));
+    draw_text(&mut buf, w, h, &req.body, text_x, body_y, text_w, 26.0 * scale, 12.5 * scale, false, (168, 170, 180));
+
+    (buf, w, h)
+}
+
+/// Coverage (0..1) of a rounded rect spanning [0,w]x[0,h] at point (x,y).
+fn rounded_coverage(x: f32, y: f32, w: f32, h: f32, radius: f32) -> f32 {
+    let cx = (x - w / 2.0).abs() - (w / 2.0 - radius);
+    let cy = (y - h / 2.0).abs() - (h / 2.0 - radius);
+    let dist = (cx.max(0.0).powi(2) + cy.max(0.0).powi(2)).sqrt() + cx.max(cy).min(0.0) - radius;
+    (0.5 - dist).clamp(0.0, 1.0)
+}
+
+fn blend_px(buf: &mut [u8], w: i32, x: i32, y: i32, r: u8, g: u8, b: u8, a: u8) {
+    if a == 0 {
+        return;
+    }
+    let i = ((y * w + x) * 4) as usize;
+    let af = a as f32 / 255.0;
+    let inv = 1.0 - af;
+    // Premultiplied BGRA over existing premultiplied pixel.
+    buf[i] = (b as f32 * af + buf[i] as f32 * inv) as u8;
+    buf[i + 1] = (g as f32 * af + buf[i + 1] as f32 * inv) as u8;
+    buf[i + 2] = (r as f32 * af + buf[i + 2] as f32 * inv) as u8;
+    buf[i + 3] = (a as f32 + buf[i + 3] as f32 * inv) as u8;
+}
+
+fn draw_thumb(buf: &mut [u8], w: i32, thumb: &ThumbImage, tx: f32, ty: f32, tw: f32, th: f32, radius: f32) {
+    // Cover-fit: scale source so it fills the box, center-crop.
+    let scale = (tw / thumb.width as f32).max(th / thumb.height as f32);
+    let sw = tw / scale;
+    let sh = th / scale;
+    let sx0 = (thumb.width as f32 - sw) / 2.0;
+    let sy0 = (thumb.height as f32 - sh) / 2.0;
+    for y in 0..th as i32 {
+        for x in 0..tw as i32 {
+            let cov = rounded_coverage(x as f32 + 0.5, y as f32 + 0.5, tw, th, radius);
+            if cov <= 0.0 {
+                continue;
+            }
+            let sx = (sx0 + x as f32 / scale) as u32;
+            let sy = (sy0 + y as f32 / scale) as u32;
+            let si = ((sy.min(thumb.height - 1) * thumb.width + sx.min(thumb.width - 1)) * 4) as usize;
+            let (r, g, b) = (thumb.rgba[si], thumb.rgba[si + 1], thumb.rgba[si + 2]);
+            blend_px(buf, w, tx as i32 + x, ty as i32 + y, r, g, b, (255.0 * cov) as u8);
+        }
+    }
+}
+
+fn draw_status_icon(buf: &mut [u8], w: i32, cx: f32, cy: f32, r: f32, accent: (u8, u8, u8), success: bool) {
+    let x0 = (cx - r - 2.0) as i32;
+    let x1 = (cx + r + 2.0) as i32;
+    let y0 = (cy - r - 2.0) as i32;
+    let y1 = (cy + r + 2.0) as i32;
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let cov = (r + 0.5 - dist).clamp(0.0, 1.0);
+            if cov > 0.0 {
+                blend_px(buf, w, x, y, accent.0, accent.1, accent.2, (255.0 * cov) as u8);
+            }
+            // Check (or cross) in white, ~3px strokes.
+            let t = 1.6f32;
+            let on_mark = if success {
+                seg_dist(dx, dy, -0.42 * r, 0.02 * r, -0.12 * r, 0.34 * r) < t
+                    || seg_dist(dx, dy, -0.12 * r, 0.34 * r, 0.44 * r, -0.3 * r) < t
+            } else {
+                seg_dist(dx, dy, -0.3 * r, -0.3 * r, 0.3 * r, 0.3 * r) < t
+                    || seg_dist(dx, dy, 0.3 * r, -0.3 * r, -0.3 * r, 0.3 * r) < t
+            };
+            if on_mark && dist < r {
+                blend_px(buf, w, x, y, 255, 255, 255, 255);
+            }
+        }
+    }
+}
+
+fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let (dx, dy) = (bx - ax, by - ay);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 == 0.0 { 0.0 } else { (((px - ax) * dx + (py - ay) * dy) / len2).clamp(0.0, 1.0) };
+    let (qx, qy) = (ax + t * dx, ay + t * dy);
+    ((px - qx).powi(2) + (py - qy).powi(2)).sqrt()
+}
+
+/// Draw text through a GDI alpha mask composited over the panel.
+#[allow(clippy::too_many_arguments)]
+fn draw_text(
+    buf: &mut [u8],
+    w: i32,
+    h: i32,
+    text: &str,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    px: f32,
+    bold: bool,
+    color: (u8, u8, u8),
+) {
+    unsafe {
+        let tw = width.ceil() as i32;
+        let th = height.ceil() as i32;
+        if tw <= 0 || th <= 0 {
+            return;
+        }
+        let screen_dc = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen_dc));
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: tw,
+                biHeight: -th,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..Default::default()
+            },
+            bmiColors: [RGBQUAD::default()],
+        };
+        let Ok(bitmap) = CreateDIBSection(Some(dc), &info, windows::Win32::Graphics::Gdi::DIB_RGB_COLORS, &mut bits, None, 0) else {
+            let _ = DeleteDC(dc);
+            ReleaseDC(None, screen_dc);
+            return;
+        };
+        let old_bmp = SelectObject(dc, bitmap.into());
+        let font = CreateFontW(
+            -(px as i32),
+            0,
+            0,
+            0,
+            if bold { FW_BOLD.0 as i32 } else { FW_NORMAL.0 as i32 },
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS,
+            PROOF_QUALITY,
+            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+            w!("Segoe UI"),
+        );
+        let old_font = SelectObject(dc, font.into());
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, COLORREF(0x00FFFFFF));
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let mut rect = RECT { left: 0, top: 0, right: tw, bottom: th };
+        DrawTextW(dc, &mut wide.clone(), &mut rect, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        let mask = std::slice::from_raw_parts(bits as *const u8, (tw * th * 4) as usize);
+        for yy in 0..th {
+            for xx in 0..tw {
+                let m = mask[((yy * tw + xx) * 4) as usize + 2]; // red channel = coverage
+                if m == 0 {
+                    continue;
+                }
+                let px_x = x as i32 + xx;
+                let px_y = y as i32 + yy;
+                if px_x < 0 || px_y < 0 || px_x >= w || px_y >= h {
+                    continue;
+                }
+                blend_px(buf, w, px_x, px_y, color.0, color.1, color.2, m);
+            }
+        }
+        SelectObject(dc, old_font);
+        SelectObject(dc, old_bmp);
+        let _ = DeleteObject(font.into());
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen_dc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn panel_renders_with_opaque_body() {
+        let req = OverlayRequest {
+            title: "Clip salvo".into(),
+            body: "ClipaAe_2026.mp4".into(),
+            success: true,
+            clip_path: None,
+            position: OverlayPosition::TopRight,
+            duration_secs: 3,
+            show_thumbnail: false,
+        };
+        let (buf, w, h) = render_panel(&req, None, 1.0);
+        assert_eq!(buf.len(), (w * h * 4) as usize);
+        let center = ((h / 2 * w + w / 2) * 4) as usize;
+        assert!(buf[center + 3] > 200, "panel center should be opaque");
+        let corner = 3usize;
+        assert_eq!(buf[corner], 0, "rounded corner should stay transparent");
+    }
+}

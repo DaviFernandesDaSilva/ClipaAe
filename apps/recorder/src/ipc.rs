@@ -153,6 +153,32 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         crate::sound::play_clip_sound(sound);
                         IpcResponse::Ok
                     }
+                    Ok(IpcRequest::PreviewOverlay) => {
+                        let cfg = shared.config.lock().unwrap().clone();
+                        let newest_clip = std::fs::read_dir(&cfg.clips_dir).ok().and_then(|entries| {
+                            entries
+                                .flatten()
+                                .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("mp4")))
+                                .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
+                                .map(|e| e.path())
+                        });
+                        let (title, body) = crate::notify::notification_text(
+                            &crate::notify::SaveOutcome::ClipSaved(
+                                newest_clip.clone().unwrap_or_else(|| std::path::PathBuf::from("ClipaAe_exemplo.mp4")),
+                            ),
+                            cfg.language,
+                        );
+                        crate::overlay::show(crate::overlay::OverlayRequest {
+                            title,
+                            body,
+                            success: true,
+                            clip_path: newest_clip,
+                            position: cfg.overlay_position,
+                            duration_secs: cfg.overlay_duration_secs,
+                            show_thumbnail: cfg.overlay_show_thumbnail,
+                        });
+                        IpcResponse::Ok
+                    }
                     Ok(IpcRequest::SetTrayVisible(visible)) => {
                         if hwnd_raw != 0 {
                             unsafe {

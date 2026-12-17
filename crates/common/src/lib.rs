@@ -46,6 +46,25 @@ pub enum AudioMode {
     Applications,
 }
 
+/// Screen corner for the on-screen save notice.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverlayPosition {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_overlay_duration_secs() -> u32 {
+    3
+}
+
 /// Confirmation sound played when a clip or recording finishes saving.
 /// `None` keeps the visual notification but stays silent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +156,18 @@ pub struct Config {
     pub notify_on_clip_saved: bool,
     /// Confirmation sound played when a clip or recording finishes saving.
     pub clip_sound: ClipSound,
+    /// Show the on-screen overlay notice when a save finishes (Windows).
+    #[serde(default = "default_true")]
+    pub overlay_enabled: bool,
+    /// Screen corner the overlay notice appears in.
+    #[serde(default)]
+    pub overlay_position: OverlayPosition,
+    /// How long the overlay notice stays up, in seconds (2, 3 or 5).
+    #[serde(default = "default_overlay_duration_secs")]
+    pub overlay_duration_secs: u32,
+    /// Include the saved clip's thumbnail in the overlay notice.
+    #[serde(default = "default_true")]
+    pub overlay_show_thumbnail: bool,
     /// Interface language for the library, tray and notifications.
     pub language: Language,
     /// Accent colour as `#rrggbb`; drives the UI primary colour.
@@ -175,6 +206,10 @@ impl Default for Config {
             start_with_windows: false,
             notify_on_clip_saved: true,
             clip_sound: ClipSound::Classic,
+            overlay_enabled: true,
+            overlay_position: OverlayPosition::TopRight,
+            overlay_duration_secs: 3,
+            overlay_show_thumbnail: true,
             language: Language::PtBr,
             accent_color: default_accent_color(),
             start_clipper_on_launch: default_start_clipper_on_launch(),
@@ -739,6 +774,14 @@ mod tests {
         let c: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
         assert!(c.notify_on_clip_saved);
         assert_eq!(c.clip_sound, ClipSound::Classic);
+        assert!(c.overlay_enabled);
+        assert_eq!(c.overlay_position, OverlayPosition::TopRight);
+        assert_eq!(c.overlay_duration_secs, 3);
+        assert!(c.overlay_show_thumbnail);
+        let old: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
+        assert!(old.overlay_enabled);
+        assert_eq!(old.overlay_position, OverlayPosition::TopRight);
+        assert_eq!(old.overlay_duration_secs, 3);
         let legacy: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"tone11"}"#).unwrap();
         assert_eq!(legacy.clip_sound, ClipSound::Bell);

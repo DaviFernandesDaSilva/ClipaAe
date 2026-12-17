@@ -27,6 +27,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 global-hotkey = "0.10.0"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 wasapi = "0.27.0"
 windows = { version = "0.62.2", features = [
     "Foundation",

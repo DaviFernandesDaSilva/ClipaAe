@@ -221,3 +221,20 @@ test('support tab opens WhatsApp feedback with a prefilled message', async ({ pa
   const second = (await calls(page, 'plugin:opener|open_url'))[1];
   expect(decodeURIComponent(second.args.url)).toContain('diagnostics zip');
 });
+
+test('overlay notice settings save and preview', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Notifications', exact: true }).click();
+  await expect(page.getByLabel('On-screen notice')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByLabel('Position').selectOption('bottom_left');
+  await page.getByLabel('Duration').selectOption('5');
+  await page.getByRole('button', { name: 'Test notice' }).click();
+  await expect.poll(() => calls(page, 'preview_overlay')).toHaveLength(1);
+  await expect.poll(() => calls(page, 'save_config')).not.toHaveLength(0);
+  const saves = await calls(page, 'save_config');
+  const last = saves[saves.length - 1].args.cfg;
+  expect(last.overlay_position).toBe('bottom_left');
+  expect(last.overlay_duration_secs).toBe(5);
+  expect(last.overlay_enabled).toBe(true);
+});

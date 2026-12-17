@@ -13,6 +13,8 @@ pub(crate) mod encoder;
 pub(crate) mod ipc;
 #[path = "notify.rs"]
 pub(crate) mod notify;
+#[path = "overlay.rs"]
+pub(crate) mod overlay;
 #[path = "packet_sink.rs"]
 pub(crate) mod packet_sink;
 #[path = "procs.rs"]
@@ -417,6 +419,28 @@ pub fn main() {
                             let (title, body) = notify::notification_text(outcome, language);
                             tray_icon.show_notification(&title, &body);
                             sound::play_save_sound(outcome.is_success(), clip_sound);
+                        }
+                    }
+                    {
+                        let cfg = cfg_shared.lock().unwrap();
+                        if cfg.overlay_enabled {
+                            for outcome in &outcomes {
+                                let (title, body) = notify::notification_text(outcome, cfg.language);
+                                let clip_path = match outcome {
+                                    notify::SaveOutcome::ClipSaved(path)
+                                    | notify::SaveOutcome::RecordingSaved(path) => Some(path.clone()),
+                                    _ => None,
+                                };
+                                overlay::show(overlay::OverlayRequest {
+                                    title,
+                                    body,
+                                    success: outcome.is_success(),
+                                    clip_path,
+                                    position: cfg.overlay_position,
+                                    duration_secs: cfg.overlay_duration_secs,
+                                    show_thumbnail: cfg.overlay_show_thumbnail,
+                                });
+                            }
                         }
                     }
                     let (tip, badge) = {

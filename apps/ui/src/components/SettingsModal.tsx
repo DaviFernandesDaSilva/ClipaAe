@@ -15,7 +15,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { exportDiagnostics, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { exportDiagnostics, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
 import { version as APP_VERSION } from '../../package.json';
 
 const FEEDBACK_WHATSAPP = '5588992597379';
@@ -26,6 +26,7 @@ import type {
   CaptureMode,
   ClipSound,
   Config,
+  OverlayPosition,
   RecordingProfile,
 } from '../types';
 import { Modal } from './Modal';
@@ -1448,6 +1449,92 @@ export function SettingsModal({
                     {t('settings.clipSound.help2')}
                   </div>
                 </div>
+                <div className="toggle-row">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{t('settings.overlay')}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      {t('settings.overlay.help')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-btn ${draft.overlay_enabled ? 'on' : ''}`}
+                    onClick={() =>
+                      updateDraft((d) => ({ ...d, overlay_enabled: !d.overlay_enabled }))
+                    }
+                    aria-pressed={draft.overlay_enabled}
+                    aria-label={t('settings.overlay')}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+                {draft.overlay_enabled && (
+                  <>
+                    <div className="field-group">
+                      <label htmlFor="overlay-position">{t('settings.overlayPosition')}</label>
+                      <select
+                        id="overlay-position"
+                        value={draft.overlay_position}
+                        onChange={(e) =>
+                          updateDraft((d) => ({
+                            ...d,
+                            overlay_position: e.target.value as OverlayPosition,
+                          }))
+                        }
+                      >
+                        <option value="top_left">{t('settings.overlay.topLeft')}</option>
+                        <option value="top_right">{t('settings.overlay.topRight')}</option>
+                        <option value="bottom_left">{t('settings.overlay.bottomLeft')}</option>
+                        <option value="bottom_right">{t('settings.overlay.bottomRight')}</option>
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="overlay-duration">{t('settings.overlayDuration')}</label>
+                      <select
+                        id="overlay-duration"
+                        value={draft.overlay_duration_secs}
+                        onChange={(e) =>
+                          updateDraft((d) => ({
+                            ...d,
+                            overlay_duration_secs: Number(e.target.value),
+                          }))
+                        }
+                      >
+                        <option value={2}>{t('settings.overlay.seconds', { n: 2 })}</option>
+                        <option value={3}>{t('settings.overlay.seconds', { n: 3 })}</option>
+                        <option value={5}>{t('settings.overlay.seconds', { n: 5 })}</option>
+                      </select>
+                    </div>
+                    <div className="toggle-row">
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{t('settings.overlayThumb')}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className={`switch-btn ${draft.overlay_show_thumbnail ? 'on' : ''}`}
+                        onClick={() =>
+                          updateDraft((d) => ({
+                            ...d,
+                            overlay_show_thumbnail: !d.overlay_show_thumbnail,
+                          }))
+                        }
+                        aria-pressed={draft.overlay_show_thumbnail}
+                        aria-label={t('settings.overlayThumb')}
+                      >
+                        <span className="switch-thumb" />
+                      </button>
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        className="btn-ghost"
+                        onClick={() => void previewOverlay().catch(() => {})}
+                      >
+                        {t('settings.overlayTest')}
+                      </button>
+                    </div>
+                  </>
+                )}
               </section>
             )}
           </div>

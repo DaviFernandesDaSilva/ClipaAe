@@ -83,6 +83,7 @@ pub enum IpcRequest {
     /// Play a clip confirmation sound once so Settings can preview it.
     #[cfg(windows)]
     PreviewClipSound(crate::ClipSound),
+    PreviewOverlay,
     SetTrayVisible(bool),
     Shutdown,
     #[cfg(unix)]

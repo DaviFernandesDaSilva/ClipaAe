@@ -18,6 +18,10 @@ export const config: Config = {
   start_with_windows: false,
   notify_on_clip_saved: true,
   clip_sound: 'classic',
+  overlay_enabled: true,
+  overlay_position: 'top_right',
+  overlay_duration_secs: 3,
+  overlay_show_thumbnail: true,
   language: 'en',
   accent_color: '#c20114',
   start_clipper_on_launch: true,
@@ -197,6 +201,9 @@ export async function mockDesktop(
               return;
             case 'export_diagnostics':
               return 'C:\\Users\\Test\\Downloads\\clipaae-diagnostico-20261216-2330.zip';
+            case 'preview_overlay':
+              (window as any).__overlayPreviews = ((window as any).__overlayPreviews ?? 0) + 1;
+              return;
             case 'reveal_config_dir':
             case 'reveal_in_explorer':
               return;
