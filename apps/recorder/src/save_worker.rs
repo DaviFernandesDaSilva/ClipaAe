@@ -10,7 +10,8 @@ use std::thread::{self, JoinHandle};
 
 struct SaveJob {
     snapshot: ReplaySnapshot,
-    output: PathBuf,
+    dir: PathBuf,
+    name: String,
 }
 
 pub struct SaveWorker {
@@ -45,16 +46,20 @@ impl SaveWorker {
         let thread = thread::spawn(move || {
             encoder::ensure_com_mta();
             while let Ok(job) = receiver.recv() {
-                let result = execute(job.snapshot, &job.output);
+                // Allocate the file name here, at execution time: allocating at
+                // submit time let two rapid saves in the same minute pick the
+                // same path before either file was published.
+                let output = crate::recorder::unique_clip_path(&job.dir, &job.name);
+                let result = execute(job.snapshot, &output);
                 thread_pending.fetch_sub(1, Ordering::AcqRel);
                 let outcome = {
                     let mut status = thread_status.lock().unwrap();
                     let outcome = match result {
                         Ok(()) => {
-                            println!("Saved RAM replay: {}", job.output.display());
-                            status.last_clip = Some(job.output.to_string_lossy().into_owned());
+                            println!("Saved RAM replay: {}", output.display());
+                            status.last_clip = Some(output.to_string_lossy().into_owned());
                             status.error = None;
-                            SaveOutcome::ClipSaved(job.output.clone())
+                            SaveOutcome::ClipSaved(output.clone())
                         }
                         Err(error) => {
                             eprintln!("Saving RAM replay failed: {error}");
@@ -78,10 +83,10 @@ impl SaveWorker {
         self.pending.load(Ordering::Acquire)
     }
 
-    pub fn submit(&self, snapshot: ReplaySnapshot, output: PathBuf) -> Result<(), String> {
+    pub fn submit(&self, snapshot: ReplaySnapshot, dir: PathBuf, name: String) -> Result<(), String> {
         let mut status = self.status.lock().unwrap();
         self.pending.fetch_add(1, Ordering::AcqRel);
-        match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, output }) {
+        match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, dir, name }) {
             Ok(()) => {
                 status.state = RecorderState::Saving;
                 Ok(())
@@ -150,11 +155,11 @@ mod tests {
             started_tx.send(()).unwrap();
             permit_rx.recv_timeout(Duration::from_secs(3)).map_err(|e| e.to_string())
         });
-        worker.submit(snapshot(), PathBuf::from("first.mp4")).unwrap();
+        worker.submit(snapshot(), PathBuf::new(), "first".into()).unwrap();
         started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-        worker.submit(snapshot(), PathBuf::from("second.mp4")).unwrap();
+        worker.submit(snapshot(), PathBuf::new(), "second".into()).unwrap();
         let began = Instant::now();
-        let rejected = worker.submit(snapshot(), PathBuf::from("third.mp4"));
+        let rejected = worker.submit(snapshot(), PathBuf::new(), "third".into());
         let elapsed = began.elapsed();
         let pending = worker.pending();
         permit_tx.send(()).unwrap();
@@ -175,5 +180,54 @@ mod tests {
             ],
             "every finished save announces its outcome in order"
         );
+    }
+
+    #[test]
+    fn rapid_saves_with_the_same_name_get_distinct_files() {
+        let status = Arc::new(Mutex::new(RecorderStatus {
+            state: RecorderState::Recording,
+            target: Some("test.exe".into()),
+            mode: encore_common::CaptureMode::GameDetection,
+            fps: 60,
+            height: 1080,
+            buffer_secs: 60,
+            hotkey: "Alt+S".into(),
+            last_clip: None,
+            error: None,
+            audio_warnings: Default::default(),
+            clipper_enabled: None,
+            screen_recording: Default::default(),
+        }));
+        let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let recorded = outcomes.clone();
+        let notifier: SaveNotifier = Arc::new(move |outcome| {
+            recorded.lock().unwrap().push(outcome);
+        });
+        // The executor publishes the file like the real save does.
+        let worker = SaveWorker::with_executor(status, notifier, |_, output| {
+            std::fs::write(output, b"clip").map_err(|e| e.to_string())
+        });
+        worker.submit(snapshot(), dir.clone(), "ClipaAe_Clip_04_26".into()).unwrap();
+        // Wait for the first save to publish, then save again in the same
+        // "minute": the name must be allocated at execution time.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while outcomes.lock().unwrap().is_empty() {
+            assert!(Instant::now() < deadline, "first save did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        worker.submit(snapshot(), dir.clone(), "ClipaAe_Clip_04_26".into()).unwrap();
+        drop(worker);
+        assert_eq!(
+            *outcomes.lock().unwrap(),
+            vec![
+                SaveOutcome::ClipSaved(dir.join("ClipaAe_Clip_04_26.mp4")),
+                SaveOutcome::ClipSaved(dir.join("ClipaAe_Clip_04_26_2.mp4")),
+            ],
+            "the second rapid save must get the _2 suffix instead of failing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

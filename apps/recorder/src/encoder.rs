@@ -126,7 +126,10 @@ fn encoder_avg_bitrate(device: &ID3D11Device, bitrate: u32) -> u32 {
             .unwrap_or(0)
     };
     if vendor_id == 0x1002 {
-        let avg = bitrate / 2;
+        // AMF rides above its nominal 2x peak in busy scenes (measured
+        // 35-41 Mbps average at a 30 Mbps target with AVG 15 Mbps), so
+        // divide by 2.3 instead of 2 to land the average on target.
+        let avg = (bitrate as f64 / 2.3).round() as u32;
         eprintln!(
             "encoder rate control: AMD adapter (vendor {vendor_id:#x}); MF_MT_AVG_BITRATE {avg} for target {bitrate} (AMF VBR peak compensation)"
         );

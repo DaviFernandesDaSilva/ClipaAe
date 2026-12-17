@@ -967,7 +967,7 @@ fn run_session(
                         replay.game.as_deref().unwrap_or("Clip"),
                         &local_filename_parts(),
                     );
-                    replay.saver.submit(snapshot, unique_clip_path(&cfg.clips_dir, &name))
+                    replay.saver.submit(snapshot, cfg.clips_dir.clone(), name)
                 })();
                 if let Err(error) = result {
                     eprintln!("Replay save request: {error}");
