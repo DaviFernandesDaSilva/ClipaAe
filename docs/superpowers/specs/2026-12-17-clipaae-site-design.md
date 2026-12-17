@@ -41,34 +41,59 @@ testadores e interessados, no lugar do link cru do GitHub.
 3. **SvelteKit (como o MFL Radio)** — funciona, mas adiciona build e
    manutenção desnecessários para uma landing page.
 
+## Referências (pedidas pelo Davi, 2026-12-17)
+
+- **rustdesk.com/pt** — landing de produto open source: navegação
+  fixa com CTA de download, hero com headline forte e screenshots do
+  produto, seções de recursos alternando texto e imagem, faixa de
+  números, passos numerados e CTA final.
+- **rscode.app** — landing minimalista de ferramenta Rust: headline
+  gigante, proposta de valor em uma linha com números em negrito,
+  botões de download por sistema, screenshot grande, tabela de
+  números honesta e textos curtos e diretos sobre o que o produto é
+  (e o que não é).
+
+O ClipaAe adota a **estrutura** das duas (nav fixa, hero direto com
+números, recursos alternados com screenshots, passos, FAQ, CTA
+final) mantendo a **identidade visual própria** (escuro onyx +
+vermelho `#c20114`, Manrope/Barlow Condensed). Nada de texto ou
+asset das referências é copiado.
+
 ## Design
 
-Página única, responsiva, tema escuro da identidade do app:
+Página única, responsiva, tema escuro da identidade do app, com
+muito respiro e tipografia grande (espírito rscode.app):
 
 - **Tokens**: fundo onyx `#0c120c` (e variações), destaque
   `#c20114`, texto `#ecebf3`; títulos em Barlow Condensed, corpo em
   Manrope (fontes copiadas de `apps/ui/src/assets/fonts/`).
-- **Topo/hero**: ícone + "ClipaAe!" + slogan "Seus clips, do seu
-  jeito"; frase curta de valor; botão **Baixar grátis**; selos
-  "Windows • Grátis • Código aberto"; screenshot da biblioteca em
-  moldura simples.
+- **Navegação fixa**: ícone + "ClipaAe!", links (Recursos, Como
+  funciona, FAQ), link do GitHub e botão **Baixar**.
+- **Hero**: headline grande ("Seus clips, do seu jeito"), linha de
+  valor com números em negrito (Alt+S, ~7 MB de RAM no gravador,
+  grátis e código aberto), botões **Baixar pra Windows** e **Ver no
+  GitHub**, e a screenshot da biblioteca grande logo abaixo.
 - **Download inteligente**: JS consulta a API pública do GitHub
   (`releases/latest`) e aponta o botão para o asset
   `ClipaAe_*_x64-setup.exe` da release mais nova, exibindo a versão
   (ex.: "v0.1.0 • 93 MB"). Se a API falhar, o botão cai para a
   página de releases. Sem chave, sem backend.
-- **Recursos** (grade de 6): Alt+S salva os últimos segundos; aviso
-  na tela com miniatura e som; áudio em faixas separadas (jogo,
-  chat, microfone); editor de cortes com compartilhar pro Ctrl+V;
-  leve em Rust + Tauri (~7 MB de RAM no gravador); PT-BR e cor de
-  destaque personalizável.
-- **Galeria**: capturas reais — biblioteca, configurações de clip
-  (presets de qualidade), onboarding e instalador.
-- **Como funciona**: 3 passos (baixa e instala; entra no jogo;
-  aperta Alt+S).
+- **Faixa de números honesta** (estilo rscode.app, só números
+  próprios verificáveis): tabela dos presets de qualidade com o
+  tamanho por clip de 30s (Economia ~45 MB, Equilibrada ~75 MB, Alta
+  ~113 MB em 1080p60), RAM do gravador e "sem conta, sem nuvem: os
+  clips ficam no teu PC".
+- **Recursos em seções alternadas** (texto + screenshot real, estilo
+  rustdesk.com): aviso na tela com miniatura e som; biblioteca com
+  selo Novo, busca e favoritos; editor de cortes com compartilhar
+  pro Ctrl+V; áudio em faixas separadas (jogo, chat, microfone);
+  qualidade configurável; PT-BR e cor de destaque personalizável.
+- **Como funciona**: 3 passos numerados (baixa e instala; entra no
+  jogo; aperta Alt+S).
 - **Requisitos e FAQ**: Windows 10 2004+/11 64 bits; aviso do
   SmartScreen explicado (sem assinatura digital ainda); onde ficam
   os clips; como mandar feedback.
+- **CTA final**: "Experimenta aí" + botão de download.
 - **Rodapé**: botão de feedback no WhatsApp (mesmo número público do
   app), link do GitHub, "fork do Encore (GPL-3.0)" com crédito, e
   "feito por Davi Fernandes da Silva".
