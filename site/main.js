@@ -63,7 +63,7 @@
         const rect = el.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width - 0.5;
         const y = (event.clientY - rect.top) / rect.height - 0.5;
-        el.style.transform = `perspective(900px) rotateX(${(-y * 13).toFixed(2)}deg) rotateY(${(x * 16).toFixed(2)}deg) scale(1.03) translateY(-4px)`;
+        el.style.transform = `perspective(900px) rotateX(${(-y * 6).toFixed(2)}deg) rotateY(${(x * 8).toFixed(2)}deg) scale(1.015) translateY(-2px)`;
         el.style.setProperty('--gx', `${(x + 0.5) * 100}%`);
         el.style.setProperty('--gy', `${(y + 0.5) * 100}%`);
       });
