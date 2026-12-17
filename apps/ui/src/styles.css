@@ -388,8 +388,8 @@ kbd {
 
 /* Brand and recorder controls */
 .top-bar {
-  min-height: 78px;
-  padding: 13px 25px;
+  min-height: 60px;
+  padding: 9px 25px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -504,7 +504,7 @@ kbd {
 }
 .library-sidebar {
   width: 206px;
-  padding: 29px 18px 20px;
+  padding: 18px 18px 20px;
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -611,7 +611,7 @@ kbd {
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 26px 34px 24px;
+  padding: 16px 34px 10px;
   flex-shrink: 0;
 }
 .library-heading > div {
@@ -623,18 +623,18 @@ kbd {
   flex-shrink: 0;
 }
 .library-heading h1 {
-  font: 600 58px/0.98 var(--font-display);
-  letter-spacing: -0.6px;
+  font: 600 30px/1.05 var(--font-display);
+  letter-spacing: -0.3px;
   overflow-wrap: anywhere;
 }
 .library-heading p {
   color: var(--ink-engraved);
   font-size: 11px;
-  margin-top: 11px;
+  margin-top: 4px;
 }
 .library-toolbar {
   margin: 0 34px;
-  padding: 0 0 17px;
+  padding: 0 0 12px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -649,14 +649,14 @@ kbd {
 }
 .search-box > svg {
   position: absolute;
-  top: 11px;
+  top: 9px;
   left: 11px;
   color: var(--blue-slate);
   pointer-events: none;
 }
 .search-box input {
   width: 100%;
-  height: 38px;
+  height: 34px;
   padding-left: 35px;
   background: transparent;
   font-size: 12px;
@@ -2078,7 +2078,7 @@ kbd {
     max-width: 260px;
   }
   .library-heading h1 {
-    font-size: 48px;
+    font-size: 26px;
   }
   .inspector-pane {
     width: 245px;
@@ -2101,13 +2101,13 @@ kbd {
     padding-inline: 8px;
   }
   .library-heading {
-    padding: 24px 18px 20px;
+    padding: 14px 18px 10px;
     align-items: flex-start;
     flex-direction: column;
-    gap: 14px;
+    gap: 10px;
   }
   .library-heading h1 {
-    font-size: 45px;
+    font-size: 24px;
   }
   .library-toolbar {
     margin-inline: 18px;
