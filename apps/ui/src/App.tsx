@@ -391,6 +391,36 @@ export function App() {
     }
   };
 
+  const handleDeleteClips = async (targets: ClipRecord[]) => {
+    const failedIds = new Set<string>();
+    for (const clip of targets) {
+      try {
+        await deleteClip(clip.id);
+      } catch {
+        failedIds.add(clip.id);
+      }
+    }
+    const deletedIds = new Set(
+      targets.filter((c) => !failedIds.has(c.id)).map((c) => c.id),
+    );
+    if (activeClipId && deletedIds.has(activeClipId)) setActiveClipId(null);
+    setClips((prev) => prev.filter((c) => !deletedIds.has(c.id)));
+    if (deletedIds.size)
+      pushToast(
+        'info',
+        t(deletedIds.size === 1 ? 'app.deletedClipsOne' : 'app.deletedClipsMany', {
+          count: deletedIds.size,
+        }),
+      );
+    if (failedIds.size)
+      pushToast(
+        'error',
+        t(failedIds.size === 1 ? 'app.deleteClipsFailedOne' : 'app.deleteClipsFailedMany', {
+          count: failedIds.size,
+        }),
+      );
+  };
+
   const handleSaveDetails = async (
     id: string,
     title: string,
@@ -525,6 +555,7 @@ export function App() {
           onCopyClip={(c) => handleCopyClip(c.id)}
           onRevealClip={(c) => handleReveal(c.path)}
           onDeleteClip={handleDeleteClip}
+          onDeleteClips={handleDeleteClips}
           onCreateMontage={(picked) => setMontageClips(picked)}
         />
       )}

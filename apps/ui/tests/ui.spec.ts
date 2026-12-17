@@ -369,3 +369,44 @@ for (const size of [
     await page.screenshot({ path: testInfo.outputPath('settings-size.png') });
   });
 }
+
+test('bulk delete removes the selected clips after confirmation', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page
+    .getByRole('button', { name: 'Select Overtime winner', exact: true })
+    .click();
+  await page
+    .getByRole('button', { name: 'Select The perfect line', exact: true })
+    .click();
+  await page.getByRole('button', { name: 'Delete 2' }).click();
+  await expect(page.getByText('Delete 2 clips for good?')).toBeVisible();
+  await page.getByRole('button', { name: 'Keep them' }).click();
+  expect(await calls(page, 'delete_clip')).toHaveLength(0);
+  await page.getByRole('button', { name: 'Delete 2' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect.poll(() => calls(page, 'delete_clip')).toHaveLength(2);
+  await expect(page.getByText('Deleted 2 clips.')).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Open Overtime winner', exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Select', exact: true }),
+  ).toBeVisible();
+});
+
+test('select all picks every visible clip and Escape exits selection', async ({
+  page,
+}) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('button', { name: 'Select all' }).click();
+  await expect(page.getByText('6 selected.')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(
+    page.getByRole('button', { name: 'Select', exact: true }),
+  ).toBeVisible();
+  expect(await calls(page, 'delete_clip')).toHaveLength(0);
+});

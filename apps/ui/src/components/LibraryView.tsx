@@ -1,5 +1,5 @@
 import { usePlatform } from '../platform';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ClipboardCopy,
@@ -9,7 +9,9 @@ import {
   Layers,
   LayoutGrid,
   List,
+  ListChecks,
   Play,
+  Plus,
   Search,
   Star,
   Trash2,
@@ -57,6 +59,7 @@ interface LibraryViewProps {
   onCopyClip: (clip: ClipRecord) => Promise<boolean>;
   onRevealClip: (clip: ClipRecord) => void;
   onDeleteClip: (clip: ClipRecord) => void;
+  onDeleteClips: (clips: ClipRecord[]) => Promise<void>;
   onCreateMontage: (selected: ClipRecord[]) => void;
 }
 
@@ -79,14 +82,17 @@ export function LibraryView({
   onCopyClip,
   onRevealClip,
   onDeleteClip,
+  onDeleteClips,
   onCreateMontage,
 }: LibraryViewProps) {
   const platform = usePlatform();
   const t = useT();
   const [messageDismissed, setMessageDismissed] = useState(isSidebarMessageDismissed);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [montageMode, setMontageMode] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
   const [selectedClips, setSelectedClips] = useState<ClipRecord[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [deletingBulk, setDeletingBulk] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyingId, setCopyingId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -126,8 +132,43 @@ export function LibraryView({
     onGameFilterChange(null);
     onFavoritesOnlyChange(false);
   };
+  const enterSelection = () => {
+    setSelectionMode(true);
+    setSelectedClips([]);
+    setConfirmBulkDelete(false);
+  };
+  const exitSelection = () => {
+    setSelectionMode(false);
+    setSelectedClips([]);
+    setConfirmBulkDelete(false);
+  };
+  const visibleClips = useMemo(
+    () => groups.flatMap((group) => group.items),
+    [groups],
+  );
+  const allVisibleSelected =
+    visibleClips.length > 0 && selectedClips.length === visibleClips.length;
+  const deleteSelected = async () => {
+    setDeletingBulk(true);
+    try {
+      await onDeleteClips(selectedClips);
+      exitSelection();
+    } finally {
+      setDeletingBulk(false);
+    }
+  };
+  useEffect(() => {
+    if (!selectionMode) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || deletingBulk) return;
+      if (confirmBulkDelete) setConfirmBulkDelete(false);
+      else exitSelection();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectionMode, confirmBulkDelete, deletingBulk]);
   const openClip = (clip: ClipRecord) => {
-    if (montageMode)
+    if (selectionMode)
       setSelectedClips((selected) =>
         selected.some((item) => item.id === clip.id)
           ? selected.filter((item) => item.id !== clip.id)
@@ -150,7 +191,8 @@ export function LibraryView({
       setCopyingId(null);
     }
   };
-  const renderActions = (clip: ClipRecord) => (
+  const renderActions = (clip: ClipRecord) =>
+    selectionMode ? null : (
     <div className="clip-actions">
       <button
         className={`btn-chip ${copiedId === clip.id ? 'copied' : ''}`}
@@ -295,17 +337,23 @@ export function LibraryView({
               {filtered ? t('library.inThisView') : t('library.worthAnotherWatch')}.
             </p>
           </div>
-          <button
-            className={montageMode ? 'btn-secondary' : 'btn-primary'}
-            onClick={() => {
-              setMontageMode((v) => !v);
-              setSelectedClips([]);
-            }}
-            aria-pressed={montageMode}
-          >
-            <Layers size={16} />
-            {montageMode ? t('library.cancelMontage') : t('library.createMontage')}
-          </button>
+          {selectionMode ? (
+            <button className="btn-secondary" onClick={exitSelection} aria-pressed={true}>
+              <X size={16} />
+              {t('library.cancelSelection')}
+            </button>
+          ) : (
+            <div className="library-heading-actions">
+              <button className="btn-secondary" onClick={enterSelection}>
+                <ListChecks size={16} />
+                {t('library.selectMode')}
+              </button>
+              <button className="btn-primary" onClick={enterSelection}>
+                <Layers size={16} />
+                {t('library.createMontage')}
+              </button>
+            </div>
+          )}
         </div>
         <div className="library-toolbar">
           <div className="search-box">
@@ -361,31 +409,69 @@ export function LibraryView({
             </div>
           </div>
         </div>
-        {montageMode && (
+        {selectionMode && (
           <div className="montage-bar">
             <div>
-              <Layers size={17} />
+              <ListChecks size={17} />
               <span>
-                {t('library.pickReplays')}{' '}
+                {t('library.pickReplaysGeneric')}{' '}
                 <strong>{t(selectedClips.length === 1 ? 'library.selectedCountOne' : 'library.selectedCountMany', { count: selectedClips.length })}</strong>
               </span>
             </div>
-            <div>
-              <button
-                className="btn-ghost btn-compact"
-                onClick={() => setSelectedClips([])}
-                disabled={!selectedClips.length}
-              >
-                {t('library.clear')}
-              </button>
-              <button
-                className="btn-primary btn-compact"
-                disabled={selectedClips.length < 2}
-                onClick={() => onCreateMontage(selectedClips)}
-              >
-                {t('library.continueWithClips', { count: selectedClips.length })}
-              </button>
-            </div>
+            {confirmBulkDelete ? (
+              <div>
+                <span>
+                  {t(selectedClips.length === 1 ? 'library.deleteSelectedConfirmOne' : 'library.deleteSelectedConfirmMany', { count: selectedClips.length })}
+                </span>
+                <button
+                  className="btn-danger btn-compact"
+                  disabled={deletingBulk}
+                  onClick={deleteSelected}
+                >
+                  <Trash2 size={14} />
+                  {t('library.deleteSelectedYes')}
+                </button>
+                <button
+                  className="btn-ghost btn-compact"
+                  disabled={deletingBulk}
+                  onClick={() => setConfirmBulkDelete(false)}
+                >
+                  {t('library.deleteSelectedNo')}
+                </button>
+              </div>
+            ) : (
+              <div>
+                <button
+                  className="btn-ghost btn-compact"
+                  onClick={() => setSelectedClips(visibleClips)}
+                  disabled={allVisibleSelected}
+                >
+                  {t('library.selectAll')}
+                </button>
+                <button
+                  className="btn-ghost btn-compact"
+                  onClick={() => setSelectedClips([])}
+                  disabled={!selectedClips.length}
+                >
+                  {t('library.clear')}
+                </button>
+                <button
+                  className="btn-danger btn-compact"
+                  disabled={!selectedClips.length}
+                  onClick={() => setConfirmBulkDelete(true)}
+                >
+                  <Trash2 size={14} />
+                  {t('library.deleteSelected', { count: selectedClips.length })}
+                </button>
+                <button
+                  className="btn-primary btn-compact"
+                  disabled={selectedClips.length < 2}
+                  onClick={() => onCreateMontage(selectedClips)}
+                >
+                  {t('library.continueWithClips', { count: selectedClips.length })}
+                </button>
+              </div>
+            )}
           </div>
         )}
         <div className="library-scroll" aria-busy={loading}>
@@ -465,19 +551,19 @@ export function LibraryView({
                             className="clip-open"
                             onClick={() => openClip(clip)}
                             aria-label={
-                              montageMode
+                              selectionMode
                                 ? t(selected ? 'library.deselectClip' : 'library.selectClip', { title: clip.title })
                                 : t('library.openClip', { title: clip.title })
                             }
-                            aria-pressed={montageMode ? selected : undefined}
+                            aria-pressed={selectionMode ? selected : undefined}
                           >
                             <span className="thumb-hover-play">
                               <span className="play-circle">
-                                {montageMode ? (
+                                {selectionMode ? (
                                   selected ? (
                                     <Check size={22} />
                                   ) : (
-                                    <Layers size={22} />
+                                    <Plus size={22} />
                                   )
                                 ) : (
                                   <Play size={22} fill="currentColor" />
@@ -486,7 +572,7 @@ export function LibraryView({
                             </span>
                           </button>
                           <div className="thumb-top-left">
-                            {montageMode ? (
+                            {selectionMode ? (
                               <span
                                 className={`montage-order-badge ${selected ? 'picked' : ''}`}
                               >

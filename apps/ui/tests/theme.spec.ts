@@ -93,7 +93,7 @@ test('system preference responds to OS changes, explicit choice persists across 
         .evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL()),
     )
     .not.toBe(darkWaveform);
-  expect(await page.evaluate(() => localStorage.getItem('encore.theme'))).toBe(
+  expect(await page.evaluate(() => localStorage.getItem('clipaae.theme'))).toBe(
     'light',
   );
   expect(
