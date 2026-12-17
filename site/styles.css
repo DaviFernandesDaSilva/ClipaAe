@@ -848,3 +848,11 @@ html.js .feature.visible .shot.tilt { transition: transform 0.45s cubic-bezier(0
 .comparacao .compare-wrap{overflow-x:auto}
 .comparacao table{min-width:760px}
 .compare-note{margin-top:12px;font-size:.85rem;color:var(--text-faint);max-width:760px}
+
+.comparacao table{table-layout:fixed;width:100%}
+.comparacao th,.comparacao td{vertical-align:middle}
+.comparacao thead th{vertical-align:bottom;padding-bottom:14px}
+.comparacao th:first-child,.comparacao td:first-child{width:17%}
+.comparacao td{line-height:1.45}
+.th-brand{display:inline-flex;align-items:center;gap:8px}
+.compare-logo{height:22px;width:auto;max-width:34px;object-fit:contain;flex:none}
