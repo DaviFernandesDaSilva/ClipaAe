@@ -52,7 +52,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_CLIPAAE_UPDATER_PUBKEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5OEYwREZBRkFGODJCMjMKUldRaksvajYrZzJQK2VGZUFyRjFYNkQ0aEFYU2toeFBJN0ZrbGNKaHFsUHl0Y0JIbmV4SXVpOWQK",
       "endpoints": [
         "https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest/download/latest.json"
       ]
