@@ -28,8 +28,8 @@ body:
     validations:
       required: true
   - type: textarea
-    id: log
+    id: diagnostico
     attributes:
-      label: Log (opcional)
-      description: Se puder, cole o trecho relevante de %APPDATA%\ClipaAe\recorder.log.
+      label: Diagnóstico (opcional, mas ajuda muito)
+      description: No ClipaAe, vá em Configurações → Diagnóstico → Exportar logs de diagnóstico, gere o .zip e arraste ele pra cá. Se preferir, cole o trecho relevante de %APPDATA%\ClipaAe\recorder.log.
       render: text

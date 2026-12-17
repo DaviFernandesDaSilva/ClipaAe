@@ -60,8 +60,10 @@ npm --prefix apps/ui run tauri dev
 
 Bugs e ideias são bem-vindos nas
 [issues](https://github.com/DaviFernandesDaSilva/ClipaAe/issues). Pra
-bug, conta o que você fez, o jogo, a versão do Windows e, se puder, o
-log em `%APPDATA%\ClipaAe\recorder.log`.
+bug, conta o que você fez, o jogo e a versão do Windows — e anexa o
+diagnóstico: em **Configurações → Diagnóstico → Exportar logs de
+diagnóstico**, o app gera um `.zip` com versão, configurações e logs
+(sem os seus clips), pronto pra enviar.
 
 ## Créditos e licença
 
