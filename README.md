@@ -5,12 +5,6 @@ Gravador de clips e replays para jogos, com captura multi-trilha de áudio
 notificação com som quando um clip salva — pra você clipar sem sair do jogo
 e ter certeza de que funcionou.
 
-O ClipaAe é um fork brasileiro do [Encore](https://github.com/yancelic/Encore),
-criado por [yancelic](https://github.com/yancelic). Todo o crédito da base
-(arquitetura, captura WGC/Media Foundation, biblioteca e editor) é dele e
-dos contribuidores do Encore. Este fork mantém a licença **GPL-3.0** e o
-código aberto, como a licença pede.
-
 ![Biblioteca do ClipaAe](docs/assets/biblioteca.png)
 
 ## O que o ClipaAe adiciona
