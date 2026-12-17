@@ -48,7 +48,12 @@
     "targets": [
       "app"
     ],
-    "createUpdaterArtifacts": true
+    "createUpdaterArtifacts": true,
+    "windows": {
+      "nsis": {
+        "installerHooks": "./nsis-hooks.nsh"
+      }
+    }
   },
   "plugins": {
     "updater": {
