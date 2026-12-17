@@ -33,15 +33,27 @@ jobs:
           if ("v$version" -ne "${{ github.ref_name }}") {
             throw "Tag ${{ github.ref_name }} does not match package version $version"
           }
-      - name: Fetch ffmpeg (Gyan essentials build)
+      - name: Fetch ffmpeg (BtbN win64 build)
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force tools | Out-Null
-          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract
+          $url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip'
+          $ok = $false
+          foreach ($try in 1..3) {
+            try {
+              Invoke-WebRequest $url -OutFile ffmpeg.zip -TimeoutSec 300
+              $ok = $true; break
+            } catch {
+              Write-Host "ffmpeg download attempt $try failed: $_"
+              Start-Sleep -Seconds 10
+            }
+          }
+          if (-not $ok) { throw 'ffmpeg download failed after 3 attempts' }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract -Force
           $exe = Get-ChildItem -Recurse ffmpeg-extract -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $exe) { throw 'ffmpeg.exe not found in the downloaded archive' }
           Copy-Item $exe.FullName tools/ffmpeg.exe
-          tools/ffmpeg.exe -version | Select-Object -First 1
+          & tools/ffmpeg.exe -version | Select-Object -First 1
       - name: Install UI dependencies
         working-directory: apps/ui
         run: npm ci
