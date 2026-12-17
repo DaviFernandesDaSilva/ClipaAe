@@ -780,6 +780,7 @@ async fn trim_clip_cmd(
                 audio_tracks: rec.audio_tracks,
                 muted_tracks: &muted_tracks,
                 track_volumes: &volumes,
+                target_bytes: 0,
             },
             &send_progress,
         )?;
@@ -839,6 +840,7 @@ async fn export_vertical_cmd(
                 audio_tracks: rec.audio_tracks,
                 muted_tracks: &muted_tracks,
                 track_volumes: &volumes,
+                target_bytes: 0,
             },
         )?;
 
@@ -905,9 +907,10 @@ async fn copy_clip_to_clipboard(
     muted_tracks: Option<Vec<bool>>,
     track_volumes: Option<Vec<f64>>,
     on_progress: Channel<u8>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let store = state.store.clone();
     let send_progress = progress_sender(on_progress);
+    let target_bytes = Config::load().share_target_mb as u64 * 1_000_000;
     run_export(move || {
         let rec = store.lock().map_err(|_| "store mutex poisoned".to_string())?.get(&id)?;
         let src = PathBuf::from(&rec.path);
@@ -926,9 +929,13 @@ async fn copy_clip_to_clipboard(
                 audio_tracks: rec.audio_tracks,
                 muted_tracks: &muted,
                 track_volumes: &volumes,
+                target_bytes,
             },
             &send_progress,
-        ).and_then(|path| copy_shared_file(&app, &path));
+        ).and_then(|path| {
+            let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            copy_shared_file(&app, &path).map(|()| size)
+        });
         if result.is_err() {
             let _ = std::fs::remove_file(&dst);
             let _ = std::fs::remove_dir(&dir);

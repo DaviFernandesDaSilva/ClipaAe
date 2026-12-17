@@ -125,6 +125,142 @@ pub struct TrimOpts<'a> {
     pub audio_tracks: u32,
     pub muted_tracks: &'a [bool],
     pub track_volumes: &'a [f64],
+    /// Share-copy size budget in bytes (0 = no budget, quality-first
+    /// encode). Only `export_share_clip` uses it.
+    pub target_bytes: u64,
+}
+
+/// One share-encode plan: output geometry, frame rate and video
+/// bitrate derived from the size budget and the segment duration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SharePlan {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub video_bps: u32,
+}
+
+/// Derive the share plan. The video bitrate is what remains of the
+/// budget after 8% container/ABR headroom and the 128 kbps audio
+/// track, floored at 100 kbps and capped at the source bitrate.
+/// Resolution/fps tiers keep long clips watchable instead of
+/// starving a 1080p60 encode: >= 4 Mbps stays 1080p60, >= 1.2 Mbps
+/// drops to 720p30, >= 600 kbps to 540p30, below that 360p30.
+/// Geometry never upscales and fps never exceeds the source.
+pub fn share_plan(
+    duration_secs: f64,
+    target_bytes: u64,
+    src_width: u32,
+    src_height: u32,
+    src_fps: u32,
+    src_bitrate_bps: u32,
+    has_audio: bool,
+) -> SharePlan {
+    let total_bps = (target_bytes as f64 * 8.0 / duration_secs.max(0.05)) as u64;
+    let audio_bps: u64 = if has_audio { 128_000 } else { 0 };
+    let mut video_bps = ((total_bps as f64 * 0.92) as u64).saturating_sub(audio_bps);
+    video_bps = video_bps.max(100_000);
+    if src_bitrate_bps > 0 {
+        video_bps = video_bps.min(src_bitrate_bps as u64);
+    }
+    let (max_w, max_h, tier_fps) = if video_bps >= 4_000_000 {
+        (1920, 1080, 60)
+    } else if video_bps >= 1_200_000 {
+        (1280, 720, 30)
+    } else if video_bps >= 600_000 {
+        (960, 540, 30)
+    } else {
+        (640, 360, 30)
+    };
+    let (width, height) = fit_within(src_width.max(2), src_height.max(2), max_w, max_h);
+    SharePlan {
+        width,
+        height,
+        fps: tier_fps.min(src_fps.max(1)),
+        video_bps: video_bps as u32,
+    }
+}
+
+/// Scale (w, h) down to fit (max_w, max_h), keeping aspect and even
+/// dimensions (H.264 requirement); never upscales.
+fn fit_within(w: u32, h: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if w <= max_w && h <= max_h {
+        return (even(w), even(h));
+    }
+    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    (even((w as f64 * scale) as u32), even((h as f64 * scale) as u32))
+}
+
+fn even(v: u32) -> u32 {
+    (v & !1).max(2)
+}
+
+/// Probe (width, height, fps, bitrate_bps) of the first video stream
+/// by parsing `ffmpeg -i` stderr; zeros when unknown.
+fn probe_source(ffmpeg: &Path, src: &Path) -> (u32, u32, u32, u32) {
+    let out = Command::new(ffmpeg).args(["-hide_banner", "-i"]).arg(src).output();
+    let Ok(out) = out else { return (0, 0, 0, 0) };
+    let text = String::from_utf8_lossy(&out.stderr);
+    let mut dims = (0u32, 0u32);
+    let mut fps = 0u32;
+    let mut bitrate = 0u32;
+    for line in text.lines() {
+        if line.contains("Video:") {
+            for token in line.split(|c: char| c == ' ' || c == ',') {
+                if let Some((w, h)) = token.split_once('x') {
+                    if let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) {
+                        if w > 0 && h > 0 {
+                            dims = (w, h);
+                        }
+                    }
+                }
+                if token.ends_with("fps") {
+                    if let Ok(v) = token.trim_end_matches("fps").parse::<f64>() {
+                        fps = v.round() as u32;
+                    }
+                }
+            }
+        }
+        if line.contains("bitrate:") {
+            if let Some(idx) = line.find("bitrate:") {
+                let rest = &line[idx + 8..];
+                if let Some(kbps) = rest.split_whitespace().next().and_then(|v| v.parse::<u32>().ok()) {
+                    bitrate = kbps * 1000;
+                }
+            }
+        }
+    }
+    (dims.0, dims.1, fps, bitrate)
+}
+
+/// Encoder arguments for a budgeted share encode. NVENC gets the
+/// enhanced VBR treatment first (slow preset + multipass + lookahead
+/// + AQ buys real quality at low bitrates), then plain NVENC for
+/// older GPUs that reject those options, then libx264.
+fn share_encoder_args(encoder: &str, plan: &SharePlan) -> Vec<String> {
+    let bps = plan.video_bps.to_string();
+    let maxrate = (plan.video_bps as u64 * 11 / 10).to_string();
+    let bufsize = (plan.video_bps as u64 * 2).to_string();
+    let mut args = vec!["-c:v".into(), encoder.into()];
+    match encoder {
+        "h264_nvenc_enhanced" => {
+            args[1] = "h264_nvenc".into();
+            args.extend([
+                "-preset", "p7", "-multipass", "fullres", "-rc-lookahead", "32",
+                "-spatial-aq", "1", "-temporal-aq", "1", "-rc", "vbr",
+            ].map(str::to_string));
+        }
+        "h264_nvenc" => args.extend(["-preset", "p5", "-rc", "vbr"].map(str::to_string)),
+        "h264_videotoolbox" => {}
+        _ => args.extend(["-preset", "slow"].map(str::to_string)),
+    }
+    args.extend([
+        "-b:v".into(), bps,
+        "-maxrate".into(), maxrate,
+        "-bufsize".into(), bufsize,
+        "-vf".into(), format!("scale={}:{}:flags=lanczos,fps={}", plan.width, plan.height, plan.fps),
+    ]);
+    args
 }
 
 /// Render a shareable MP4 with accurate trim boundaries and one stereo audio mix.
@@ -161,17 +297,35 @@ pub fn export_share_clip(
         ));
     }
 
-    let build_args = |codec: &str| {
+    let duration = opts.end_secs - opts.start_secs;
+    let budgeted = opts.target_bytes > 0;
+    let (src_w, src_h, src_fps, src_bps) = if budgeted {
+        probe_source(ffmpeg, src)
+    } else {
+        (0, 0, 0, 0)
+    };
+    let plan = share_plan(
+        duration,
+        opts.target_bytes,
+        if src_w > 0 { src_w } else { 1920 },
+        if src_h > 0 { src_h } else { 1080 },
+        if src_fps > 0 { src_fps } else { 60 },
+        src_bps,
+        opts.audio_tracks > 0,
+    );
+
+    let build_args = |codec: &str, plan: &SharePlan| {
         let mut args: Vec<String> = vec![
             "-y".into(), "-ss".into(), format!("{:.6}", opts.start_secs),
             "-i".into(), src.to_string_lossy().into_owned(),
-            "-t".into(), format!("{:.6}", opts.end_secs - opts.start_secs),
+            "-t".into(), format!("{:.6}", duration),
             "-map".into(), "0:v:0".into(),
         ];
         if opts.audio_tracks > 0 {
             args.extend([
                 "-filter_complex".into(), filter.clone(), "-map".into(), "[aout]".into(),
-                "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
+                "-c:a".into(), "aac".into(),
+                "-b:a".into(), if budgeted { "128k".into() } else { "192k".into() },
                 "-ac".into(), "2".into(), "-disposition:a:0".into(), "default".into(),
             ]);
         } else {
@@ -179,14 +333,58 @@ pub fn export_share_clip(
         }
         // Decoding/re-encoding prevents stream copy from keeping frames before
         // the selection when the trim start falls between source keyframes.
-        args.extend(h264_encoder_args(codec));
+        if budgeted {
+            args.extend(share_encoder_args(codec, plan));
+        } else {
+            args.extend(h264_encoder_args(codec));
+        }
         args.extend([
             "-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(),
             dst.to_string_lossy().into_owned(),
         ]);
         args
     };
-    run_h264_export(ffmpeg, opts.end_secs - opts.start_secs, on_progress, build_args)?;
+
+    let run_chain = |plan: &SharePlan| -> Result<(), String> {
+        if !budgeted {
+            return run_h264_export(ffmpeg, duration, on_progress, |codec| build_args(codec, plan));
+        }
+        // Budgeted: NVENC enhanced -> NVENC plain -> libx264 (macOS
+        // stays on VideoToolbox bitrate mode).
+        let chain: &[&str] = if cfg!(target_os = "macos") {
+            &["h264_videotoolbox"]
+        } else {
+            &["h264_nvenc_enhanced", "h264_nvenc", "libx264"]
+        };
+        let mut last_err = String::new();
+        for codec in chain {
+            let args = build_args(codec, plan);
+            let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+            match run_ffmpeg_progress(ffmpeg, &refs, duration, on_progress) {
+                Ok(()) => return Ok(()),
+                Err(e) => last_err = e,
+            }
+        }
+        Err(last_err)
+    };
+
+    run_chain(&plan)?;
+    if budgeted {
+        // ABR can still overshoot on noisy content; one corrective
+        // pass scaled by the measured overshoot keeps the copy inside
+        // the budget instead of failing the share at the destination.
+        let actual = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+        if actual > opts.target_bytes * 105 / 100 {
+            let scaled = ((plan.video_bps as f64)
+                * (opts.target_bytes as f64 / actual as f64)
+                * 0.95) as u32;
+            let retry_plan = SharePlan {
+                video_bps: scaled.max(100_000),
+                ..plan
+            };
+            run_chain(&retry_plan)?;
+        }
+    }
     Ok(dst.to_path_buf())
 }
 
@@ -537,6 +735,52 @@ mod tests {
     }
 
     #[test]
+    fn share_plan_tiers_and_budget() {
+        // 90 s at 19 MB -> ~1.55 Mbps video -> 720p30.
+        let p = share_plan(90.0, 19_000_000, 1920, 1080, 60, 30_000_000, true);
+        assert_eq!((p.width, p.height, p.fps), (1280, 720, 30));
+        assert!(p.video_bps > 1_400_000 && p.video_bps < 1_700_000, "{}", p.video_bps);
+        // 30 s at 19 MB -> ~4.6 Mbps -> stays 1080p60.
+        let p = share_plan(30.0, 19_000_000, 1920, 1080, 60, 30_000_000, true);
+        assert_eq!((p.width, p.height, p.fps), (1920, 1080, 60));
+        // 90 s at 15 MB (WhatsApp) -> ~1.1 Mbps -> 540p30.
+        let p = share_plan(90.0, 15_000_000, 1920, 1080, 60, 30_000_000, true);
+        assert_eq!((p.width, p.height, p.fps), (960, 540, 30));
+        // Source bitrate caps the plan; fps never exceeds the source.
+        let p = share_plan(10.0, 19_000_000, 1280, 720, 30, 2_000_000, true);
+        assert_eq!(p.video_bps, 2_000_000);
+        assert_eq!(p.fps, 30);
+        assert_eq!((p.width, p.height), (1280, 720));
+    }
+
+    #[test]
+    fn budgeted_share_copy_fits_the_target() {
+        let ff = test_ffmpeg();
+        let dir = std::env::temp_dir().join(format!("encore_budget_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("noisy.mp4");
+        // Noisy 1080p60 source (worst case for ABR overshoot), 20 s.
+        let out = Command::new(&ff).args([
+            "-y", "-f", "lavfi", "-i", "nullsrc=s=1920x1080:r=60,geq=random(1)*255:128:128",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", "20", "-c:v", "libx264", "-preset", "ultrafast", "-b:v", "30M",
+            "-c:a", "aac", "-shortest",
+        ]).arg(&src).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let dst = dir.join("share.mp4");
+        export_share_clip(&ff, &src, &dst, &TrimOpts {
+            start_secs: 0.0, end_secs: 20.0, audio_tracks: 1,
+            muted_tracks: &[], track_volumes: &[], target_bytes: 4_000_000,
+        }, &|_| {}).unwrap();
+        let size = std::fs::metadata(&dst).unwrap().len();
+        assert!(size <= 4_200_000, "share copy {size} bytes exceeds 4 MB budget");
+        let probe = Command::new(&ff).args(["-hide_banner", "-i"]).arg(&dst).output().unwrap();
+        let probe = String::from_utf8_lossy(&probe.stderr);
+        assert!(probe.contains("720"), "expected 720p tier: {probe}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn share_renders_exact_range_and_all_three_sources_in_one_audio_stream() {
         let ff = test_ffmpeg();
         let dir = std::env::temp_dir().join(format!("encore_share_test_{}", std::process::id()));
@@ -556,7 +800,7 @@ mod tests {
 
         let opts = TrimOpts {
             start_secs: 1.25, end_secs: 2.05, audio_tracks: 3,
-            muted_tracks: &[], track_volumes: &[],
+            muted_tracks: &[], track_volumes: &[], target_bytes: 0,
         };
         let mixed = dir.join("mixed.mp4");
         export_share_clip(&ff, &src, &mixed, &opts, &|_| {}).unwrap();
@@ -677,6 +921,7 @@ mod tests {
                 audio_tracks: 3,
                 muted_tracks: &[false, true, false],
                 track_volumes: &[0.25, 1.0, 1.0],
+                target_bytes: 0,
             },
             &|pct| progress_seen.lock().unwrap().push(pct),
         )

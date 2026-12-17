@@ -1332,6 +1332,25 @@ export function SettingsModal({
               </p>
             )}
             {clipsFolderSection}
+            <section className="settings-section">
+              <div className="field-group">
+                <label htmlFor="share-target">{t('settings.shareTarget')}</label>
+                <select
+                  id="share-target"
+                  value={draft.share_target_mb}
+                  onChange={(e) =>
+                    updateDraft((d) => ({ ...d, share_target_mb: Number(e.target.value) }))
+                  }
+                >
+                  <option value={19}>{t('settings.shareTarget.discord')}</option>
+                  <option value={15}>{t('settings.shareTarget.whatsapp')}</option>
+                  <option value={0}>{t('settings.shareTarget.unlimited')}</option>
+                </select>
+                <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                  {t('settings.shareTarget.help')}
+                </div>
+              </div>
+            </section>
           </div>
 
           <div

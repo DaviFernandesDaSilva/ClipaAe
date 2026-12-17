@@ -395,8 +395,10 @@ export function App() {
     setBusyAction('share');
     setExportProgress(0);
     try {
-      await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes, setExportProgress);
-      pushToast('success', t('app.clipCopied'));
+      const size = await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes, setExportProgress);
+      pushToast('success', size > 0
+        ? t('app.clipCopiedSized', { size: (size / 1_000_000).toFixed(1) })
+        : t('app.clipCopied'));
       return true;
     } catch (e) {
       pushToast('error', String(e));

@@ -154,8 +154,8 @@ export const copyClipToClipboard = (
   mutedTracks?: boolean[],
   trackVolumes?: number[],
   onProgress?: (percent: number) => void,
-): Promise<void> =>
-  invoke<void>('copy_clip_to_clipboard', {
+): Promise<number> =>
+  invoke<number>('copy_clip_to_clipboard', {
     id, startSecs, endSecs, mutedTracks, trackVolumes,
     onProgress: progressChannel(onProgress),
   });

@@ -61,6 +61,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_share_target_mb() -> u32 {
+    19
+}
+
 fn default_overlay_duration_secs() -> u32 {
     3
 }
@@ -271,6 +275,10 @@ pub struct Config {
     /// Include the saved clip's thumbnail in the overlay notice.
     #[serde(default = "default_true")]
     pub overlay_show_thumbnail: bool,
+    /// Size budget for the Ctrl+V share copy, in MB (19 = Discord,
+    /// 15 = WhatsApp, 0 = no limit / quality-first).
+    #[serde(default = "default_share_target_mb")]
+    pub share_target_mb: u32,
     /// File name template for saved clips and recordings. Tokens:
     /// `{jogo}`, `{ano}`, `{mes}`, `{dia}`, `{hora}`, `{minuto}`,
     /// `{segundo}`, `{app}` (English aliases accepted too).
@@ -319,6 +327,7 @@ impl Default for Config {
             overlay_position: OverlayPosition::TopRight,
             overlay_duration_secs: 3,
             overlay_show_thumbnail: true,
+            share_target_mb: default_share_target_mb(),
             clip_filename_pattern: default_clip_filename_pattern(),
             language: Language::PtBr,
             accent_color: default_accent_color(),
