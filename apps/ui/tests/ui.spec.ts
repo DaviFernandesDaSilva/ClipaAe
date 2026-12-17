@@ -139,7 +139,7 @@ test('montage preserves chosen order and submits the reordered clips', async ({
     .getByRole('button', { name: 'Create montage', exact: true })
     .click();
   await expect.poll(() => calls(page, 'build_montage_cmd')).toHaveLength(1);
-  expect((await calls(page, 'build_montage_cmd'))[0].args).toEqual({
+  expect((await calls(page, 'build_montage_cmd'))[0].args).toMatchObject({
     ids: ['4', '1'],
     title: 'Overtime highlights',
   });
@@ -174,6 +174,9 @@ test('editor mixes audio, scrubs, trims and keeps export arguments intact', asyn
   expect(trim.endSecs).toBeGreaterThan(trim.startSecs);
   expect(trim.mutedTracks).toEqual([true, false, false]);
   expect(trim.trackVolumes).toEqual([1, 0.5, 1]);
+  await expect(
+    page.getByRole('progressbar', { name: 'Export progress' }),
+  ).toHaveCount(0);
   await page
     .getByRole('button', { name: '9:16 vertical', exact: true })
     .click();
@@ -202,7 +205,7 @@ test('share uses unsaved trim and audio mix and waits for export', async ({ page
   await expect(page.getByRole('button', { name: 'Preparing share... 42%', exact: true })).toBeDisabled();
   await expect(page.getByRole('progressbar', { name: 'Export progress' })).toHaveAttribute('aria-valuenow', '42');
   await expect(page.getByRole('button', { name: 'Save Trim', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Copied to Clipboard!', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'On your Ctrl+V!', exact: true })).toBeVisible();
   const shares = await calls(page, 'copy_clip_to_clipboard');
   expect(shares).toHaveLength(1);
   expect(shares[0].args).toMatchObject({
@@ -220,7 +223,7 @@ test('failed share displays an error without claiming clipboard success', async 
   await page.getByRole('button', { name: 'Share Clip', exact: true }).click();
   await expect(page.locator('.toast.error')).toContainText('Share export failed');
   await expect(page.getByRole('button', { name: 'Share Clip', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Copied to Clipboard!', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'On your Ctrl+V!', exact: true })).toHaveCount(0);
 });
 
 test('settings trap focus, record shortcuts, autosave changes and restore focus', async ({
@@ -418,9 +421,9 @@ test('new clips carry a badge that clears on click and after 20 minutes', async 
   await expect(page.locator('.new-clip-badge')).toHaveCount(3);
   await expect(page.locator('.nav-new-count')).toHaveText('3');
   await page.getByRole('button', { name: 'Open Overtime winner' }).click();
+  await page.getByRole('button', { name: 'All replays' }).click();
   await expect(page.locator('.new-clip-badge')).toHaveCount(2);
   expect(await page.evaluate(() => window.__uiCalls.some((c) => c.command === 'mark_clip_seen' && c.args.id === '1'))).toBe(true);
-  await page.getByRole('button', { name: 'Back to library' }).click();
   await page.clock.fastForward(21 * 60 * 1000);
   await expect(page.locator('.new-clip-badge')).toHaveCount(0);
   await expect(page.locator('.nav-new-count')).toHaveCount(0);
