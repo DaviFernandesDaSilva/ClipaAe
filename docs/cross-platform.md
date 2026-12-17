@@ -61,7 +61,10 @@ The **Notify when a clip is saved** setting (on by default) announces each
 finished clip or recording save, including failures, so saving a replay from
 inside a game does not require opening the library to confirm it worked. The
 recorder announces saves because it owns save completion and keeps running
-while the library is closed.
+while the library is closed. Each announcement also plays a short
+confirmation sound (a camera-shutter click for success, a low blip for
+failure), since a visual notification alone can be suppressed by quiet time,
+notification settings, or an exclusive-fullscreen game.
 
 Windows announces from the recorder's tray icon (`NIF_INFO` balloon, rendered
 as a toast and kept in the notification center, with quiet-time rules

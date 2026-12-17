@@ -16,6 +16,12 @@ pub enum SaveOutcome {
     RecordingFailed(String),
 }
 
+impl SaveOutcome {
+    pub fn is_success(&self) -> bool {
+        matches!(self, SaveOutcome::ClipSaved(_) | SaveOutcome::RecordingSaved(_))
+    }
+}
+
 /// Receives every finished save. Called on save-worker threads; implementations
 /// must not block capture, so they only queue the outcome for the UI loop.
 pub type SaveNotifier = Arc<dyn Fn(SaveOutcome) + Send + Sync>;

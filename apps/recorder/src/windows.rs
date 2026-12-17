@@ -34,6 +34,8 @@ pub(crate) mod library_lifecycle_test;
 #[cfg(test)]
 #[path = "application_audio_test.rs"]
 pub(crate) mod application_audio_test;
+#[path = "sound.rs"]
+pub(crate) mod sound;
 #[path = "tray.rs"]
 pub(crate) mod tray;
 
@@ -402,6 +404,7 @@ pub fn main() {
                         for outcome in &outcomes {
                             let (title, body) = notify::notification_text(outcome);
                             tray_icon.show_notification(&title, &body);
+                            sound::play_save_sound(outcome.is_success());
                         }
                     }
                     let (tip, badge) = {
