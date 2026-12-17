@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncH264VProfile_Main,
+    eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Main,
     CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
     ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
@@ -55,27 +55,42 @@ fn variant_ui4(value: u32) -> VARIANT {
 /// `MF_MT_AVG_BITRATE` alone is not enough on every vendor: AMD's AMF
 /// encoder treats it as a VBR target with a default peak of 2x and
 /// rides near that peak in high-motion scenes, doubling clip sizes
-/// (a 30 Mbps target produced 60 Mbps clips). Peak-constrained VBR
-/// with an explicit mean and a 1.25x peak keeps sizes predictable
-/// while leaving headroom for busy frames. Best effort: encoders
-/// that reject a property simply keep their defaults.
+/// (30 Mbps target -> 60 Mbps clips; 20 Mbps target -> 40 Mbps).
+/// Peak-constrained VBR did not stick on AMF either, so use CBR,
+/// which every vendor's encoder honors: the mean bitrate becomes the
+/// actual average and clip sizes stay predictable. Best effort:
+/// encoders that reject a property simply keep their defaults, and
+/// the readbacks are logged so diagnostics show what stuck.
 fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32) {
     unsafe {
         let mut codec_ptr: *mut core::ffi::c_void = core::ptr::null_mut();
-        if writer
-            .GetServiceForStream(video_stream, &MF_SINK_WRITER_ENCODER_CONFIG, &ICodecAPI::IID, &mut codec_ptr)
-            .is_err()
-            || codec_ptr.is_null()
-        {
+        let service = writer.GetServiceForStream(
+            video_stream,
+            &MF_SINK_WRITER_ENCODER_CONFIG,
+            &ICodecAPI::IID,
+            &mut codec_ptr,
+        );
+        if service.is_err() || codec_ptr.is_null() {
+            println!("encoder rate control: encoder config unavailable ({service:?}); keeping defaults");
             return;
         }
         let codec = ICodecAPI::from_raw(codec_ptr);
-        let mode = variant_ui4(eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32);
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode);
+        let mode = variant_ui4(eAVEncCommonRateControlMode_CBR.0 as u32);
+        let mode_result = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode);
         let mean = variant_ui4(bitrate);
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean);
-        let peak = variant_ui4(bitrate.saturating_mul(5) / 4);
-        let _ = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+        let mean_result = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean);
+        let peak = variant_ui4(bitrate);
+        let peak_result = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+        let readback = |api: &windows_core::GUID| match codec.GetValue(api) {
+            Ok(value) => (*value.Anonymous.Anonymous).Anonymous.ulVal,
+            Err(_) => u32::MAX,
+        };
+        println!(
+            "encoder rate control: target {bitrate} bps; set mode={mode_result:?} mean={mean_result:?} max={peak_result:?}; readback mode={} mean={} max={}",
+            readback(&CODECAPI_AVEncCommonRateControlMode),
+            readback(&CODECAPI_AVEncCommonMeanBitRate),
+            readback(&CODECAPI_AVEncCommonMaxBitRate),
+        );
     }
 }
 
