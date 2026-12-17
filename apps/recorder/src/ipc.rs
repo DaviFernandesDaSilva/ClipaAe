@@ -31,6 +31,7 @@ type ControlReply = SyncSender<Result<(), String>>;
 pub type ControlAck = Mutex<Option<(isize, ControlReply)>>;
 
 pub struct IpcShared {
+    pub perf: Arc<crate::perf::PerfShared>,
     pub status: Arc<Mutex<RecorderStatus>>,
     pub control_ack: ControlAck,
     pub config: Arc<Mutex<Config>>,
@@ -111,7 +112,11 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
             let mut line = String::new();
             if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
                 let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
-                    Ok(IpcRequest::GetStatus) => IpcResponse::Status(shared.screen.lock().unwrap().status_snapshot()),
+                    Ok(IpcRequest::GetStatus) => {
+                        let mut snapshot = shared.screen.lock().unwrap().status_snapshot();
+                        snapshot.perf = shared.perf.snapshot();
+                        IpcResponse::Status(snapshot)
+                    }
                     Ok(IpcRequest::ListAudioDevices) => IpcResponse::AudioDevices(audio::list_devices()),
                     Ok(IpcRequest::SaveClip) => {
                         let enabled = shared.status.lock().unwrap().clipper_enabled.unwrap_or(true);
@@ -252,6 +257,7 @@ mod tests {
         }));
         let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let shared = Arc::new(IpcShared {
+            perf: Arc::new(crate::perf::PerfShared::new()),
             status,
             control_ack: Mutex::new(None),
             config: Arc::new(Mutex::new(Config::default())),

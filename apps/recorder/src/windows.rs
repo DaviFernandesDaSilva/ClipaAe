@@ -17,6 +17,8 @@ pub(crate) mod notify;
 pub(crate) mod overlay;
 #[path = "packet_sink.rs"]
 pub(crate) mod packet_sink;
+#[path = "perf.rs"]
+pub(crate) mod perf;
 #[path = "procs.rs"]
 pub(crate) mod procs;
 #[path = "recorder.rs"]
@@ -295,6 +297,7 @@ pub fn main() {
             shortcut_error: recording_hotkey_error,
             ..Default::default()
         },
+        perf: None,
     }));
     let cfg_shared = Arc::new(Mutex::new(initial_cfg.clone()));
     let save = Arc::new(AtomicBool::new(false));
@@ -324,7 +327,9 @@ pub fn main() {
             }
         })
     };
+    let perf = Arc::new(perf::PerfShared::new());
     let supervisor = target::supervise(
+        perf.clone(),
         cfg_shared.clone(),
         save.clone(),
         reload.clone(),
@@ -341,6 +346,7 @@ pub fn main() {
         save_notifier,
     );
     let ipc_shared = Arc::new(ipc::IpcShared {
+        perf: perf.clone(),
         status: status.clone(),
         control_ack: Mutex::new(None),
         config: cfg_shared.clone(),

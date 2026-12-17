@@ -146,6 +146,7 @@ impl Drop for CaptureControl {
 }
 
 struct SharedFrames {
+    perf: Arc<crate::perf::PerfShared>,
     dims: (u32, u32),
     slots: Vec<ID3D11Texture2D>,
     latest: Option<usize>,
@@ -159,8 +160,9 @@ struct SharedFrames {
 }
 
 impl SharedFrames {
-    fn new(dims: (u32, u32), fps: u32) -> Self {
+    fn new(perf: Arc<crate::perf::PerfShared>, dims: (u32, u32), fps: u32) -> Self {
         Self {
+            perf,
             dims,
             slots: Vec::new(),
             latest: None,
@@ -309,6 +311,7 @@ fn target_is_available(target: CaptureTarget, owner_pid: Option<u32>) -> bool {
 fn open_replay_encoder(
     gpu: &MfGpu, replay: Arc<Mutex<RingBuffer>>, input: (u32, u32), height: u32, fps: u32,
     quality: encore_common::RecordingQuality, display: Option<(u32, u32)>, stretch: bool,
+    perf: Arc<crate::perf::PerfShared>,
 ) -> Result<ReplayEncoder, Err> {
     let output = encore_common::output_dimensions(input.0, input.1, height, display, stretch);
     if output != encore_common::scale_dimensions(input.0, input.1, height) {
@@ -317,7 +320,7 @@ fn open_replay_encoder(
             input.0, input.1, display, output.0, output.1
         );
     }
-    ReplayEncoder::open(gpu, replay, input, output, fps, encore_common::target_bitrate(output.0, output.1, fps, quality))
+    ReplayEncoder::open(gpu, replay, input, output, fps, encore_common::target_bitrate(output.0, output.1, fps, quality), perf)
 }
 
 /// Display size + whether the target window fills it, for stretched
@@ -660,11 +663,13 @@ fn copy_capture_frame(
                     st.slots.len() - 1
                 } else {
                     st.counters.busy_drops += 1;
+                    st.perf.add_dropped(1);
                     return Ok(());
                 }
             }
             None => {
                 st.counters.busy_drops += 1;
+                st.perf.add_dropped(1);
                 return Ok(());
             }
         };
@@ -692,6 +697,7 @@ fn copy_capture_frame(
         if st.dims == even {
             if st.seq > st.encoded_seq {
                 st.counters.superseded += 1;
+                st.perf.add_dropped(1);
             }
             st.latest = Some(slot);
             st.seq += 1;
@@ -710,6 +716,7 @@ fn copy_capture_frame(
 
 #[allow(clippy::too_many_arguments)]
 fn run_session(
+    perf: Arc<crate::perf::PerfShared>,
     target: CaptureTarget,
     purpose: CapturePurpose,
     cfg: Config,
@@ -741,8 +748,10 @@ fn run_session(
     let (screen, replay, writer) = match purpose {
         CapturePurpose::Replay { game, save } => {
             let buffer = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(cfg.buffer_secs.max(1) as u64), REPLAY_MAX_BYTES)));
-            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1)
+            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1, perf.clone())
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
+            let out = encore_common::output_dimensions(init_dims.0, init_dims.1, cfg.height, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1);
+            perf.set_session(buffer.clone(), encoder::encoder_display_name_for(&gpu.device).to_string(), out.0, out.1);
             let saver = SaveWorker::new(gpu.clone(), game.clone(), status.clone(), notifier);
             (None, Some(ReplaySession { buffer, saver, save, game }), CaptureWriter::Replay(writer))
         }
@@ -955,7 +964,7 @@ fn run_session(
                     }
                     replay.buffer.lock().unwrap().clear();
                     local_idx = 0;
-                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1) {
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1, perf.clone()) {
                         Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after stall: {e}"));
@@ -989,7 +998,7 @@ fn run_session(
                     replay.buffer.lock().unwrap().clear();
                     active_dims = cur_dims;
                     local_idx = 0;
-                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1) {
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1, perf.clone()) {
                         Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after resize: {e}"));
@@ -1173,6 +1182,7 @@ fn run_session(
 
 /// Start capturing `target` (a monitor or a window) in the background.
 pub fn start(
+    perf: Arc<crate::perf::PerfShared>,
     target: CaptureTarget,
     game_name: Option<String>,
     cfg: &Config,
@@ -1180,7 +1190,7 @@ pub fn start(
     status: Arc<Mutex<RecorderStatus>>,
     notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
-    spawn_session(target, CapturePurpose::Replay { game: game_name, save }, cfg, status, notifier)
+    spawn_session(perf, target, CapturePurpose::Replay { game: game_name, save }, cfg, status, notifier)
 }
 
 pub(crate) fn start_screen(
@@ -1190,10 +1200,11 @@ pub(crate) fn start_screen(
     session: ScreenSession,
 ) -> Result<CaptureControl, Err> {
     // Screen recordings announce through their session, not the replay saver.
-    spawn_session(target, CapturePurpose::Screen(session), cfg, status, crate::notify::noop_notifier())
+    spawn_session(Arc::new(crate::perf::PerfShared::new()), target, CapturePurpose::Screen(session), cfg, status, crate::notify::noop_notifier())
 }
 
 fn spawn_session(
+    perf: Arc<crate::perf::PerfShared>,
     target: CaptureTarget,
     purpose: CapturePurpose,
     cfg: &Config,
@@ -1202,7 +1213,7 @@ fn spawn_session(
 ) -> Result<CaptureControl, Err> {
     let stop = Arc::new(AtomicBool::new(false));
     let notify = Arc::new(Condvar::new());
-    let shared = Arc::new(Mutex::new(SharedFrames::new((0, 0), cfg.fps)));
+    let shared = Arc::new(Mutex::new(SharedFrames::new(perf.clone(), (0, 0), cfg.fps)));
 
     let cfg_c = cfg.clone();
     let stop_c = stop.clone();
@@ -1213,7 +1224,8 @@ fn spawn_session(
         CapturePurpose::Replay { .. } => None,
     };
     let thread = thread::Builder::new().spawn(move || {
-        let result = run_session(target, purpose, cfg_c, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone(), notifier);
+        let result = run_session(perf.clone(), target, purpose, cfg_c, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone(), notifier);
+        perf.clear_session();
         if let Some(session) = &screen {
             session.finished(result);
         } else if let Err(error) = result {
@@ -1293,7 +1305,7 @@ mod tests {
     #[test]
     fn gpu_slots_exclude_encoder_owned_samples_and_recover_after_release() {
         let gpu = MfGpu::new().expect("MfGpu");
-        let mut st = SharedFrames::new((64, 64), 60);
+        let mut st = SharedFrames::new(Arc::new(crate::perf::PerfShared::new()), (64, 64), 60);
         st.slots = create_gpu_slots(&gpu, 64, 64).unwrap();
         assert_eq!(com_ref_count(&st.slots[0]), 1, "checking ownership must not count its own temporary reference");
         st.latest = Some(0);
@@ -1325,7 +1337,7 @@ mod tests {
         };
         let save = Arc::new(AtomicBool::new(false));
         let status = test_status();
-        let ctl = start(CaptureTarget::Window(window.hwnd), Some("Controlled test".into()),
+        let ctl = start(Arc::new(crate::perf::PerfShared::new()), CaptureTarget::Window(window.hwnd), Some("Controlled test".into()),
             &cfg, save.clone(), status.clone(), crate::notify::noop_notifier()).unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(8);
         loop {
@@ -1544,7 +1556,7 @@ mod tests {
         }
 
         let replay = Arc::new(Mutex::new(RingBuffer::new(std::time::Duration::from_secs(20), 64 * 1024 * 1024)));
-        let writer = ReplayEncoder::open(&gpu, replay.clone(), (w, h), (w, h), fps, 5_000_000).unwrap();
+        let writer = ReplayEncoder::open(&gpu, replay.clone(), (w, h), (w, h), fps, 5_000_000, Arc::new(crate::perf::PerfShared::new())).unwrap();
         let mut first_save = None;
 
         for g in 0..total_frames {
@@ -1685,6 +1697,7 @@ mod tests {
         let mon = Monitor::primary().expect("primary monitor");
         let status = test_status();
         let ctl = start(
+            Arc::new(crate::perf::PerfShared::new()),
             CaptureTarget::Monitor(mon.as_raw_hmonitor() as usize),
             Some("Desktop".into()),
             &cfg,

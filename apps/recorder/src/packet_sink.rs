@@ -21,6 +21,7 @@ struct SinkState {
     clock: Mutex<Option<IMFPresentationClock>>,
     stopped: AtomicBool,
     replay: Arc<Mutex<RingBuffer>>,
+    perf: Arc<crate::perf::PerfShared>,
 }
 
 // MF event queues, type handlers and the presentation clock are used through their
@@ -61,13 +62,14 @@ pub struct PacketSink {
 }
 
 impl PacketSink {
-    pub fn new(replay: Arc<Mutex<RingBuffer>>) -> Self {
+    pub fn new(replay: Arc<Mutex<RingBuffer>>, perf: Arc<crate::perf::PerfShared>) -> Self {
         let state = Arc::new(SinkState {
             parent: Mutex::new(None),
             streams: Mutex::new(Vec::new()),
             clock: Mutex::new(None),
             stopped: AtomicBool::new(false),
             replay,
+            perf,
         });
         let interface: IMFMediaSink = MemorySink { state: state.clone() }.into();
         *state.parent.lock().unwrap() = Some(interface.clone());
@@ -317,6 +319,9 @@ impl IMFStreamSink_Impl for MemoryStream_Impl {
             buffer.Unlock()?;
             data
         };
+        if info.stream == 0 {
+            parent.perf.record_bytes(data.len() as u64);
+        }
         parent.replay.lock().unwrap().push(info, data);
         queue_event(&self.events, MEStreamSinkRequestSample, std::ptr::null())
     }

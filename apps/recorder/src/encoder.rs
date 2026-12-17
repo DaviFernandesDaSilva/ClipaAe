@@ -116,15 +116,23 @@ fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate
 /// averages at the target, while calmer scenes simply produce
 /// smaller files. Other vendors honor the mean as the average (and
 /// accept the CBR properties above), so they get the target as-is.
-fn encoder_avg_bitrate(device: &ID3D11Device, bitrate: u32) -> u32 {
-    let vendor_id = unsafe {
+pub fn adapter_vendor_id(device: &ID3D11Device) -> u32 {
+    unsafe {
         device
             .cast::<IDXGIDevice>()
             .and_then(|dxgi| dxgi.GetAdapter())
             .and_then(|adapter| adapter.GetDesc())
             .map(|desc| desc.VendorId)
             .unwrap_or(0)
-    };
+    }
+}
+
+pub fn encoder_display_name_for(device: &ID3D11Device) -> &'static str {
+    encore_encode::encoder_display_name(adapter_vendor_id(device))
+}
+
+fn encoder_avg_bitrate(device: &ID3D11Device, bitrate: u32) -> u32 {
+    let vendor_id = adapter_vendor_id(device);
     if vendor_id == 0x1002 {
         // AMF rides above its nominal 2x peak in busy scenes (measured
         // 35-41 Mbps average at a 30 Mbps target with AVG 15 Mbps), so
@@ -438,9 +446,10 @@ impl ReplayEncoder {
         out_size: (u32, u32),
         fps: u32,
         bitrate: u32,
+        perf: Arc<crate::perf::PerfShared>,
     ) -> Result<Self, Err> {
         ensure_com_mta();
-        let sink = PacketSink::new(replay.clone());
+        let sink = PacketSink::new(replay.clone(), perf);
         let encoder = unsafe {
             let mut attrs = None;
             MFCreateAttributes(&mut attrs, 4)?;
@@ -485,7 +494,7 @@ mod tests {
         use windows::Win32::Graphics::Dxgi::Common::*;
         let gpu = MfGpu::new().unwrap();
         let replay = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(2), 32 * 1024 * 1024)));
-        let encoder = ReplayEncoder::open(&gpu, replay.clone(), (640, 360), (640, 360), 60, 2_000_000).unwrap();
+        let encoder = ReplayEncoder::open(&gpu, replay.clone(), (640, 360), (640, 360), 60, 2_000_000, Arc::new(crate::perf::PerfShared::new())).unwrap();
         let desc = D3D11_TEXTURE2D_DESC {
             Width: 640,
             Height: 360,

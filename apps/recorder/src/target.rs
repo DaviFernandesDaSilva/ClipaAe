@@ -127,6 +127,7 @@ pub(crate) fn recording_target(cfg: &Config) -> Result<(CaptureTarget, String), 
 }
 
 fn start_session(
+    perf: Arc<crate::perf::PerfShared>,
     selected: &CaptureSelection,
     cfg: &Config,
     save: Arc<AtomicBool>,
@@ -134,12 +135,13 @@ fn start_session(
     notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
     let game_name = selected.game_window.map(|_| pretty_game_name(&selected.name));
-    recorder::start(selected.target, game_name, cfg, save, status, notifier)
+    recorder::start(perf, selected.target, game_name, cfg, save, status, notifier)
 }
 
 /// Polls every 2 s, reacting immediately to `reload` / `stop`, and keeps tray/IPC status updated.
 #[allow(clippy::too_many_arguments)]
 pub fn supervise(
+    perf: Arc<crate::perf::PerfShared>,
     cfg: Arc<Mutex<Config>>,
     save: Arc<AtomicBool>,
     reload: Arc<AtomicBool>,
@@ -171,6 +173,15 @@ pub fn supervise(
                 _ => false,
             };
             if !same {
+                // A watchdog restart (same target, session died) keeps the
+                // drop counter; toggling the clipper or changing target resets it.
+                let watchdog_restart = matches!(
+                    (&current, &want),
+                    (Some((c, g, ctl)), Some(w)) if *c == w.target && *g == w.game_window && ctl.is_finished()
+                );
+                if !watchdog_restart {
+                    perf.reset_drops();
+                }
                 if let Some((_, _, ctl)) = current.take() {
                     let _ = ctl.stop();
                     status.lock().unwrap().audio_warnings = Default::default();
@@ -188,7 +199,7 @@ pub fn supervise(
                         st.error = if enabled { hotkey_error.lock().unwrap().clone() } else { None };
                     }
                     on_status_change();
-                    match start_session(selected, &cfg_snap, save.clone(), status.clone(), notifier.clone()) {
+                    match start_session(perf.clone(), selected, &cfg_snap, save.clone(), status.clone(), notifier.clone()) {
                         Ok(ctl) => current = Some((t, selected.game_window, ctl)),
                         Err(e) => {
                             eprintln!("could not start capture: {e}");

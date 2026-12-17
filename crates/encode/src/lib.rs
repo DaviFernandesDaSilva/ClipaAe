@@ -69,6 +69,70 @@ pub enum PushResult {
     Invalid,
 }
 
+
+/// Friendly encoder name inferred from the DXGI adapter vendor id.
+/// The SinkWriter picks the actual transform internally; the vendor is
+/// the honest proxy the UI labels with the GPU brand.
+pub fn encoder_display_name(vendor_id: u32) -> &'static str {
+    match vendor_id {
+        0x10de => "NVENC (placa NVIDIA)",
+        0x1002 => "AMF (placa AMD)",
+        0x8086 => "QSV (placa Intel)",
+        _ => "Software (Microsoft H.264)",
+    }
+}
+
+/// Moving-window encoded-bitrate meter (5 s). `bps` stays `None` until
+/// at least a second of data exists, so the UI can show "—" instead of
+/// a fake 0 Mbps at session start.
+pub struct BitrateWindow {
+    entries: std::collections::VecDeque<(std::time::Instant, u64)>,
+    first: Option<std::time::Instant>,
+}
+
+impl Default for BitrateWindow {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BitrateWindow {
+    const WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+
+    pub fn new() -> Self {
+        Self { entries: std::collections::VecDeque::new(), first: None }
+    }
+
+    pub fn record(&mut self, bytes: u64, now: std::time::Instant) {
+        if self.first.is_none() {
+            self.first = Some(now);
+        }
+        self.entries.push_back((now, bytes));
+        self.prune(now);
+    }
+
+    pub fn bps(&mut self, now: std::time::Instant) -> Option<u64> {
+        self.prune(now);
+        let first = self.first?;
+        let span = now.duration_since(first).min(Self::WINDOW);
+        if span < std::time::Duration::from_secs(1) {
+            return None;
+        }
+        let bytes: u64 = self.entries.iter().map(|(_, b)| *b).sum();
+        Some((bytes as f64 * 8.0 / span.as_secs_f64()) as u64)
+    }
+
+    fn prune(&mut self, now: std::time::Instant) {
+        while let Some((t, _)) = self.entries.front() {
+            if now.duration_since(*t) > Self::WINDOW {
+                self.entries.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+}
+
 pub struct RingBuffer {
     window: i64,
     max_bytes: usize,
@@ -347,5 +411,33 @@ mod tests {
             snapshot.streams[0][1].info.pts, 9_000_000,
             "keep the future reference needed by the following B-frames"
         );
+    }
+
+    #[test]
+    fn encoder_name_by_vendor() {
+        assert_eq!(encoder_display_name(0x10de), "NVENC (placa NVIDIA)");
+        assert_eq!(encoder_display_name(0x1002), "AMF (placa AMD)");
+        assert_eq!(encoder_display_name(0x8086), "QSV (placa Intel)");
+        assert_eq!(encoder_display_name(0), "Software (Microsoft H.264)");
+    }
+
+    #[test]
+    fn bitrate_window_needs_a_second_of_data() {
+        let mut w = BitrateWindow::new();
+        let t0 = std::time::Instant::now();
+        w.record(1_000_000, t0);
+        assert_eq!(w.bps(t0), None);
+        w.record(3_000_000, t0 + std::time::Duration::from_secs(2));
+        assert_eq!(w.bps(t0 + std::time::Duration::from_secs(2)), Some(16_000_000));
+    }
+
+    #[test]
+    fn bitrate_window_expires_old_bytes() {
+        let mut w = BitrateWindow::new();
+        let t0 = std::time::Instant::now();
+        w.record(10_000_000, t0);
+        w.record(1_000_000, t0 + std::time::Duration::from_secs(10));
+        // Only the last 5 s count: 1 MB over the 5 s window span ending at t0+10.
+        assert_eq!(w.bps(t0 + std::time::Duration::from_secs(10)), Some(1_600_000));
     }
 }
