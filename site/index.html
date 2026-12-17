@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=15" />
+  <link rel="stylesheet" href="styles.css?v=16" />
   <script>document.documentElement.classList.add('js');</script>
   <script type="application/ld+json">
   {
@@ -110,19 +110,28 @@
         <li><strong data-count="512" data-suffix=" MiB">512 MiB</strong><span>teto de memória do buffer de replay</span></li>
         <li><strong>0 Electron</strong><span>app nativo em Rust + Tauri, sem navegador embutido</span></li>
       </ul>
+    </section>
+
+    <section class="comparacao reveal" aria-labelledby="comparacao-titulo">
+      <p class="section-eyebrow">Comparação</p>
+      <h2 id="comparacao-titulo">ClipaAe × os outros clipadores</h2>
+      <p class="section-sub">O buffer de replay custa a mesma matemática pra todo mundo (bitrate × segundos). A diferença é o peso do app em volta dele — e o que ele exige de ti.</p>
       <div class="table-wrap compare-wrap">
         <table>
           <thead>
-            <tr><th></th><th>ClipaAe</th><th>Gravadores em Electron</th></tr>
+            <tr><th></th><th>ClipaAe</th><th>Medal</th><th>Outplayed</th><th>NVIDIA Instant Replay</th><th>AMD ReLive</th></tr>
           </thead>
           <tbody>
-            <tr><td>Runtime</td><td class="highlight-cell">Rust nativo + WebView do sistema</td><td>Um Chromium inteiro embutido no app</td></tr>
-            <tr><td>RAM do app</td><td class="highlight-cell">6–10 MB (+ buffer configurável, teto 512 MB)</td><td>Dezenas a centenas de MB só do runtime, antes de gravar</td></tr>
-            <tr><td>Codificação de vídeo</td><td class="highlight-cell">Encoder de hardware da GPU</td><td>Varia; muitos caem pra CPU</td></tr>
-            <tr><td>Conta e nuvem</td><td class="highlight-cell">Nenhuma: tudo fica no teu PC</td><td>Conta e upload costumam ser o padrão</td></tr>
+            <tr><td>RAM gravando 1080p60</td><td class="highlight-cell">~175 MB no total (app 6–10 MB + buffer ~165 MB)</td><td>100–400 MB anunciados; ~1,3 GB medidos*</td><td>~2,0 GB medidos*</td><td>150–350 MB reportados</td><td>300–500 MB reportados</td></tr>
+            <tr><td>Conta obrigatória</td><td class="highlight-cell">Não</td><td>Sim</td><td>Sim (Overwolf)</td><td>Não</td><td>Não</td></tr>
+            <tr><td>Clips na nuvem</td><td class="highlight-cell">Não: tudo no teu PC</td><td>Sim, é o padrão</td><td>Local, com conta Overwolf</td><td>Não</td><td>Não</td></tr>
+            <tr><td>Funciona em qualquer GPU</td><td class="highlight-cell">Sim (AMD, NVIDIA, Intel)</td><td>Sim</td><td>Sim</td><td>Só GeForce</td><td>Só Radeon</td></tr>
+            <tr><td>Editor de clips</td><td class="highlight-cell">Sim, com Ctrl+V pro Discord</td><td>Sim</td><td>Sim</td><td>Não</td><td>Básico</td></tr>
+            <tr><td>Código aberto</td><td class="highlight-cell">Sim (GPL-3.0)</td><td>Não</td><td>Não</td><td>Não</td><td>Não</td></tr>
           </tbody>
         </table>
       </div>
+      <p class="compare-note">* Benchmark de terceiros gravando Deadlock em 1080p60, dez/2026, somando app + processos de fundo. Números variam por setup e configurações; os do ClipaAe foram medidos no PC do desenvolvedor.</p>
     </section>
 
     <section class="rust reveal" aria-labelledby="rust-titulo">
@@ -288,7 +297,7 @@
     <p class="footer-note">Feito por Davi Fernandes da Silva - 2026</p>
   </footer>
 
-  <script src="main.js?v=15" defer></script>
+  <script src="main.js?v=16" defer></script>
   <script defer src="/_vercel/insights/script.js"></script>
   <div class="mobile-download" id="mobile-download">
     <div class="mobile-download-text"><strong>ClipaAe!</strong><span data-version-label>Grátis pra Windows</span></div>

@@ -844,3 +844,7 @@ html.js .feature.visible .shot.tilt { transition: transform 0.45s cubic-bezier(0
   html.js .feature .feature-text,
   html.js .feature.reverse .feature-text { transform: translateY(16px); }
 }
+
+.comparacao .compare-wrap{overflow-x:auto}
+.comparacao table{min-width:760px}
+.compare-note{margin-top:12px;font-size:.85rem;color:var(--text-faint);max-width:760px}
