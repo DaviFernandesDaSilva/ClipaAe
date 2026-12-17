@@ -190,4 +190,6 @@ npm --prefix apps/ui run tauri dev
 - Sons de confirmação: acervo pessoal do mantenedor e
   [Mixkit](https://mixkit.co/free-sound-effects/) (licença livre).
 - Licença: [GPL-3.0](LICENSE), a mesma do projeto original. Modificações
-  deste fork estão marcadas no histórico de commits.
+  deste fork estão marcadas no histórico de commits. Permissões adicionais
+  (plugins/pacotes de jogos e assets originais) em
+  [LICENSE-EXCEPTIONS.md](LICENSE-EXCEPTIONS.md).
