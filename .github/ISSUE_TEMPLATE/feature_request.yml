@@ -1,0 +1,17 @@
+name: Sugerir uma melhoria
+description: Uma ideia pra deixar o ClipaAe melhor
+title: "[Ideia] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Qual é a ideia?
+      description: Descreva o que você gostaria que o ClipaAe fizesse.
+    validations:
+      required: true
+  - type: textarea
+    id: problema
+    attributes:
+      label: Que problema isso resolve?
+      description: Como você faz hoje sem essa função?

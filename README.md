@@ -20,6 +20,16 @@ código aberto, como a licença pede.
 - **Interface em PT-BR** (com seletor de idioma) e **cor de destaque**
   personalizável.
 
+## Instalação (Windows)
+
+Baixe o instalador mais recente em
+[Releases](https://github.com/DaviFernandesDaSilva/ClipaAe/releases) e
+execute `ClipaAe_0.1.0_x64-setup.exe`. Como o instalador ainda não tem
+assinatura digital, o Windows pode mostrar o aviso do SmartScreen
+("O Windows protegeu seu PC") — clique em **Mais informações** →
+**Executar assim mesmo**. A instalação é só pro seu usuário, sem pedir
+administrador.
+
 ## Como usar
 
 - **Alt+S** salva um clip dos últimos segundos (buffer configurável).
@@ -45,6 +55,13 @@ Para desenvolver:
 cargo build --release --bin clipaae-recorder
 npm --prefix apps/ui run tauri dev
 ```
+
+## Feedback
+
+Bugs e ideias são bem-vindos nas
+[issues](https://github.com/DaviFernandesDaSilva/ClipaAe/issues). Pra
+bug, conta o que você fez, o jogo, a versão do Windows e, se puder, o
+log em `%APPDATA%\ClipaAe\recorder.log`.
 
 ## Créditos e licença
 

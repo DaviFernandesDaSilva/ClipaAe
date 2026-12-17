@@ -15,7 +15,8 @@
           "PortugueseBR",
           "English"
         ],
-        "displayLanguageSelector": true
+        "displayLanguageSelector": true,
+        "licenseFile": "LICENSE.txt"
       }
     },
     "createUpdaterArtifacts": false

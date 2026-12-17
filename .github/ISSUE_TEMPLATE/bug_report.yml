@@ -1,0 +1,35 @@
+name: Relatar um bug
+description: Algo não funcionou como esperado
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: o-que-aconteceu
+    attributes:
+      label: O que aconteceu?
+      description: Descreva o problema e o que você esperava que acontecesse. Print ou vídeo ajuda muito.
+    validations:
+      required: true
+  - type: textarea
+    id: como-reproduzir
+    attributes:
+      label: Como reproduzir
+      description: Passo a passo pra acontecer de novo, se souber.
+  - type: input
+    id: jogo
+    attributes:
+      label: Jogo
+      description: Em qual jogo aconteceu (ou "tela inteira")?
+  - type: input
+    id: versoes
+    attributes:
+      label: Versões
+      description: Versão do ClipaAe (ex.: 0.1.0) e do Windows (ex.: Windows 11 24H2).
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (opcional)
+      description: Se puder, cole o trecho relevante de %APPDATA%\ClipaAe\recorder.log.
+      render: text
