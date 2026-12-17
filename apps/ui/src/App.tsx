@@ -26,6 +26,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './theme';
 import { useLanguage, useT } from './i18n';
+import { applyAccentColor } from './accent';
 import { createRecordingTelemetry } from './recordingTelemetry';
 import { useUpdater } from './updater';
 import { UpdateDialog, UpdateNotice } from './components/Updates';
@@ -129,6 +130,10 @@ export function App() {
   useEffect(() => {
     if (config?.language && config.language !== language) setLanguage(config.language);
   }, [config?.language, language, setLanguage]);
+
+  useEffect(() => {
+    applyAccentColor(config?.accent_color);
+  }, [config?.accent_color]);
 
   useEffect(() => {
     refreshClips();

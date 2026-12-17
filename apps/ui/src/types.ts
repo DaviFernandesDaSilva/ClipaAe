@@ -31,6 +31,7 @@ export interface Config {
   notify_on_clip_saved: boolean;
   clip_sound: ClipSound;
   language: Language;
+  accent_color: string;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;
@@ -121,7 +122,7 @@ export interface ToastMessage {
 export type PermissionKind = 'screen' | 'microphone' | 'input_monitoring';
 export type PermissionState = 'granted' | 'denied' | 'not_determined' | 'restricted';
 
-/** Privacy permissions held by the macOS recorder bundle (Encore Recorder). */
+/** Privacy permissions held by the macOS recorder bundle (ClipaAe Recorder). */
 export interface MacosPermissions {
   running: boolean;
   bundle_id?: string;
@@ -129,7 +130,7 @@ export interface MacosPermissions {
   screen?: PermissionState;
   microphone?: PermissionState;
   input_monitoring?: PermissionState;
-  /** False when the library spawned the recorder directly, so macOS may attribute requests to "Encore". */
+  /** False when the library spawned the recorder directly, so macOS may attribute requests to "ClipaAe". */
   independent?: boolean;
   /** Ad-hoc builds get a new identity on every rebuild, so macOS asks again. */
   adhoc_signature?: boolean;

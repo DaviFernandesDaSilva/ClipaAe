@@ -19,6 +19,7 @@ export const config: Config = {
   notify_on_clip_saved: true,
   clip_sound: 'classic',
   language: 'en',
+  accent_color: '#c20114',
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
 };

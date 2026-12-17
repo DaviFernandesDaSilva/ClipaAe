@@ -1,5 +1,5 @@
 import { usePlatform } from '../platform';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   FolderOpen,
   Keyboard,
@@ -26,6 +26,7 @@ import { GamePicker } from './GamePicker';
 import { PermissionSettings } from './Permissions';
 import { SettingChoices } from './SettingChoices';
 import { useLanguage, useT } from '../i18n';
+import { ACCENT_PRESETS, applyAccentColor, normalizeAccent } from '../accent';
 import type { Language } from '../types';
 
 interface SettingsModalProps {
@@ -1200,6 +1201,41 @@ export function SettingsModal({
                 </select>
                 <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
                   {t('settings.language.help')}
+                </div>
+              </div>
+              <div className="field-group">
+                <span id="accent-label">{t('settings.accent')}</span>
+                <div className="accent-options" role="group" aria-labelledby="accent-label">
+                  {ACCENT_PRESETS.map((preset) => (
+                    <button
+                      key={preset.value}
+                      type="button"
+                      className={`accent-swatch ${normalizeAccent(draft.accent_color) === preset.value ? 'selected' : ''}`}
+                      style={{ '--swatch': preset.value } as CSSProperties}
+                      aria-label={t(preset.nameKey)}
+                      aria-pressed={normalizeAccent(draft.accent_color) === preset.value}
+                      onClick={() => {
+                        updateDraft((d) => ({ ...d, accent_color: preset.value }));
+                        applyAccentColor(preset.value);
+                      }}
+                    />
+                  ))}
+                  <label className="accent-custom">
+                    <input
+                      type="color"
+                      aria-label={t('settings.accent.custom')}
+                      value={normalizeAccent(draft.accent_color)}
+                      onChange={(e) => {
+                        const accent_color = e.target.value;
+                        updateDraft((d) => ({ ...d, accent_color }));
+                        applyAccentColor(accent_color);
+                      }}
+                    />
+                    {t('settings.accent.custom')}
+                  </label>
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                  {t('settings.accent.help')}
                 </div>
               </div>
             </section>

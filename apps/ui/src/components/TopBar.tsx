@@ -13,7 +13,6 @@ import {
   Video,
   Volume2,
 } from 'lucide-react';
-import clipaaeIcon from '../assets/clipaae-mark.svg';
 import type { RecordingTelemetry } from '../recordingTelemetry';
 import type { CaptureMode, Config, RecorderStatus } from '../types';
 import { useT } from '../i18n';
@@ -147,7 +146,12 @@ export function TopBar({
     <>
     <header className="top-bar">
       <div className="brand" aria-label="ClipaAe">
-        <img className="brand-mark-img" src={clipaaeIcon} alt="" />
+        <svg className="brand-mark-img" viewBox="0 0 40 40" aria-hidden="true">
+          <rect width="40" height="40" rx="9" fill="#141414" />
+          <path d="M28.5 12.5A11 11 0 1 0 28.5 27.5" fill="none" stroke="#fff" strokeWidth="5.5" />
+          <path d="M17.5 15.8v8.4l7.2-4.2z" fill="var(--primary)" />
+          <text x="30.5" y="36.5" fontFamily="Arial, sans-serif" fontSize="6.5" fontWeight="bold" fill="var(--primary)">Ae</text>
+        </svg>
         <span className="brand-title">ClipaAe<span className="brand-period">!</span></span>
       </div>
 

@@ -46,8 +46,9 @@
   --ink: var(--onyx);
   --ink-engraved: #536670;
   --ink-dim: #687981;
-  --primary: var(--brick-ember);
-  --primary-lit: #e43140;
+  --accent-base: #c20114;
+  --primary: var(--accent-base);
+  --primary-lit: color-mix(in srgb, var(--accent-base) 76%, white);
   --accent: var(--primary);
   --danger: var(--brick-ember);
   --surface: var(--ghost-white);
@@ -77,7 +78,7 @@
   --scrollbar: #aebac2;
   --switch-off: #b6bfc6;
   --focus: var(--primary);
-  --primary-hover: #a60011;
+  --primary-hover: color-mix(in srgb, var(--accent-base) 84%, black);
   --font-sans: Manrope, 'Segoe UI', sans-serif;
   --font-display: 'Barlow Condensed', 'Arial Narrow', sans-serif;
 }
@@ -116,8 +117,8 @@
   --scrollbar: #667383;
   --switch-off: #546171;
   --focus: #bfd5e2;
-  --accent: #ff6977;
-  --primary-hover: #a60011;
+  --accent: color-mix(in srgb, var(--accent-base) 70%, white);
+  --primary-hover: color-mix(in srgb, var(--accent-base) 84%, black);
 }
 
 /* Before JavaScript resolves a saved override, use the OS for the empty window. */
@@ -2295,3 +2296,17 @@ kbd {
 .permission-reset { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .permission-reset-actions { display: flex; gap: 8px; flex: none; }
 .permission-reset .btn-ghost { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+
+.accent-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.accent-swatch {
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 2px solid var(--line); cursor: pointer; padding: 0;
+  background: var(--swatch);
+}
+.accent-swatch:hover { border-color: var(--ink-dim); }
+.accent-swatch.selected { border-color: var(--ink); box-shadow: 0 0 0 2px var(--paper), 0 0 0 4px var(--swatch); }
+.accent-custom { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-engraved); cursor: pointer; }
+.accent-custom input[type='color'] {
+  width: 34px; height: 30px; padding: 0; border: 2px solid var(--line);
+  border-radius: 8px; background: none; cursor: pointer;
+}

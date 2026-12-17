@@ -21,7 +21,7 @@ pub mod tray_icon;
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::hotkey::Code;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 /// Capture target selection mode.
@@ -81,6 +81,11 @@ impl Language {
     }
 }
 
+/// ClipaAe's signature red, used when no accent colour is stored yet.
+pub fn default_accent_color() -> String {
+    "#c20114".into()
+}
+
 /// Per-recording overrides applied on top of clip settings (`None` inherits the clip value).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -129,6 +134,9 @@ pub struct Config {
     pub clip_sound: ClipSound,
     /// Interface language for the library, tray and notifications.
     pub language: Language,
+    /// Accent colour as `#rrggbb`; drives the UI primary colour.
+    #[serde(default = "default_accent_color")]
+    pub accent_color: String,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -158,6 +166,7 @@ impl Default for Config {
             notify_on_clip_saved: true,
             clip_sound: ClipSound::Classic,
             language: Language::PtBr,
+            accent_color: default_accent_color(),
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -268,21 +277,24 @@ impl Config {
 
     /// Load the config, writing the defaults on first run.
     pub fn load() -> Self {
-        match std::fs::read_to_string(Self::path()) {
+        let mut cfg = match std::fs::read_to_string(Self::path()) {
             Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
             Err(_) => {
                 let c = Self::default();
                 let _ = c.save();
                 c
             }
-        }
+        };
+        cfg
     }
+
 
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(Self::dir())?;
         std::fs::write(Self::path(), serde_json::to_string_pretty(self).unwrap())
     }
 }
+
 
 /// Compute even encoded dimensions from source size and `target_height` (`0` or `>= src_h` = native).
 pub fn scale_dimensions(src_w: u32, src_h: u32, target_height: u32) -> (u32, u32) {
@@ -565,6 +577,7 @@ mod tests {
         assert_eq!(scale_dimensions(1919, 1079, 0), (1918, 1078));
     }
 
+
     #[test]
     fn target_bitrate_scales_within_bounds() {
         assert_eq!(target_bitrate(1920, 1080, 60), 20_000_000);
@@ -612,6 +625,8 @@ mod tests {
         let english: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","language":"en"}"#).unwrap();
         assert_eq!(english.language, Language::En);
+        // Legacy configs predate the accent colour: signature red applies.
+        assert_eq!(english.accent_color, "#c20114");
         let off: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
         assert!(!off.notify_on_clip_saved);

@@ -130,3 +130,20 @@ test('pt-BR is the interface language and can switch to English', async ({ page 
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Clipping', exact: true })).toBeVisible();
 });
+
+test('accent colour presets recolour the interface', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('button', { name: 'Blue', exact: true }).click();
+  const accentBase = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
+  expect(accentBase).toBe('#1971c2');
+  const primary = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--primary').trim());
+  expect(primary).toBe('#1971c2');
+  await page.getByRole('button', { name: 'Red', exact: true }).click();
+  const restored = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
+  expect(restored).toBe('#c20114');
+});
