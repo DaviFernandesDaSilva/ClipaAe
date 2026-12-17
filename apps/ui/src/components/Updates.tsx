@@ -3,30 +3,32 @@ import { ArrowDownToLine, X } from 'lucide-react';
 import { version } from '../../package.json';
 import type { Updater } from '../updater';
 import { Modal } from './Modal';
+import { useT } from '../i18n';
 
 export function UpdateSettings({ updater }: { updater: Updater }) {
   const platform = usePlatform();
+  const t = useT();
   if (!platform.updates) return <section className="settings-section">
-    <h3>App updates</h3>
-    <p className="capture-mode-help">ClipaAe {version} · Update this preview through the download page or your package manager.</p>
+    <h3>{t('updates.title')}</h3>
+    <p className="capture-mode-help">{t('updates.previewHelp', { version })}</p>
   </section>;
   return (
     <section className="settings-section update-settings" aria-labelledby="updates-heading">
       <div className="update-row">
         <div>
-          <h3 id="updates-heading">App updates</h3>
-          <p className="capture-mode-help">ClipaAe {version} · Checks when you open the library.</p>
+          <h3 id="updates-heading">{t('updates.title')}</h3>
+          <p className="capture-mode-help">{t('updates.checksHelp', { version })}</p>
         </div>
         <button type="button" className="btn-secondary" disabled={updater.phase === 'checking' || updater.busy}
           onClick={() => void updater.check()}>
-          {updater.phase === 'checking' ? 'Checking…' : 'Check for updates'}
+          {updater.phase === 'checking' ? t('updates.checking') : t('updates.check')}
         </button>
       </div>
       <div aria-live="polite">
-        {updater.phase === 'upToDate' && <p className="capture-mode-help">You’re up to date.</p>}
+        {updater.phase === 'upToDate' && <p className="capture-mode-help">{t('updates.upToDate')}</p>}
         {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         {updater.update && <button type="button" className="btn-ghost" onClick={updater.review}>
-          Review ClipaAe {updater.update.version}
+          {t('updates.reviewVersion', { version: updater.update.version })}
         </button>}
       </div>
     </section>
@@ -34,18 +36,20 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
 }
 
 export function UpdateNotice({ updater }: { updater: Updater }) {
+  const t = useT();
   if (!updater.showNotice || !updater.update) return null;
   return (
-    <aside className="update-notice" aria-label="App update available">
+    <aside className="update-notice" aria-label={t('updates.availableAria')}>
       <ArrowDownToLine size={16} aria-hidden="true" />
-      <p>ClipaAe {updater.update.version} is available.</p>
-      <button type="button" className="btn-secondary" onClick={updater.review}>Review update</button>
-      <button type="button" className="btn-ghost" onClick={updater.dismiss}>Later</button>
+      <p>{t('updates.available', { version: updater.update.version })}</p>
+      <button type="button" className="btn-secondary" onClick={updater.review}>{t('updates.review')}</button>
+      <button type="button" className="btn-ghost" onClick={updater.dismiss}>{t('updates.later')}</button>
     </aside>
   );
 }
 
 export function UpdateDialog({ updater }: { updater: Updater }) {
+  const t = useT();
   if (!updater.dialogOpen || !updater.update) return null;
   const percent = updater.progress.total
     ? Math.min(100, Math.round(updater.progress.downloaded / updater.progress.total * 100)) : undefined;
@@ -53,35 +57,32 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
     <Modal titleId="update-title" busy={updater.busy} onClose={updater.close}>
       <div className="modal-header">
         <div>
-          <h2 id="update-title">ClipaAe {updater.update.version}</h2>
-          <p className="modal-subtitle">Ready when you are.</p>
+          <h2 id="update-title">{t('updates.dialogTitle', { version: updater.update.version })}</h2>
+          <p className="modal-subtitle">{t('updates.readyWhenYouAre')}</p>
         </div>
-        <button type="button" className="btn-icon" aria-label="Close update" disabled={updater.busy} onClick={updater.close}>
+        <button type="button" className="btn-icon" aria-label={t('updates.closeUpdate')} disabled={updater.busy} onClick={updater.close}>
           <X size={15} />
         </button>
       </div>
       <div className="modal-body update-body">
         {updater.update.notes && <div className="update-notes">{updater.update.notes}</div>}
-        <p>ClipaAe will download the update, finish accepted saves and exports, then restart.
-          Recording pauses during installation and resumes if it was running.
-          Your saved clips and settings stay in place.</p>
-        <p>Save any settings you have changed and any replay you want to keep before continuing.
-          The current replay buffer and unsaved edits will be cleared.</p>
+        <p>{t('updates.willRestart')}</p>
+        <p>{t('updates.saveBefore')}</p>
         <div aria-live="polite">
           {updater.phase === 'downloading' && <>
-            <p>Downloading update{percent === undefined ? '…' : ` · ${percent}%`}</p>
-            <progress aria-label="Update download" max={100} value={percent} />
+            <p>{percent === undefined ? t('updates.downloading') : t('updates.downloadingPercent', { percent })}</p>
+            <progress aria-label={t('updates.downloadAria')} max={100} value={percent} />
           </>}
-          {updater.phase === 'preparing' && <p>Finishing saves and exports. Please keep ClipaAe open…</p>}
-          {updater.phase === 'installing' && <p>Starting the installer. ClipaAe will reopen after the update…</p>}
+          {updater.phase === 'preparing' && <p>{t('updates.finishing')}</p>}
+          {updater.phase === 'installing' && <p>{t('updates.installing')}</p>}
           {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         </div>
       </div>
       <div className="modal-footer">
-        <button type="button" className="btn-ghost" onClick={updater.close} disabled={updater.busy}>Later</button>
-        {updater.phase === 'error' ? <button type="button" className="btn-primary" onClick={() => void updater.check()}>Check again</button>
+        <button type="button" className="btn-ghost" onClick={updater.close} disabled={updater.busy}>{t('updates.later')}</button>
+        {updater.phase === 'error' ? <button type="button" className="btn-primary" onClick={() => void updater.check()}>{t('updates.checkAgain')}</button>
           : <button type="button" className="btn-primary" disabled={updater.busy || updater.phase === 'checking'} onClick={() => void updater.install()}>
-            {updater.busy ? 'Updating…' : 'Update and restart'}
+            {updater.busy ? t('updates.updating') : t('updates.updateAndRestart')}
           </button>}
       </div>
     </Modal>

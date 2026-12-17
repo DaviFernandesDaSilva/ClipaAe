@@ -25,6 +25,8 @@ import { UpdateSettings } from './Updates';
 import { GamePicker } from './GamePicker';
 import { PermissionSettings } from './Permissions';
 import { SettingChoices } from './SettingChoices';
+import { useLanguage, useT } from '../i18n';
+import type { Language } from '../types';
 
 interface SettingsModalProps {
   updater: Updater;
@@ -289,6 +291,7 @@ function AudioRoutingSection({
   onChange,
   onBlurApplication,
 }: AudioRoutingSectionProps) {
+  const t = useT();
   const systemAudio = os === 'windows' && mode === 'ScreenCapture';
   const sonarAvailable = os === 'windows' && (values.audio_device === 'sonar'
     || outputs.some((device) => /^steelseries sonar - (gaming|game|media|aux|auxiliary)( \(|$)/i.test(device.name)));
@@ -296,104 +299,104 @@ function AudioRoutingSection({
   return (
     <section className="settings-section">
       <div className="settings-section-header">
-        <h3>Audio</h3>
+        <h3>{t('audio.title')}</h3>
         {headerAction}
       </div>
-      <p className="settings-description">Keep {systemAudio ? 'system' : 'game'}, chat and microphone audio on their own tracks.</p>
+      <p className="settings-description">{t(systemAudio ? 'audio.helpSystem' : 'audio.helpGame')}</p>
       <SettingChoices<AudioMode>
         id={`${idPrefix}-audio-mode`}
-        label="Separate audio by"
+        label={t('audio.separateBy')}
         value={values.audio_mode}
-        options={[{ value: 'Devices', label: 'Audio devices' }, { value: 'Applications', label: 'Applications', disabled: !applications?.supported }]}
+        options={[{ value: 'Devices', label: t('audio.devices') }, { value: 'Applications', label: t('audio.applications'), disabled: !applications?.supported }]}
         onChange={(audio_mode) => onChange({ audio_mode })}
       />
       {!applications?.supported && <p className="audio-routing-note">
-        {applicationsError ? 'Could not check application audio support. Reopen Settings to retry.'
-          : applications ? os === 'windows' ? 'Application audio requires Windows build 20348 or later. Use audio devices on this system.' : 'Application audio is unavailable in the current audio session. Use audio devices or check the native capture runtime.'
-            : 'Checking application audio support…'}
+        {applicationsError ? t('audio.checkError')
+          : applications ? os === 'windows' ? t('audio.winBuild') : t('audio.unavailable')
+            : t('audio.checking')}
       </p>}
       {values.audio_mode === 'Applications' ? <>
         <p className="audio-routing-note">{os === 'windows'
           ? mode === 'ScreenCapture'
-            ? 'The Game track records all audio from the default playback device during screen capture. Chat is also captured separately and may be present in both tracks.'
-            : 'Game audio follows the recorded application and its child processes. Chat uses an executable name, so title changes and restarts are handled automatically. No separate playback devices are needed.'
-          : 'Game and chat audio are captured separately by application. Choose chat from the list of running applications.'}</p>
+            ? t('audio.noteScreen')
+            : t('audio.noteGame')
+          : t('audio.noteApps')}</p>
         <div className="settings-grid audio-routing">
           <div className="field-group">
             <SettingChoices
               id={`${idPrefix}-game-application-audio`}
-              label="Game audio"
+              label={t('audio.gameAudio')}
               value={values.game_audio_enabled ? 'game' : 'off'}
-              options={[{ value: 'game', label: os === 'windows' && mode === 'ScreenCapture' ? 'System audio (Default Playback Device)' : 'Recorded application' }, { value: 'off', label: 'Off' }]}
+              options={[{ value: 'game', label: os === 'windows' && mode === 'ScreenCapture' ? t('audio.systemAudioDefault') : t('audio.recordedApp') }, { value: 'off', label: t('common.off') }]}
               onChange={(value) => onChange({ game_audio_enabled: value === 'game' })}
             />
             {portalCapture && values.game_audio_enabled && <>
-              <label htmlFor={`${idPrefix}-game-audio-application`}>Game audio application</label>
+              <label htmlFor={`${idPrefix}-game-audio-application`}>{t('audio.gameAppLabel')}</label>
               <input
                 id={`${idPrefix}-game-audio-application`}
                 list={`${idPrefix}-audio-applications`}
-                placeholder="Choose the game's audio application"
+                placeholder={t('audio.gameAppPlaceholder')}
                 value={values.game_application ?? ''}
                 onChange={(event) => onChange({ game_application: event.target.value || null })}
                 onBlur={() => onBlurApplication('game_application', values.game_application?.trim() || null)}
               />
-              <p className="audio-routing-note">Play audio in your game, then refresh applications. The system window dialog does not identify its audio stream.</p>
+              <p className="audio-routing-note">{t('audio.gameAppHelp')}</p>
             </>}
           </div>
           <div className="field-group">
-            <label htmlFor={`${idPrefix}-chat-application`}>Chat application</label>
+            <label htmlFor={`${idPrefix}-chat-application`}>{t('audio.chatApp')}</label>
             <input
               id={`${idPrefix}-chat-application`}
               list={`${idPrefix}-audio-applications`}
-              placeholder={os === 'windows' ? 'Off — enter an app.exe' : 'Off — choose an application identifier'}
+              placeholder={os === 'windows' ? t('audio.chatPlaceholderWin') : t('audio.chatPlaceholder')}
               value={values.chat_application ?? ''}
               aria-invalid={chatInvalid}
               onChange={(e) => onChange({ chat_application: e.target.value || null })}
               onBlur={() => onBlurApplication('chat_application', values.chat_application?.trim() || null)}
             />
             <datalist id={`${idPrefix}-audio-applications`}>{applications?.executables.map((exe) => <option key={exe} value={exe} />)}</datalist>
-            <button type="button" className="btn-ghost" onClick={onRefreshApplications}>Refresh applications</button>
+            <button type="button" className="btn-ghost" onClick={onRefreshApplications}>{t('audio.refreshApps')}</button>
           </div>
         </div>
-        {chatInvalid && <p className="audio-routing-note" role="alert">{os === 'windows' ? 'Enter an executable filename such as Chat.exe, without a file path or window title.' : 'Choose an application identifier, without a file path.'}</p>}
+        {chatInvalid && <p className="audio-routing-note" role="alert">{os === 'windows' ? t('audio.chatInvalidWin') : t('audio.chatInvalid')}</p>}
         {values.chat_application && !applications?.executables.some((exe) => exe.toLowerCase() === values.chat_application?.toLowerCase())
-          && <p className="audio-routing-note">{values.chat_application} is not running. Chat audio will connect when it opens.</p>}
+          && <p className="audio-routing-note">{t('audio.notRunning', { app: values.chat_application })}</p>}
       </> : <>
-        <p className="audio-routing-note">{os === 'macos' ? 'System audio includes all applications. Choose Applications above to separate game and chat audio.' : 'Route the game and chat app to different playback devices in your sound settings. Apps sharing an output cannot be separated in this mode.'}</p>
-        {sameOutput && <p className="audio-routing-note" role="status">Game and chat use the same playback device. Both tracks may contain the same audio.</p>}
+        <p className="audio-routing-note">{os === 'macos' ? t('audio.noteMac') : t('audio.noteDevices')}</p>
+        {sameOutput && <p className="audio-routing-note" role="status">{t('audio.sameOutput')}</p>}
         <div className="settings-grid audio-routing">
           <div className="field-group">
-            <label htmlFor={`${idPrefix}-game-audio`}>{systemAudio ? 'System audio' : 'Game audio'}</label>
+            <label htmlFor={`${idPrefix}-game-audio`}>{systemAudio ? t('audio.systemAudio') : t('audio.gameAudio')}</label>
             <select
               id={`${idPrefix}-game-audio`}
               value={values.audio_device?.toLowerCase() === 'default' ? '' : (values.audio_device ?? '')}
               onChange={(e) => onChange({ audio_device: e.target.value || null })}
             >
-              <option value="">Default Playback Device</option>
+              <option value="">{t('audio.defaultPlayback')}</option>
               {sonarAvailable && <option value="sonar">Sonar Gaming + Media + Aux</option>}
-              <option value="off">Off (Disabled)</option>
+              <option value="off">{t('audio.offDisabled')}</option>
               {outputs.map((dev) => (
                 <option key={dev.name} value={dev.name}>
                   {dev.name}
-                  {dev.is_default ? ' (Default)' : ''}
+                  {dev.is_default ? t('audio.defaultSuffix') : ''}
                 </option>
               ))}
             </select>
           </div>
 
           <div className="field-group">
-            <label htmlFor={`${idPrefix}-chat-audio`}>Chat audio</label>
+            <label htmlFor={`${idPrefix}-chat-audio`}>{t('audio.chatAudio')}</label>
             <select
               id={`${idPrefix}-chat-audio`}
               value={values.chat_device ?? 'off'}
               onChange={(e) => onChange({ chat_device: e.target.value || 'off' })}
             >
-              <option value="off">Off (Disabled)</option>
-              <option value="default">Default Playback Device</option>
+              <option value="off">{t('audio.offDisabled')}</option>
+              <option value="default">{t('audio.defaultPlayback')}</option>
               {outputs.map((dev) => (
                 <option key={dev.name} value={dev.name}>
                   {dev.name}
-                  {dev.is_default ? ' (Default)' : ''}
+                  {dev.is_default ? t('audio.defaultSuffix') : ''}
                 </option>
               ))}
             </select>
@@ -401,23 +404,23 @@ function AudioRoutingSection({
         </div>
       </>}
       <div className="field-group">
-        <label htmlFor={`${idPrefix}-mic-audio`}>Microphone</label>
+        <label htmlFor={`${idPrefix}-mic-audio`}>{t('audio.mic')}</label>
         <select
           id={`${idPrefix}-mic-audio`}
           value={values.mic_device ?? 'off'}
           onChange={(e) => onChange({ mic_device: e.target.value || 'off' })}
         >
-          <option value="off">Off (Disabled)</option>
-          <option value="default">Default Microphone</option>
+          <option value="off">{t('audio.offDisabled')}</option>
+          <option value="default">{t('audio.defaultMic')}</option>
           {inputs.map((dev) => (
             <option key={dev.name} value={dev.name}>
               {dev.name}
-              {dev.is_default ? ' (Default)' : ''}
+              {dev.is_default ? t('audio.defaultSuffix') : ''}
             </option>
           ))}
         </select>
       </div>
-      {audioWarnings?.filter(Boolean).map((message, i) => <p key={i} className="audio-routing-note" role="status">Current recorder: {message}</p>)}
+      {audioWarnings?.filter((m): m is string => Boolean(m)).map((message, i) => <p key={i} className="audio-routing-note" role="status">{t('audio.currentRecorder', { message })}</p>)}
     </section>
   );
 }
@@ -431,6 +434,8 @@ export function SettingsModal({
   onClose,
   onSave,
 }: SettingsModalProps) {
+  const t = useT();
+  const { setLanguage } = useLanguage();
   const platform = usePlatform();
   const [draft, setDraft] = useState<Config>(() => normalizeInitialDraft(config));
   const draftRef = useRef<Config>(draft);
@@ -449,13 +454,13 @@ export function SettingsModal({
   const bodyRef = useRef<HTMLDivElement>(null);
   const tabs = platform.recording
     ? [
-        { id: 'clipping', label: 'Clipping' },
-        { id: 'recording', label: 'Video recording' },
-        { id: 'general', label: 'General' },
+        { id: 'clipping', label: t('settings.tab.clipping') },
+        { id: 'recording', label: t('settings.tab.recording') },
+        { id: 'general', label: t('settings.tab.general') },
       ]
     : [
-        { id: 'library', label: 'Library' },
-        { id: 'general', label: 'General' },
+        { id: 'library', label: t('settings.tab.library') },
+        { id: 'general', label: t('settings.tab.general') },
       ];
   const currentTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : tabs[0].id;
 
@@ -546,9 +551,7 @@ export function SettingsModal({
         setHotkeyError(null);
         setRecordingKey(null);
       } else {
-        setHotkeyError(
-          'Unsupported key — try A-Z, 0-9, F1-F12, or standard punctuation keys.',
-        );
+        setHotkeyError(t('settings.hotkey.unsupported'));
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
@@ -714,7 +717,7 @@ export function SettingsModal({
   const clipsFolderSection = (
     <section className="settings-section">
       <h3>
-        <label htmlFor="clips-folder">Clips folder</label>
+        <label htmlFor="clips-folder">{t('settings.clipsFolder')}</label>
       </h3>
       <div className="field-row">
         <input
@@ -727,7 +730,7 @@ export function SettingsModal({
         />
         <button type="button" className="btn-secondary" onClick={handleBrowseFolder}>
           <FolderOpen size={14} />
-          Browse...
+          {t('settings.browse')}
         </button>
       </div>
     </section>
@@ -738,9 +741,9 @@ export function SettingsModal({
       <div className="modal-header">
         <div className="modal-title-group">
           <div>
-            <h2 id="settings-title">Settings</h2>
+            <h2 id="settings-title">{t('settings.title')}</h2>
             <p className="modal-subtitle">
-              Recording, audio and app preferences.
+              {t('settings.subtitle')}
             </p>
           </div>
         </div>
@@ -748,14 +751,14 @@ export function SettingsModal({
           <button
             className="btn-icon"
             onClick={handleClose}
-            aria-label="Close settings"
+            aria-label={t('settings.close')}
           >
             <X size={15} />
           </button>
         </div>
       </div>
 
-      <div className="settings-tabs" role="tablist" aria-label="Settings categories">
+      <div className="settings-tabs" role="tablist" aria-label={t('settings.categories')}>
         {tabs.map((tab, index) => (
           <button
             key={tab.id}
@@ -794,24 +797,24 @@ export function SettingsModal({
                 tabIndex={0}
               >
                 <section className="settings-section">
-                  <h3>Replay &amp; shortcut</h3>
-                  <p className="settings-description">Choose how much of the last play to keep and how to save it.</p>
+                  <h3>{t('settings.replay.title')}</h3>
+                  <p className="settings-description">{t('settings.replay.help')}</p>
                   <SettingChoices
                     id="capture-buffer"
-                    label="Replay length"
+                    label={t('settings.replay.length')}
                     value={draft.buffer_secs}
                     describedBy="capture-buffer-help"
                     options={[
                       ...PRESET_BUFFER_SECS.map((value) => ({ value, label: `${value}s` })),
-                      ...(!PRESET_BUFFER_SECS.includes(draft.buffer_secs) ? [{ value: draft.buffer_secs, label: `${draft.buffer_secs}s (custom)` }] : []),
+                      ...(!PRESET_BUFFER_SECS.includes(draft.buffer_secs) ? [{ value: draft.buffer_secs, label: t('settings.replay.custom', { value: draft.buffer_secs }) }] : []),
                     ]}
                     onChange={(buffer_secs) => updateDraft((d) => ({ ...d, buffer_secs }))}
                   />
                   <p id="capture-buffer-help" className="capture-mode-help">
-                    Replay memory limit: 512 MiB. High quality settings or clips being saved may reduce the available replay length.
+                    {t('settings.replay.memoryHelp')}
                   </p>
                   <div className="field-group">
-                    <label htmlFor="capture-hotkey">Save shortcut</label>
+                    <label htmlFor="capture-hotkey">{t('settings.hotkey.save')}</label>
                     <button
                       type="button"
                       id="capture-hotkey"
@@ -830,11 +833,11 @@ export function SettingsModal({
                       >
                         <Keyboard size={14} />
                         {recordingKey === 'hotkey'
-                          ? 'Press key combination... (Esc cancels)'
+                          ? t('settings.hotkey.press')
                           : draft.hotkey}
                       </span>
                       <span style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                        {recordingKey === 'hotkey' ? 'Listening' : 'Change'}
+                        {recordingKey === 'hotkey' ? t('settings.hotkey.listening') : t('settings.hotkey.change')}
                       </span>
                     </button>
                     {recordingKey === 'hotkey' && hotkeyError && (
@@ -852,14 +855,14 @@ export function SettingsModal({
                 </section>
 
                 <section className="settings-section">
-                  <h3>Video quality</h3>
+                  <h3>{t('settings.video.title')}</h3>
                   <div className="settings-grid">
                     <SettingChoices
                       id="capture-resolution"
-                      label="Output resolution"
+                      label={t('settings.video.resolution')}
                       value={draft.height}
                       options={[
-                        ...HEIGHT_OPTIONS,
+                        ...HEIGHT_OPTIONS.map((option) => option.value === 0 ? { ...option, label: t('settings.video.native') } : option),
                         ...(!HEIGHT_OPTIONS.some((option) => option.value === draft.height)
                           ? [{ value: draft.height, label: `${draft.height}p` }]
                           : []),
@@ -868,7 +871,7 @@ export function SettingsModal({
                     />
                     <SettingChoices
                       id="capture-fps"
-                      label="Frame rate"
+                      label={t('settings.video.fps')}
                       value={draft.fps}
                       options={[
                         ...FPS_OPTIONS.map((value) => ({ value, label: `${value} FPS` })),
@@ -915,11 +918,11 @@ export function SettingsModal({
               >
                 {platform.os === 'windows' && (
                   <section className="settings-section">
-                    <h3>Recording shortcut</h3>
+                    <h3>{t('settings.recordingShortcut')}</h3>
                     <button
                       type="button"
                       className={`hotkey-recorder mono ${recordingKey === 'recording_hotkey' ? 'listening' : ''}`}
-                      aria-label="Change Start / Stop Recording shortcut"
+                      aria-label={t('settings.recordingShortcut.aria')}
                       onClick={() => {
                         setRecordingKey('recording_hotkey');
                         setHotkeyError(null);
@@ -934,11 +937,11 @@ export function SettingsModal({
                       >
                         <Keyboard size={14} />
                         {recordingKey === 'recording_hotkey'
-                          ? 'Press a shortcut…'
+                          ? t('settings.hotkey.pressShort')
                           : (draft.recording_hotkey ?? 'Ctrl+Alt+R')}
                       </span>
                       <span style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                        {recordingKey === 'recording_hotkey' ? 'Listening' : 'Change'}
+                        {recordingKey === 'recording_hotkey' ? t('settings.hotkey.listening') : t('settings.hotkey.change')}
                       </span>
                     </button>
                     {recordingKey === 'recording_hotkey' && hotkeyError && <p role="alert">{hotkeyError}</p>}
@@ -947,7 +950,7 @@ export function SettingsModal({
 
                 <section className="settings-section">
                   <div className="settings-section-header">
-                    <h3>Video quality</h3>
+                    <h3>{t('settings.video.title')}</h3>
                     <button
                       type="button"
                       className="settings-reset-link"
@@ -957,16 +960,16 @@ export function SettingsModal({
                         recording: clearRecordingKeys(d.recording, ['height', 'fps']),
                       }))}
                     >
-                      Same as clips
+                      {t('settings.sameAsClips')}
                     </button>
                   </div>
                   <div className="settings-grid">
                     <SettingChoices
                       id="recording-resolution"
-                      label="Output resolution"
+                      label={t('settings.video.resolution')}
                       value={effectiveRecordingHeight}
                       options={[
-                        ...HEIGHT_OPTIONS,
+                        ...HEIGHT_OPTIONS.map((option) => option.value === 0 ? { ...option, label: t('settings.video.native') } : option),
                         ...(!HEIGHT_OPTIONS.some((option) => option.value === effectiveRecordingHeight)
                           ? [{ value: effectiveRecordingHeight, label: `${effectiveRecordingHeight}p` }]
                           : []),
@@ -978,7 +981,7 @@ export function SettingsModal({
                     />
                     <SettingChoices
                       id="recording-fps"
-                      label="Frame rate"
+                      label={t('settings.video.fps')}
                       value={effectiveRecordingFps}
                       options={[
                         ...FPS_OPTIONS.map((value) => ({ value, label: `${value} FPS` })),
@@ -1025,7 +1028,7 @@ export function SettingsModal({
                         ]),
                       }))}
                     >
-                      Same as clips
+                      {t('settings.sameAsClips')}
                     </button>
                   }
                   onRefreshApplications={refreshApplications}
@@ -1059,7 +1062,7 @@ export function SettingsModal({
               tabIndex={0}
             >
               <p className="capture-mode-help" role="status">
-                Recording is not available in this preview yet. Choose a clips folder to browse, edit and export existing MP4 files.
+                {t('settings.libraryPreview')}
               </p>
               {clipsFolderSection}
             </div>
@@ -1076,28 +1079,28 @@ export function SettingsModal({
             {platform.recording && (
               <>
                 <section className="settings-section">
-                  <h3>Capture source</h3>
+                  <h3>{t('settings.capture.title')}</h3>
                   <SettingChoices<CaptureMode>
                     id="capture-mode"
-                    label="Capture mode"
+                    label={t('settings.capture.mode')}
                     value={draft.mode}
                     describedBy="capture-mode-help"
                     options={[
-                      { value: 'GameDetection', label: platform.portal_capture ? 'Selected window' : 'Games' },
+                      { value: 'GameDetection', label: platform.portal_capture ? t('settings.capture.selectedWindow') : t('settings.capture.games') },
                       {
                         value: platform.os === 'windows' ? 'ScreenCapture' : 'ActiveWindow',
-                        label: platform.os === 'windows' ? 'Screen' : 'Active window',
+                        label: platform.os === 'windows' ? t('settings.capture.screen') : t('settings.capture.activeWindow'),
                         disabled: platform.portal_capture,
                       },
                     ]}
                     onChange={(mode) => updateDraft((d) => ({ ...d, mode }))}
                   />
                   <p id="capture-mode-help" className="capture-mode-help">
-                    {platform.portal_capture ? 'Choose a window in the system sharing dialog. ClipaAe keeps recording that window when you switch apps. Your desktop controls which windows can be shared.' : draft.mode === 'GameDetection'
-                      ? 'Captures only the game window when you switch apps. Minimizing pauses the clipper. Restore the game to start a new replay history.'
+                    {platform.portal_capture ? t('settings.capture.helpPortal') : draft.mode === 'GameDetection'
+                      ? t('settings.capture.helpGames')
                       : platform.os === 'windows'
-                        ? 'Records everything visible on your primary display, including other apps and notifications. Switching apps keeps the replay history.'
-                        : 'Records the focused window. Switching apps changes the recording target.'}
+                        ? t('settings.capture.helpScreen')
+                        : t('settings.capture.helpWindow')}
                   </p>
                   {platform.portal_capture && <button
                     type="button"
@@ -1107,7 +1110,7 @@ export function SettingsModal({
                       void selectCaptureSource().catch((error: unknown) => setCaptureError(String(error)));
                     }}
                   >
-                    Choose recording window…
+                    {t('settings.capture.chooseWindow')}
                   </button>}
                   {captureError && <p className="audio-routing-note" role="alert">{captureError}</p>}
                 </section>
@@ -1116,15 +1119,15 @@ export function SettingsModal({
 
                 {!platform.portal_capture && (
                   <section className="settings-section">
-                    <h3>Games to capture ({draft.games.length})</h3>
+                    <h3>{t('settings.games.title', { count: draft.games.length })}</h3>
                     <div className="games-chips">
                       {draft.games.map((g) => (
                         <span key={g} className="game-chip mono">
                           {g}
                           <button
                             type="button"
-                            title={`Remove ${g}`}
-                            aria-label={`Remove ${g}`}
+                            title={t('settings.games.remove', { game: g })}
+                            aria-label={t('settings.games.remove', { game: g })}
                             onClick={() =>
                               updateDraft((d) => ({
                                 ...d,
@@ -1150,15 +1153,15 @@ export function SettingsModal({
             )}
 
             <section className="settings-section appearance-section">
-              <h3>Appearance</h3>
+              <h3>{t('settings.section.appearance')}</h3>
               <fieldset className="theme-picker">
-                <legend>Theme</legend>
+                <legend>{t('settings.theme')}</legend>
                 <div className="theme-options">
                   {(
                     [
-                      { value: 'system', label: 'System', icon: Monitor },
-                      { value: 'light', label: 'Light', icon: Sun },
-                      { value: 'dark', label: 'Dark', icon: Moon },
+                      { value: 'system', label: t('settings.theme.system'), icon: Monitor },
+                      { value: 'light', label: t('settings.theme.light'), icon: Sun },
+                      { value: 'dark', label: t('settings.theme.dark'), icon: Moon },
                     ] as const
                   ).map(({ value, label, icon: Icon }) => (
                     <label
@@ -1179,21 +1182,38 @@ export function SettingsModal({
                 </div>
               </fieldset>
               <p className="appearance-help">
-                System follows your device appearance. Theme changes apply
-                immediately.
+                {t('settings.theme.help')}
               </p>
+              <div className="field-group">
+                <label htmlFor="ui-language">{t('settings.language')}</label>
+                <select
+                  id="ui-language"
+                  value={draft.language ?? 'pt-BR'}
+                  onChange={(e) => {
+                    const language = e.target.value as Language;
+                    updateDraft((d) => ({ ...d, language }));
+                    setLanguage(language);
+                  }}
+                >
+                  <option value="pt-BR">Português (Brasil)</option>
+                  <option value="en">English</option>
+                </select>
+                <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                  {t('settings.language.help')}
+                </div>
+              </div>
             </section>
 
             {platform.recording && platform.autostart && (
               <section className="settings-section">
-                <h3>Startup</h3>
+                <h3>{t('settings.startup')}</h3>
                 <div className="toggle-row">
                   <div>
                     <div style={{ fontWeight: 600 }}>
-                      {platform.os === 'windows' ? 'Start Clipper with Windows' : 'Start Clipper at login'}
+                      {platform.os === 'windows' ? t('settings.startup.windows') : t('settings.startup.login')}
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                      Runs quietly in system tray on login
+                      {t('settings.startup.help')}
                     </div>
                   </div>
                   <button
@@ -1206,7 +1226,7 @@ export function SettingsModal({
                       }))
                     }
                     aria-pressed={draft.start_with_windows}
-                    aria-label={platform.os === 'windows' ? 'Start recorder with Windows' : 'Start recorder at login'}
+                    aria-label={platform.os === 'windows' ? t('settings.startup.ariaWindows') : t('settings.startup.ariaLogin')}
                   >
                     <span className="switch-thumb" />
                   </button>
@@ -1216,12 +1236,12 @@ export function SettingsModal({
 
             {platform.clip_notifications && (
               <section className="settings-section">
-                <h3>Notifications</h3>
+                <h3>{t('settings.section.notifications')}</h3>
                 <div className="toggle-row">
                   <div>
-                    <div style={{ fontWeight: 600 }}>Notify when a clip is saved</div>
+                    <div style={{ fontWeight: 600 }}>{t('settings.notify')}</div>
                     <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                      Shows a Windows notification after each clip or recording is saved
+                      {t('settings.notify.help2')}
                     </div>
                   </div>
                   <button
@@ -1234,13 +1254,13 @@ export function SettingsModal({
                       }))
                     }
                     aria-pressed={draft.notify_on_clip_saved}
-                    aria-label="Notify when a clip is saved"
+                    aria-label={t('settings.notify')}
                   >
                     <span className="switch-thumb" />
                   </button>
                 </div>
                 <div className="field-group">
-                  <label htmlFor="clip-sound">Clip sound</label>
+                  <label htmlFor="clip-sound">{t('settings.clipSound')}</label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <select
                       id="clip-sound"
@@ -1251,23 +1271,23 @@ export function SettingsModal({
                         void previewClipSound(sound).catch(() => {});
                       }}
                     >
-                      <option value="classic">Classic</option>
-                      <option value="click">Click</option>
-                      <option value="chime">Chime</option>
-                      <option value="bell">Bell</option>
-                      <option value="deep">Deep</option>
-                      <option value="none">None</option>
+                      <option value="classic">{t('sound.classic')}</option>
+                      <option value="click">{t('sound.click')}</option>
+                      <option value="chime">{t('sound.chime')}</option>
+                      <option value="bell">{t('sound.bell')}</option>
+                      <option value="deep">{t('sound.deep')}</option>
+                      <option value="none">{t('sound.none')}</option>
                     </select>
                     <button
                       type="button"
                       className="btn-ghost"
                       onClick={() => void previewClipSound(draft.clip_sound).catch(() => {})}
                     >
-                      Preview
+                      {t('common.preview')}
                     </button>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                    Played when a clip or recording finishes saving
+                    {t('settings.clipSound.help2')}
                   </div>
                 </div>
               </section>
@@ -1289,30 +1309,30 @@ export function SettingsModal({
               document.getElementById(`settings-tab-${reviewTab}`)?.focus();
             }}
           >
-            Review audio settings
+            {t('settings.reviewAudio')}
           </button>
         )}
         <div className="settings-save-status" aria-live="polite">
           {anyAudioNeedsReview ? (
-            <span className="settings-save-indicator error">Fix audio settings to save</span>
+            <span className="settings-save-indicator error">{t('settings.fixAudio')}</span>
           ) : saveStatus === 'saving' ? (
             <span className="settings-save-indicator saving">
               <span className="settings-spinner" aria-hidden="true" />
-              Saving…
+              {t('settings.saving')}
             </span>
           ) : saveStatus === 'saved' && JSON.stringify(draft) === lastSavedJsonRef.current ? (
             <span className={`settings-save-indicator saved${savedFading ? ' fading' : ''}`}>
-              ✓ Saved
+              {t('settings.saved')}
             </span>
           ) : saveStatus === 'error' ? (
             <span className="settings-save-indicator error" title={saveError ?? undefined}>
-              Couldn&apos;t save ·{' '}
+              {t('settings.saveError')} ·{' '}
               <button
                 type="button"
                 className="settings-retry-btn"
                 onClick={() => void runSave(draftRef.current, true)}
               >
-                Retry
+                {t('common.retry')}
               </button>
             </span>
           ) : null}

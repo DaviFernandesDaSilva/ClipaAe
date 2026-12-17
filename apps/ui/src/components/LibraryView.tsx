@@ -24,6 +24,7 @@ import {
   mediaUrl,
 } from '../api';
 import type { ClipRecord, SortOrder } from '../types';
+import { useT } from '../i18n';
 
 const SIDEBAR_MESSAGE_DISMISSED_KEY = 'clipaae.sidebarMessageDismissed';
 const LEGACY_SIDEBAR_MESSAGE_DISMISSED_KEY = 'encore.sidebarMessageDismissed';
@@ -81,6 +82,7 @@ export function LibraryView({
   onCreateMontage,
 }: LibraryViewProps) {
   const platform = usePlatform();
+  const t = useT();
   const [messageDismissed, setMessageDismissed] = useState(isSidebarMessageDismissed);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [montageMode, setMontageMode] = useState(false);
@@ -102,12 +104,12 @@ export function LibraryView({
   const groups = useMemo(() => {
     if (sortOrder === 'Longest')
       return clips.length
-        ? [{ label: 'Longest clips first', items: clips }]
+        ? [{ label: t('library.longestFirst'), items: clips }]
         : [];
     if (sortOrder === 'FavoritesFirst')
       return [
-        { label: 'Favorites', items: clips.filter((c) => c.favorite) },
-        { label: 'Other replays', items: clips.filter((c) => !c.favorite) },
+        { label: t('library.favorites'), items: clips.filter((c) => c.favorite) },
+        { label: t('library.otherReplays'), items: clips.filter((c) => !c.favorite) },
       ].filter((g) => g.items.length);
     const map = new Map<string, ClipRecord[]>();
     for (const clip of clips) {
@@ -117,7 +119,7 @@ export function LibraryView({
       else map.set(label, [clip]);
     }
     return Array.from(map, ([label, items]) => ({ label, items }));
-  }, [clips, sortOrder]);
+  }, [clips, sortOrder, t]);
 
   const resetFilters = () => {
     onSearchChange('');
@@ -154,20 +156,20 @@ export function LibraryView({
         className={`btn-chip ${copiedId === clip.id ? 'copied' : ''}`}
         disabled={copyingId !== null}
         onClick={() => copyClip(clip)}
-        title="Copy clip file to clipboard"
+        title={t('library.copyClipTitle')}
       >
         {copiedId === clip.id ? (
           <Check size={14} />
         ) : (
           <ClipboardCopy size={14} />
         )}
-        <span>{copyingId === clip.id ? 'Preparing...' : copiedId === clip.id ? 'Copied' : 'Copy'}</span>
+        <span>{copyingId === clip.id ? t('library.preparing') : copiedId === clip.id ? t('library.copied') : t('library.copy')}</span>
       </button>
       <button
         className="btn-chip"
         onClick={() => onRevealClip(clip)}
-        title="Show in folder"
-        aria-label={`Show ${clip.title} in folder`}
+        title={t('library.showInFolder')}
+        aria-label={t('library.showClipInFolder', { title: clip.title })}
       >
         <FolderOpen size={14} />
       </button>
@@ -183,12 +185,12 @@ export function LibraryView({
               onDeleteClip(clip);
             }}
           >
-            Delete?
+            {t('library.deleteConfirm')}
           </button>
           <button
             className="btn-chip"
             onClick={() => setConfirmDeleteId(null)}
-            aria-label="Cancel deletion"
+            aria-label={t('library.cancelDeletion')}
           >
             <X size={14} />
           </button>
@@ -197,8 +199,8 @@ export function LibraryView({
         <button
           className="btn-chip"
           onClick={() => setConfirmDeleteId(clip.id)}
-          title="Delete clip"
-          aria-label={`Delete ${clip.title}`}
+          title={t('library.deleteClip')}
+          aria-label={t('library.deleteClipNamed', { title: clip.title })}
         >
           <Trash2 size={14} />
         </button>
@@ -208,15 +210,15 @@ export function LibraryView({
 
   return (
     <main className="library-main">
-      <aside className="library-sidebar" aria-label="Library navigation">
-        <div className="sidebar-title">Your library</div>
-        <nav className="library-nav" aria-label="Collections">
+      <aside className="library-sidebar" aria-label={t('library.navigation')}>
+        <div className="sidebar-title">{t('library.yourLibrary')}</div>
+        <nav className="library-nav" aria-label={t('library.collections')}>
           <button
             className={`nav-item ${!favoritesOnly && !gameFilter ? 'active' : ''}`}
             onClick={resetFilters}
             aria-pressed={!favoritesOnly && !gameFilter}
           >
-            <Film size={17} /> All replays
+            <Film size={17} /> {t('library.allReplays')}
           </button>
           <button
             className={`nav-item ${favoritesOnly ? 'active' : ''}`}
@@ -226,11 +228,11 @@ export function LibraryView({
             }}
             aria-pressed={favoritesOnly}
           >
-            <Star size={17} /> Favorites
+            <Star size={17} /> {t('library.favorites')}
           </button>
         </nav>
         <div className="sidebar-games">
-          <div className="sidebar-label">Games</div>
+          <div className="sidebar-label">{t('library.games')}</div>
           {allGames.length ? (
             allGames.map((game) => (
               <button
@@ -248,7 +250,7 @@ export function LibraryView({
             ))
           ) : (
             <p className="sidebar-hint">
-              Your games appear here after your first capture.
+              {t('library.gamesHint')}
             </p>
           )}
         </div>
@@ -257,8 +259,8 @@ export function LibraryView({
             <button
               className="sidebar-message-dismiss"
               onClick={dismissSidebarMessage}
-              aria-label="Dismiss library message"
-              title="Hide this message permanently"
+              aria-label={t('library.dismissMessage')}
+              title={t('library.hideMessage')}
             >
               <X size={15} />
             </button>
@@ -266,14 +268,14 @@ export function LibraryView({
               ↶
             </span>
             <p>
-              Good games
+              {t('library.sidebarMessageLine1')}
               <br />
-              are worth keeping.
+              {t('library.sidebarMessageLine2')}
             </p>
           </div>}
           <div className="storage-note" title={clipsDir}>
             <FolderOpen size={14} />
-            <span>Saved on this device</span>
+            <span>{t('library.savedOnDevice')}</span>
           </div>
         </div>
       </aside>
@@ -283,14 +285,14 @@ export function LibraryView({
           <div>
             <h1>
               {favoritesOnly
-                ? 'Your favorites.'
+                ? t('library.yourFavorites')
                 : gameFilter
-                  ? `${gameFilter} replays.`
-                  : 'Your replays.'}
+                  ? t('library.gameReplays', { game: gameFilter })
+                  : t('library.yourReplays')}
             </h1>
             <p>
-              {clips.length} {clips.length === 1 ? 'moment' : 'moments'}{' '}
-              {filtered ? 'in this view' : 'worth another watch'}.
+              {t(clips.length === 1 ? 'library.momentCountOne' : 'library.momentCountMany', { count: clips.length })}{' '}
+              {filtered ? t('library.inThisView') : t('library.worthAnotherWatch')}.
             </p>
           </div>
           <button
@@ -302,7 +304,7 @@ export function LibraryView({
             aria-pressed={montageMode}
           >
             <Layers size={16} />
-            {montageMode ? 'Cancel montage' : 'Create montage'}
+            {montageMode ? t('library.cancelMontage') : t('library.createMontage')}
           </button>
         </div>
         <div className="library-toolbar">
@@ -310,8 +312,8 @@ export function LibraryView({
             <Search size={16} />
             <input
               type="search"
-              placeholder="Find a replay…"
-              aria-label="Search clips"
+              placeholder={t('library.searchPlaceholder')}
+              aria-label={t('library.searchClips')}
               value={search}
               onChange={(e) => onSearchChange(e.target.value)}
             />
@@ -319,30 +321,30 @@ export function LibraryView({
           <div className="toolbar-right">
             {filtered && (
               <button className="btn-ghost btn-compact" onClick={resetFilters}>
-                <X size={13} /> Clear filters
+                <X size={13} /> {t('library.clearFilters')}
               </button>
             )}
             <select
               className="toolbar-select"
               value={sortOrder}
               onChange={(e) => onSortOrderChange(e.target.value as SortOrder)}
-              aria-label="Sort clips"
+              aria-label={t('library.sortClips')}
             >
-              <option value="Newest">Newest first</option>
-              <option value="Oldest">Oldest first</option>
-              <option value="Longest">Longest first</option>
-              <option value="FavoritesFirst">Favorites first</option>
+              <option value="Newest">{t('library.sortNewest')}</option>
+              <option value="Oldest">{t('library.sortOldest')}</option>
+              <option value="Longest">{t('library.sortLongest')}</option>
+              <option value="FavoritesFirst">{t('library.sortFavorites')}</option>
             </select>
             <div
               className="mode-switch view-switch"
               role="group"
-              aria-label="Library view"
+              aria-label={t('library.viewLabel')}
             >
               <button
                 className={viewMode === 'grid' ? 'active' : ''}
                 onClick={() => setViewMode('grid')}
-                title="Grid view"
-                aria-label="Grid view"
+                title={t('library.gridView')}
+                aria-label={t('library.gridView')}
                 aria-pressed={viewMode === 'grid'}
               >
                 <LayoutGrid size={16} />
@@ -350,8 +352,8 @@ export function LibraryView({
               <button
                 className={viewMode === 'list' ? 'active' : ''}
                 onClick={() => setViewMode('list')}
-                title="List view"
-                aria-label="List view"
+                title={t('library.listView')}
+                aria-label={t('library.listView')}
                 aria-pressed={viewMode === 'list'}
               >
                 <List size={16} />
@@ -364,8 +366,8 @@ export function LibraryView({
             <div>
               <Layers size={17} />
               <span>
-                Pick replays in playback order.{' '}
-                <strong>{selectedClips.length} selected.</strong>
+                {t('library.pickReplays')}{' '}
+                <strong>{t(selectedClips.length === 1 ? 'library.selectedCountOne' : 'library.selectedCountMany', { count: selectedClips.length })}</strong>
               </span>
             </div>
             <div>
@@ -374,14 +376,14 @@ export function LibraryView({
                 onClick={() => setSelectedClips([])}
                 disabled={!selectedClips.length}
               >
-                Clear
+                {t('library.clear')}
               </button>
               <button
                 className="btn-primary btn-compact"
                 disabled={selectedClips.length < 2}
                 onClick={() => onCreateMontage(selectedClips)}
               >
-                Continue with {selectedClips.length} clips
+                {t('library.continueWithClips', { count: selectedClips.length })}
               </button>
             </div>
           </div>
@@ -390,32 +392,31 @@ export function LibraryView({
           {loading && !clips.length ? (
             <div className="empty-state" role="status">
               <Film size={32} />
-              <h2>Finding your replays…</h2>
-              <p>Scanning your clips folder.</p>
+              <h2>{t('library.findingReplays')}</h2>
+              <p>{t('library.scanningFolder')}</p>
             </div>
           ) : !clips.length ? (
             <div className="empty-state">
               {filtered ? <Search size={34} /> : <Video size={34} />}
               <h2>
                 {filtered
-                  ? 'No matching replays.'
-                  : 'Your next great play starts here.'}
+                  ? t('library.noMatching')
+                  : t('library.nextGreatPlay')}
               </h2>
               <p>
                 {filtered ? (
-                  'Try another search or clear your filters to see more replays.'
+                  t('library.tryAnotherSearch')
                 ) : !platform.recording ? (
-                  'Choose your clips folder in Settings, then add MP4 files to browse and edit them here.'
+                  t('library.chooseFolderHint')
                 ) : (
                   <>
-                    Press <kbd>{hotkey}</kbd> while playing to save what just
-                    happened. You can also add MP4 files to your clips folder.
+                    {t('library.pressBefore')} <kbd>{hotkey}</kbd> {t('library.pressAfter')}
                   </>
                 )}
               </p>
               {filtered ? (
                 <button className="btn-secondary" onClick={resetFilters}>
-                  Clear filters
+                  {t('library.clearFilters')}
                 </button>
               ) : (
                 <span className="empty-path" title={clipsDir}>
@@ -465,8 +466,8 @@ export function LibraryView({
                             onClick={() => openClip(clip)}
                             aria-label={
                               montageMode
-                                ? `${selected ? 'Deselect' : 'Select'} ${clip.title}`
-                                : `Open ${clip.title}`
+                                ? t(selected ? 'library.deselectClip' : 'library.selectClip', { title: clip.title })
+                                : t('library.openClip', { title: clip.title })
                             }
                             aria-pressed={montageMode ? selected : undefined}
                           >
@@ -493,14 +494,14 @@ export function LibraryView({
                               </span>
                             ) : (
                               <span className="track-badge">
-                                {clip.height > 0 ? `${clip.height}p` : 'Video'}
-                                <span>{clip.audio_tracks} audio</span>
+                                {clip.height > 0 ? `${clip.height}p` : t('library.video')}
+                                <span>{t(clip.audio_tracks === 1 ? 'library.audioTracksOne' : 'library.audioTracksMany', { count: clip.audio_tracks })}</span>
                               </span>
                             )}
                           </div>
                           <button
                             className={`fav-btn ${clip.favorite ? 'is-fav' : ''}`}
-                            aria-label={`${clip.favorite ? 'Unfavorite' : 'Favorite'} ${clip.title}`}
+                            aria-label={t(clip.favorite ? 'library.unfavoriteClip' : 'library.favoriteClip', { title: clip.title })}
                             aria-pressed={clip.favorite}
                             onClick={() => onToggleFavorite(clip)}
                           >
@@ -543,9 +544,9 @@ export function LibraryView({
           )}
         </div>
         <footer className="library-footer">
-          <span>Keep the play. Cut the rest.</span>
+          <span>{t('library.footerSlogan')}</span>
           <span>
-            {platform.recording ? <>Save a moment <kbd>{hotkey}</kbd></> : 'Library & editor preview'}
+            {platform.recording ? <>{t('library.saveAMoment')} <kbd>{hotkey}</kbd></> : t('library.previewOnly')}
           </span>
         </footer>
       </div>

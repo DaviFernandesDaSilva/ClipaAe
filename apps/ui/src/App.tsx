@@ -25,6 +25,7 @@ import { MontageModal } from './components/MontageModal';
 import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './theme';
+import { useLanguage, useT } from './i18n';
 import { createRecordingTelemetry } from './recordingTelemetry';
 import { useUpdater } from './updater';
 import { UpdateDialog, UpdateNotice } from './components/Updates';
@@ -41,6 +42,8 @@ import type {
 export function App() {
   const platform = usePlatform();
   const theme = useTheme();
+  const { language, setLanguage } = useLanguage();
+  const t = useT();
   const updater = useUpdater();
   const [status, setStatusSnapshot] = useState<RecorderStatus | null>(null);
   const [recordingTelemetry] = useState(createRecordingTelemetry);
@@ -113,15 +116,19 @@ export function App() {
         return Array.from(new Set(search || gameFilter || favoritesOnly ? [...previous, ...games] : games)).sort((a, b) => a.localeCompare(b));
       });
     } catch (e) {
-      pushToast('error', `Failed loading clips: ${String(e)}`);
+      pushToast('error', t('app.failedLoadingClips', { error: String(e) }));
     } finally {
       setLoadingClips(false);
     }
-  }, [search, gameFilter, favoritesOnly, sortOrder, pushToast]);
+  }, [search, gameFilter, favoritesOnly, sortOrder, pushToast, t]);
 
   useEffect(() => {
     getConfig().then(setConfig).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (config?.language && config.language !== language) setLanguage(config.language);
+  }, [config?.language, language, setLanguage]);
 
   useEffect(() => {
     refreshClips();
@@ -167,14 +174,14 @@ export function App() {
           const prev = lastSavedClipRef.current;
           lastSavedClipRef.current = st.last_clip;
           if (st.last_clip && st.last_clip !== prev) {
-            if (prev !== undefined) pushToast('success', 'New clip captured!');
+            if (prev !== undefined) pushToast('success', t('app.newClipCaptured'));
             saved = true;
           }
           const previousScreenFile = lastScreenFileRef.current;
           const screenFile = st.screen_recording?.last_file ?? null;
           lastScreenFileRef.current = screenFile;
           if (screenFile && screenFile !== previousScreenFile) {
-            if (previousScreenFile !== undefined) pushToast('success', 'Recording saved');
+            if (previousScreenFile !== undefined) pushToast('success', t('app.recordingSaved'));
             saved = true;
           }
           if (saved) refreshSavedClips();
@@ -188,7 +195,7 @@ export function App() {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [pushToast, setStatus, platform.recording, recordingActive, pollInterval]);
+  }, [pushToast, setStatus, platform.recording, recordingActive, pollInterval, t]);
 
   const activeClip = useMemo(
     () => clips.find((c) => c.id === activeClipId) ?? null,
@@ -206,7 +213,7 @@ export function App() {
         pushToast('error', st.error);
       } else {
         lastStatusErrorRef.current = null;
-        pushToast('success', 'Clipper started');
+        pushToast('success', t('app.clipperStarted'));
       }
     } catch (e) {
       pushToast('error', String(e));
@@ -220,7 +227,7 @@ export function App() {
     try {
       await stopRecorder();
       setStatus(platform.os === 'windows' ? await getRecorderStatus() : null);
-      pushToast('info', 'Clipper stopped');
+      pushToast('info', t('app.clipperStopped'));
     } catch (e) {
       pushToast('error', String(e));
     } finally {
@@ -232,7 +239,7 @@ export function App() {
     setBusyAction('save');
     try {
       await triggerSaveClip();
-      pushToast('info', 'Saving replay clip...');
+      pushToast('info', t('app.savingReplayClip'));
       window.setTimeout(refreshClips, 900);
     } catch (e) {
       pushToast('error', String(e));
@@ -280,9 +287,9 @@ export function App() {
       setConfig(next);
       setStatus(await getRecorderStatus());
       const modeLabel = mode === 'GameDetection'
-        ? (platform.portal_capture ? 'Selected Window' : 'Games')
-        : mode === 'ScreenCapture' ? 'Screen' : 'Active Window';
-      pushToast('success', `Capture mode: ${modeLabel}`);
+        ? (platform.portal_capture ? t('app.modeSelectedWindow') : t('app.modeGames'))
+        : mode === 'ScreenCapture' ? t('app.modeScreen') : t('app.modeActiveWindow');
+      pushToast('success', t('app.captureMode', { mode: modeLabel }));
     } catch (e) {
       pushToast('error', String(e));
     } finally {
@@ -292,7 +299,7 @@ export function App() {
 
   const performSaveConfig = useCallback(async (next: Config) => {
     if ((statusRef.current?.screen_recording?.state ?? 'Idle') !== 'Idle' && next.mode !== configRef.current?.mode) {
-      throw new Error('Stop the recording before changing its source.');
+      throw new Error(t('app.stopRecordingFirst'));
     }
     await saveConfig(next);
     configRef.current = next;
@@ -301,7 +308,7 @@ export function App() {
       setStatus(await getRecorderStatus());
     }
     refreshClips();
-  }, [platform.recording, refreshClips, setStatus]);
+  }, [platform.recording, refreshClips, setStatus, t]);
 
   const handleSaveConfig = useCallback((next: Config): Promise<void> => {
     return new Promise<void>((resolve, reject) => {
@@ -349,7 +356,7 @@ export function App() {
     setBusyAction('share');
     try {
       await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes);
-      pushToast('success', 'Clip file copied to clipboard. Paste it into another app to share.');
+      pushToast('success', t('app.clipCopied'));
       return true;
     } catch (e) {
       pushToast('error', String(e));
@@ -372,7 +379,7 @@ export function App() {
       await deleteClip(clip.id);
       if (activeClipId === clip.id) setActiveClipId(null);
       setClips((prev) => prev.filter((c) => c.id !== clip.id));
-      pushToast('info', `Deleted "${clip.title}"`);
+      pushToast('info', t('app.deletedClip', { title: clip.title }));
     } catch (e) {
       pushToast('error', String(e));
     }
@@ -406,7 +413,7 @@ export function App() {
       const created = await trimClip(id, startSecs, endSecs, mutedTracks, trackVolumes);
       await refreshClips();
       setActiveClipId(created.id);
-      pushToast('success', `Saved trim "${created.title}"`);
+      pushToast('success', t('app.savedTrim', { title: created.title }));
     } catch (e) {
       pushToast('error', String(e));
     } finally {
@@ -436,7 +443,7 @@ export function App() {
       );
       await refreshClips();
       setActiveClipId(created.id);
-      pushToast('success', `Exported ${crop ? 'cropped' : '9:16 vertical'} clip "${created.title}"`);
+      pushToast('success', t(crop ? 'app.exportedCroppedClip' : 'app.exportedVerticalClip', { title: created.title }));
     } catch (e) {
       pushToast('error', String(e));
     } finally {
@@ -451,7 +458,7 @@ export function App() {
       setMontageClips(null);
       await refreshClips();
       setActiveClipId(created.id);
-      pushToast('success', `Montage "${created.title}" ready!`);
+      pushToast('success', t('app.montageReady', { title: created.title }));
     } catch (e) {
       pushToast('error', String(e));
     } finally {

@@ -34,6 +34,7 @@ import type { ClipRecord } from '../types';
 import type { ResolvedTheme } from '../theme';
 import { CropControls, CropOverlay, DEFAULT_CROP, type CropRect } from './CropControls';
 import { TrackMixer } from '../trackMixer';
+import { useT, type TranslationKey } from '../i18n';
 
 interface EditorViewProps {
   theme: ResolvedTheme;
@@ -69,9 +70,9 @@ interface EditorViewProps {
 }
 
 const TRACK_META = [
-  { label: 'Game audio', color: 'var(--game-track)', icon: Gamepad2 },
-  { label: 'Chat audio', color: 'var(--chat-track)', icon: Users },
-  { label: 'Microphone', color: 'var(--mic-track)', icon: Mic },
+  { labelKey: 'editor.trackGame', color: 'var(--game-track)', icon: Gamepad2 },
+  { labelKey: 'editor.trackChat', color: 'var(--chat-track)', icon: Users },
+  { labelKey: 'editor.trackMic', color: 'var(--mic-track)', icon: Mic },
 ] as const;
 
 // Peaks are linear sample amplitudes. Drawn linearly, quiet sources such as a
@@ -188,6 +189,7 @@ export function EditorView({
   onRevealClip,
   onDeleteClip,
 }: EditorViewProps) {
+  const t = useT();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const mixerRef = useRef<TrackMixer | null>(null);
   const lastResync = useRef(-Infinity);
@@ -268,7 +270,7 @@ export function EditorView({
         if (cancelled) return;
         mixer?.dispose();
         mixer = null;
-        setPlaybackError('Separate audio tracks could not be loaded, so the preview plays the first track only. Exports are not affected.');
+        setPlaybackError('editor.audioTracksFailed');
       })
       .finally(() => {
         if (!cancelled) setAudioLoading(false);
@@ -291,7 +293,7 @@ export function EditorView({
   const handlePlaybackError = useCallback((error: unknown) => {
     // Pause/seek can cancel an outstanding play request during normal transport.
     if (error instanceof DOMException && error.name === 'AbortError') return;
-    setPlaybackError('Playback could not start. Press Play to try again.');
+    setPlaybackError('editor.playbackFailed');
     videoRef.current?.pause();
     stopAudio();
   }, [stopAudio]);
@@ -584,7 +586,7 @@ export function EditorView({
         <div className="editor-meta-left">
           <button className="btn-ghost" onClick={onBack}>
             <ArrowLeft size={15} />
-            All replays
+            {t('library.allReplays')}
           </button>
           <span className="editor-divider" aria-hidden="true" />
           <span style={{ fontWeight: 700 }}>{clip.game}</span>
@@ -600,17 +602,17 @@ export function EditorView({
           <button
             className="path-link mono"
             onClick={() => onRevealClip(clip.path)}
-            title={`Show in folder: ${clip.path}`}
+            title={t('editor.showInFolderPath', { path: clip.path })}
           >
             {clip.path}
           </button>
-          <button className="btn-icon" onClick={onBack} title="Close Editor">
+          <button className="btn-icon" onClick={onBack} title={t('editor.closeEditor')}>
             <X size={15} />
           </button>
         </div>
       </div>
 
-      {playbackError && <p className="playback-error" role="alert">{playbackError}</p>}
+      {playbackError && <p className="playback-error" role="alert">{t(playbackError as TranslationKey)}</p>}
 
       <div className="editor-stage-split">
         <section className="video-stage">
@@ -664,7 +666,7 @@ export function EditorView({
                 <div className="vertical-overlay-guide">
                   <div className="vertical-crop-window">
                     <span className="vertical-crop-badge">
-                      9:16 {blurBg ? 'Blurred Backdrop' : 'Center Crop'}
+                      {blurBg ? t('editor.verticalBadgeBlurred') : t('editor.verticalBadgeCrop')}
                     </span>
                   </div>
                 </div>
@@ -685,27 +687,27 @@ export function EditorView({
 
         <aside className="inspector-pane">
           <div className="inspector-section">
-            <span className="inspector-label">Export format</span>
+            <span className="inspector-label">{t('editor.exportFormat')}</span>
             <div className="canvas-toggle">
               <button
                 className={`canvas-btn ${canvasMode === 'original' ? 'active' : ''}`}
                 aria-pressed={canvasMode === 'original'}
                 onClick={() => setCanvasMode('original')}
               >
-                Original
+                {t('editor.original')}
               </button>
               <button
                 className={`canvas-btn ${canvasMode === '9:16' ? 'active' : ''}`}
                 aria-pressed={canvasMode === '9:16'}
                 onClick={() => setCanvasMode('9:16')}
               >
-                9:16 vertical
+                {t('editor.vertical916')}
               </button>
-              <button className={`canvas-btn ${canvasMode === 'custom' ? 'active' : ''}`} aria-pressed={canvasMode === 'custom'} onClick={() => setCanvasMode('custom')}>Custom</button>
+              <button className={`canvas-btn ${canvasMode === 'custom' ? 'active' : ''}`} aria-pressed={canvasMode === 'custom'} onClick={() => setCanvasMode('custom')}>{t('editor.custom')}</button>
             </div>
             {canvasMode === 'custom' && <>
               <CropControls crop={crop} onChange={setCrop} width={clip.width} height={clip.height} />
-              <button className="btn-primary" disabled={Boolean(busyAction)} onClick={() => onExportVertical(clip.id, false, trimStart, trimEnd, mutedTracks.slice(0, trackCount), trackVolumes.slice(0, trackCount), crop)}><Download size={14} />{busyAction === 'export916' ? 'Exporting…' : 'Export cropped MP4'}</button>
+              <button className="btn-primary" disabled={Boolean(busyAction)} onClick={() => onExportVertical(clip.id, false, trimStart, trimEnd, mutedTracks.slice(0, trackCount), trackVolumes.slice(0, trackCount), crop)}><Download size={14} />{busyAction === 'export916' ? t('editor.exporting') : t('editor.exportCropped')}</button>
             </>}
 
             {canvasMode === '9:16' && (
@@ -716,14 +718,14 @@ export function EditorView({
                     style={{ height: 30, fontSize: 12 }}
                     onClick={() => setBlurBg(true)}
                   >
-                    Blurred Bg
+                    {t('editor.blurredBg')}
                   </button>
                   <button
                     className={`canvas-btn ${!blurBg ? 'active' : ''}`}
                     style={{ height: 30, fontSize: 12 }}
                     onClick={() => setBlurBg(false)}
                   >
-                    Center Crop
+                    {t('editor.centerCrop')}
                   </button>
                 </div>
                 <button
@@ -741,16 +743,16 @@ export function EditorView({
                   }
                 >
                   <Download size={14} />
-                  {busyAction === 'export916' ? 'Exporting 9:16...' : 'Export 9:16 MP4'}
+                  {busyAction === 'export916' ? t('editor.exporting916') : t('editor.export916')}
                 </button>
               </div>
             )}
           </div>
 
           <div className="inspector-section">
-            <span className="inspector-label">Clip details</span>
+            <span className="inspector-label">{t('editor.clipDetails')}</span>
             <div className="field-group">
-              <label htmlFor="clip-title">Title</label>
+              <label htmlFor="clip-title">{t('editor.title')}</label>
               <input
                 type="text" id="clip-title"
                 value={title}
@@ -760,10 +762,10 @@ export function EditorView({
             </div>
 
             <div className="field-group">
-              <label htmlFor="clip-tag">Tag</label>
+              <label htmlFor="clip-tag">{t('editor.tag')}</label>
               <input
                 type="text"
-                id="clip-tag" placeholder="e.g. Clutch, Ace, Flick"
+                id="clip-tag" placeholder={t('editor.tagPlaceholder')}
                 value={tag}
                 onChange={(e) => setTag(e.target.value)}
                 onBlur={handleSaveDetails}
@@ -771,10 +773,10 @@ export function EditorView({
             </div>
 
             <div className="field-group">
-              <label htmlFor="clip-notes">Notes</label>
+              <label htmlFor="clip-notes">{t('editor.notes')}</label>
               <textarea
                 rows={2} id="clip-notes"
-                placeholder="Add description or timestamp notes..."
+                placeholder={t('editor.notesPlaceholder')}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 onBlur={handleSaveDetails}
@@ -783,15 +785,15 @@ export function EditorView({
 
             <button className="btn-secondary" onClick={handleSaveDetails}>
               {detailsSaved ? <Check size={14} /> : <Sparkles size={14} />}
-              {detailsSaved ? 'Saved Details' : 'Save Details'}
+              {detailsSaved ? t('editor.savedDetails') : t('editor.saveDetails')}
             </button>
           </div>
 
           <div className="inspector-section" style={{ marginTop: 'auto' }}>
-            <span className="inspector-label">Clip file</span>
+            <span className="inspector-label">{t('editor.clipFile')}</span>
             <button className="btn-secondary" onClick={() => onRevealClip(clip.path)}>
               <FolderOpen size={14} />
-              Show in folder
+              {t('editor.showInFolder')}
             </button>
             {confirmDelete ? (
               <div style={{ display: 'flex', gap: 6 }}>
@@ -800,20 +802,20 @@ export function EditorView({
                   style={{ flex: 1 }}
                   onClick={() => setConfirmDelete(false)}
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
                 <button
                   className="btn-danger"
                   style={{ flex: 1 }}
                   onClick={handleSafeDelete}
                 >
-                  Confirm Delete
+                  {t('editor.confirmDelete')}
                 </button>
               </div>
             ) : (
               <button className="btn-danger" onClick={() => setConfirmDelete(true)}>
                 <Trash2 size={14} />
-                Delete Clip
+                {t('editor.deleteClip')}
               </button>
             )}
           </div>
@@ -826,14 +828,14 @@ export function EditorView({
             <button
               className="btn-icon"
               onClick={() => seekTo(trimStart)}
-              title="Jump to Trim Start"
+              title={t('editor.jumpTrimStart')}
             >
               <SkipBack size={14} />
             </button>
             <button
               className="btn-icon"
               onClick={() => seekTo(currentTime - frameStep)}
-              title="Previous Frame (Left Arrow)"
+              title={t('editor.prevFrame')}
             >
               <ChevronLeft size={15} />
             </button>
@@ -841,7 +843,7 @@ export function EditorView({
               <button
                 className="play-btn"
                 onClick={togglePlay}
-                title="Play / Pause (Space)"
+                title={t('editor.playPause')}
                 disabled={audioLoading}
               >
                 {playing ? (
@@ -854,14 +856,14 @@ export function EditorView({
             <button
               className="btn-icon"
               onClick={() => seekTo(currentTime + frameStep)}
-              title="Next Frame (Right Arrow)"
+              title={t('editor.nextFrame')}
             >
               <ChevronRight size={15} />
             </button>
             <button
               className="btn-icon"
               onClick={() => seekTo(trimEnd)}
-              title="Jump to Trim End"
+              title={t('editor.jumpTrimEnd')}
             >
               <SkipForward size={14} />
             </button>
@@ -871,7 +873,7 @@ export function EditorView({
               <span className="total">/ {formatTimecode(duration)}</span>
             </span>
 
-            <div className="volume-wrap" title={`Master preview volume: ${Math.round(volume * 100)}%`}>
+            <div className="volume-wrap" title={t('editor.masterVolume', { percent: Math.round(volume * 100) })}>
               <Volume2 size={14} />
               <input
                 type="range"
@@ -880,12 +882,12 @@ export function EditorView({
                 step={0.02}
                 value={volume}
                 onChange={(e) => setVolume(Number(e.target.value))}
-                aria-label="Preview volume"
+                aria-label={t('editor.previewVolume')}
               />
             </div>
 
-            <span className="meta-chip mono" title="Selected trim range">
-              Trim: {formatTimecode(trimStart)} – {formatTimecode(trimEnd)} ({trimmedSpan.toFixed(1)}s)
+            <span className="meta-chip mono" title={t('editor.selectedTrimRange')}>
+              {t('editor.trimRange', { start: formatTimecode(trimStart), end: formatTimecode(trimEnd), seconds: trimmedSpan.toFixed(1) })}
             </span>
           </div>
 
@@ -902,20 +904,20 @@ export function EditorView({
                   trackVolumes.slice(0, trackCount),
                 )
               }
-              title="Save trimmed range & track audio levels to a new MP4 clip"
+              title={t('editor.saveTrimTitle')}
             >
               <Scissors size={14} />
-              {busyAction === 'trim' ? 'Trimming...' : 'Save Trim'}
+              {busyAction === 'trim' ? t('editor.trimming') : t('editor.saveTrim')}
             </button>
 
             <button
               className="btn-primary"
               disabled={Boolean(busyAction)}
               onClick={handleCopy}
-              title="Export selected range with mixed audio and copy MP4 to clipboard"
+              title={t('editor.shareClipTitle')}
             >
               {copiedFeedback ? <Check size={14} /> : <ClipboardCopy size={14} />}
-              {busyAction === 'share' ? 'Preparing share...' : copiedFeedback ? 'Copied to Clipboard!' : 'Share Clip'}
+              {busyAction === 'share' ? t('editor.preparingShare') : copiedFeedback ? t('editor.copiedClipboard') : t('editor.shareClip')}
             </button>
           </div>
         </div>
@@ -923,8 +925,8 @@ export function EditorView({
         <div className="tracks-board">
           {/* Ruler and lanes share one horizontal coordinate system. */}
           <div className="timeline-ruler-row">
-            <div className="timeline-ruler-spacer">Timeline</div>
-            <div className="timeline-ruler" onPointerDown={startScrub} title="Click or drag to scrub">
+            <div className="timeline-ruler-spacer">{t('editor.timeline')}</div>
+            <div className="timeline-ruler" onPointerDown={startScrub} title={t('editor.scrubTitle')}>
               {rulerTicks.map((tk, idx) => (
                 <div key={idx}>
                   <span
@@ -946,7 +948,7 @@ export function EditorView({
             <div className="track-label-col">
               <span className="track-name">
                 <span className="track-swatch" style={{ background: 'var(--game-track)' }} />
-                Video ({Math.round(clip.fps)}fps)
+                {t('editor.videoTrack', { fps: Math.round(clip.fps) })}
               </span>
               <span className="mono" style={{ fontSize: 10, color: 'var(--ink-engraved)' }}>
                 {clip.height}p
@@ -957,7 +959,7 @@ export function EditorView({
               ref={videoLaneRef}
               className="track-lane"
               onPointerDown={startScrub}
-              title="Drag handles to trim (keys I / O set start & end)"
+              title={t('editor.trimHandlesTitle')}
             >
               <div className="trim-mask">
                 <div className="trim-dim-left" style={{ left: 0, width: `${trimStartPct}%` }} />
@@ -978,7 +980,7 @@ export function EditorView({
                   e.stopPropagation();
                   dragRef.current = 'start';
                 }}
-                title="Drag to set trim start"
+                title={t('editor.dragTrimStart')}
               />
               <div
                 className="trim-handle"
@@ -987,7 +989,7 @@ export function EditorView({
                   e.stopPropagation();
                   dragRef.current = 'end';
                 }}
-                title="Drag to set trim end"
+                title={t('editor.dragTrimEnd')}
               />
 
               <div className="playhead-line" style={{ left: `${playheadPct}%` }} />
@@ -996,7 +998,7 @@ export function EditorView({
 
           {/* Audio Tracks with Waveforms, Per-Track Volume & Mute */}
           {visibleTracks.map((idx) => {
-            const meta = trackCount === 1 ? { ...TRACK_META[0], label: 'Audio', icon: Volume2 } : TRACK_META[idx];
+            const meta = trackCount === 1 ? { ...TRACK_META[0], labelKey: 'editor.trackAudio' as const, icon: Volume2 } : TRACK_META[idx];
             const Icon = meta.icon;
             const isMuted = Boolean(mutedTracks[idx]);
             const trackVol = trackVolumes[idx] ?? 1;
@@ -1008,7 +1010,7 @@ export function EditorView({
             } as React.CSSProperties;
 
             return (
-              <div className="track-row" key={meta.label}>
+              <div className="track-row" key={meta.labelKey}>
                 <div className="track-label-col audio-track-controls">
                   <div className="track-header-top">
                     <span className="track-name">
@@ -1017,14 +1019,14 @@ export function EditorView({
                         style={{ background: meta.color, color: meta.color }}
                       />
                       <Icon size={12} color={meta.color} />
-                      {meta.label}
+                      {t(meta.labelKey)}
                     </span>
                     <button
                       type="button"
                       className={`mute-toggle ${isEffectivelyMuted ? 'muted' : ''}`}
                       onClick={() => toggleTrackMute(idx)}
-                      title={isEffectivelyMuted ? `Unmute ${meta.label}` : `Mute ${meta.label}`}
-                      aria-label={isEffectivelyMuted ? `Unmute ${meta.label}` : `Mute ${meta.label}`}
+                      title={t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
+                      aria-label={t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
                     >
                       {isEffectivelyMuted ? (
                         <VolumeX size={11} />
@@ -1047,14 +1049,14 @@ export function EditorView({
                       style={sliderStyle}
                       onChange={(e) => setTrackVolume(idx, Number(e.target.value))}
                       onDoubleClick={() => setTrackVolume(idx, 1)}
-                      title={`${meta.label} volume: ${volPct}% (double-click to reset)`}
-                      aria-label={`${meta.label} volume`}
+                      title={t('editor.trackVolumeTitle', { track: t(meta.labelKey), percent: volPct })}
+                      aria-label={t('editor.trackVolume', { track: t(meta.labelKey) })}
                     />
                     <span
                       className={`track-volume-pct mono ${isEffectivelyMuted ? 'muted' : ''}`}
-                      title={isMuted ? `Muted (${volPct}%)` : `${volPct}%`}
+                      title={isMuted ? t('editor.mutedPercent', { percent: volPct }) : `${volPct}%`}
                     >
-                      {isMuted ? 'MUTE' : `${volPct}%`}
+                      {isMuted ? t('editor.mutedBadge') : `${volPct}%`}
                     </span>
                   </div>
                 </div>
@@ -1075,7 +1077,7 @@ export function EditorView({
             );
           })}
         </div>
-        <p className="timeline-help">Space to play · I / O to set trim · Arrow keys to step through frames</p>
+        <p className="timeline-help">{t('editor.timelineHelp')}</p>
       </section>
     </div>
   );

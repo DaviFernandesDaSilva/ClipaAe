@@ -119,3 +119,14 @@ test('clipping and video recording profiles save independently and support Same 
   expect(afterReset.recording?.fps).toBeUndefined();
   expect(errors).toEqual([]);
 });
+
+test('pt-BR is the interface language and can switch to English', async ({ page }) => {
+  await mockDesktop(page, { config: { language: 'pt-BR' } });
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Clips', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'Geral', exact: true }).click();
+  await page.getByLabel('Idioma', { exact: true }).selectOption('en');
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Clipping', exact: true })).toBeVisible();
+});

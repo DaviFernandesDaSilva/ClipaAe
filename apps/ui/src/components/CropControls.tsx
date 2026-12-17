@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { useT } from '../i18n';
 export interface CropRect {
   x: number;
   y: number;
@@ -20,6 +21,7 @@ export function CropOverlay({
   onChange: (crop: CropRect) => void;
   aspect: number;
 }) {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   useLayoutEffect(() => {
@@ -85,8 +87,8 @@ export function CropOverlay({
             element.addEventListener('pointercancel', stop);
           }}
         >
-          <span className="crop-box-label">Custom crop</span>
-          <span className="crop-resize" title="Drag to resize crop" />
+          <span className="crop-box-label">{t('crop.customCrop')}</span>
+          <span className="crop-resize" title={t('crop.dragResize')} />
         </div>
       </div>
     </div>
@@ -103,16 +105,17 @@ export function CropControls({
   width: number;
   height: number;
 }) {
+  const t = useT();
   return (
     <div className="custom-crop-controls">
-      <p>Drag the frame to move it. Drag its bottom-right corner to resize.</p>
+      <p>{t('crop.help')}</p>
       <div className="crop-fields">
         {(['x', 'y', 'width', 'height'] as const).map((key) => (
           <label key={key}>
-            {{ x: 'Left', y: 'Top', width: 'Width', height: 'Height' }[key]} (%)
+            {{ x: t('crop.left'), y: t('crop.top'), width: t('crop.width'), height: t('crop.height') }[key]} (%)
             <input
               type="number"
-              aria-label={`Crop ${key} percent`}
+              aria-label={t(({ x: 'crop.ariaX', y: 'crop.ariaY', width: 'crop.ariaWidth', height: 'crop.ariaHeight' } as const)[key])}
               min={key === 'width' || key === 'height' ? 5 : 0}
               max={100}
               step={1}
@@ -136,11 +139,13 @@ export function CropControls({
         ))}
       </div>
       <span>
-        Output: {Math.max(2, Math.floor((width * crop.width) / 2) * 2)} ×{' '}
-        {Math.max(2, Math.floor((height * crop.height) / 2) * 2)}
+        {t('crop.output', {
+          width: Math.max(2, Math.floor((width * crop.width) / 2) * 2),
+          height: Math.max(2, Math.floor((height * crop.height) / 2) * 2),
+        })}
       </span>
       <button className="btn-secondary" onClick={() => onChange(DEFAULT_CROP)}>
-        Reset crop
+        {t('crop.reset')}
       </button>
     </div>
   );

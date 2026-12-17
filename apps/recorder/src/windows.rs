@@ -96,29 +96,37 @@ fn badge_for_status(st: &RecorderStatus) -> TrayBadge {
     }
 }
 
-fn format_status_text(st: &RecorderStatus) -> (String, String) {
+fn format_status_text(st: &RecorderStatus, language: encore_common::Language) -> (String, String) {
+    let pt = language.is_pt_br();
     let screen_status = match st.screen_recording.state {
-        ScreenRecordingState::Starting => Some("Starting recording...".into()),
-        ScreenRecordingState::Recording => Some(format!("Recording {}", st.screen_recording.target.as_deref().unwrap_or("selected source"))),
-        ScreenRecordingState::Paused => Some("Recording paused".into()),
-        ScreenRecordingState::Saving => Some("Saving recording...".into()),
+        ScreenRecordingState::Starting => Some(if pt { "Iniciando gravação..." } else { "Starting recording..." }.into()),
+        ScreenRecordingState::Recording => Some(format!(
+            "{} {}",
+            if pt { "Gravando" } else { "Recording" },
+            st.screen_recording.target.as_deref().unwrap_or(if pt { "fonte selecionada" } else { "selected source" })
+        )),
+        ScreenRecordingState::Paused => Some(if pt { "Gravação pausada" } else { "Recording paused" }.into()),
+        ScreenRecordingState::Saving => Some(if pt { "Salvando gravação..." } else { "Saving recording..." }.into()),
         ScreenRecordingState::Idle => None,
     };
     if let Some(text) = screen_status {
         return (format!("ClipaAe - {text}"), format!("Status: {text}"));
     }
     if st.clipper_enabled == Some(false) {
-        return ("ClipaAe - Clipper off".into(), "Status: Clipper off".into());
+        let off = if pt { "Clipper desligado" } else { "Clipper off" };
+        return (format!("ClipaAe - {off}"), format!("Status: {off}"));
     }
+    let recording = if pt { "Gravando" } else { "Recording" };
+    let saving_clip = if pt { "Salvando clip..." } else { "Saving clip..." };
     let tip = match st.state {
-        RecorderState::Idle => format!("ClipaAe - Ready ({:?})", st.mode),
-        RecorderState::Recording => format!("ClipaAe - Recording {}", st.target.as_deref().unwrap_or("")),
-        RecorderState::Saving => "ClipaAe - Saving clip...".into(),
+        RecorderState::Idle => format!("ClipaAe - {} ({:?})", if pt { "Pronto" } else { "Ready" }, st.mode),
+        RecorderState::Recording => format!("ClipaAe - {recording} {}", st.target.as_deref().unwrap_or("")),
+        RecorderState::Saving => format!("ClipaAe - {saving_clip}"),
     };
     let menu = match st.state {
-        RecorderState::Idle => "Status: Ready to capture".into(),
-        RecorderState::Recording => format!("Status: Recording {}", st.target.as_deref().unwrap_or("")),
-        RecorderState::Saving => "Status: Saving clip...".into(),
+        RecorderState::Idle => format!("Status: {}", if pt { "Pronto para capturar" } else { "Ready to capture" }),
+        RecorderState::Recording => format!("Status: {recording} {}", st.target.as_deref().unwrap_or("")),
+        RecorderState::Saving => format!("Status: {saving_clip}"),
     };
     (tip, menu)
 }
@@ -294,7 +302,7 @@ pub fn main() {
     let no_tray = args.iter().any(|a| a == "--no-tray");
     let mut tray_icon = {
         let st = status.lock().unwrap();
-        tray::TrayIcon::new(hwnd, &format_status_text(&st).0, badge_for_status(&st), !no_tray)
+        tray::TrayIcon::new(hwnd, &format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st), !no_tray)
     };
 
     let hwnd_raw = hwnd.0 as isize;
@@ -347,19 +355,19 @@ pub fn main() {
             match msg.message {
                 WM_RESTORE_TRAY => {
                     let st = status.lock().unwrap();
-                    tray_icon.taskbar_created(&format_status_text(&st).0, badge_for_status(&st));
+                    tray_icon.taskbar_created(&format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st));
                 }
                 WM_TIMER if msg.wParam.0 == tray::RETRY_TIMER => {
                     let st = status.lock().unwrap();
-                    tray_icon.retry(&format_status_text(&st).0, badge_for_status(&st));
+                    tray_icon.retry(&format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st));
                 }
                 WM_TRAY_EVENT | tray::WM_TRAY_CALLBACK => {
                     let (menu_status, hk, screen_state) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st).1, st.hotkey.clone(), st.screen_recording.state)
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).1, st.hotkey.clone(), st.screen_recording.state)
                     };
                     let recording_key = cfg_shared.lock().unwrap().recording_hotkey.clone();
-                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key) {
+                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key, cfg_shared.lock().unwrap().language) {
                         let _ = PostMessageW(Some(hwnd), WM_TRAY_CMD, WPARAM(cmd), LPARAM(0));
                     }
                 }
@@ -393,34 +401,34 @@ pub fn main() {
                 WM_UPDATE_TRAY => {
                     let (tip, badge) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st).0, badge_for_status(&st))
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st))
                     };
                     tray_icon.set_state(&tip, badge);
                 }
                 WM_SAVE_OUTCOME => {
                     let outcomes: Vec<_> =
                         save_outcomes.lock().unwrap().drain(..).collect();
-                    let (notify, clip_sound) = {
+                    let (notify, clip_sound, language) = {
                         let cfg = cfg_shared.lock().unwrap();
-                        (cfg.notify_on_clip_saved, cfg.clip_sound)
+                        (cfg.notify_on_clip_saved, cfg.clip_sound, cfg.language)
                     };
                     if notify {
                         for outcome in &outcomes {
-                            let (title, body) = notify::notification_text(outcome);
+                            let (title, body) = notify::notification_text(outcome, language);
                             tray_icon.show_notification(&title, &body);
                             sound::play_save_sound(outcome.is_success(), clip_sound);
                         }
                     }
                     let (tip, badge) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st).0, badge_for_status(&st))
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st))
                     };
                     tray_icon.set_state(&tip, badge);
                 }
                 ipc::WM_IPC_SET_TRAY => {
                     let (tip, badge) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st).0, badge_for_status(&st))
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st))
                     };
                     tray_icon.set_visible(msg.wParam.0 != 0, &tip, badge);
                 }
@@ -527,7 +535,7 @@ pub fn main() {
                         }
                         let (tip, badge) = {
                             let st = status.lock().unwrap();
-                            (format_status_text(&st).0, badge_for_status(&st))
+                            (format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st))
                         };
                         tray_icon.set_state(&tip, badge);
                     } else if let Some(key) = new_recording_hotkey { let _ = manager.unregister(key); }

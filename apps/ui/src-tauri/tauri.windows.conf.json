@@ -10,7 +10,12 @@
     "windows": {
       "nsis": {
         "compression": "zlib",
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "languages": [
+          "PortugueseBR",
+          "English"
+        ],
+        "displayLanguageSelector": true
       }
     },
     "createUpdaterArtifacts": false

@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { activeLocale, translate } from './i18n';
 import type { CropRect } from './components/CropControls';
 import type {
   AudioDeviceInfo,
@@ -8,6 +9,7 @@ import type {
   ClipRecord,
   ClipSound,
   Config,
+  Language,
   MacosPermissions,
   PermissionKind,
   RecorderStatus,
@@ -161,15 +163,18 @@ export function formatBytes(bytes: number): string {
   return `${(mb / 1024).toFixed(2)} GB`;
 }
 
+const tr = (key: string, vars?: Record<string, string | number>): string =>
+  translate(activeLocale() as Language, key as Parameters<typeof translate>[1], vars);
+
 export function formatRelativeAge(unixSecs: number): string {
   const diff = Math.max(0, Math.floor(Date.now() / 1000) - unixSecs);
-  if (diff < 60) return 'just now';
-  if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+  if (diff < 60) return tr('dates.justNow');
+  if (diff < 3600) return tr('dates.minutesAgo', { count: Math.floor(diff / 60) });
+  if (diff < 86400) return tr('dates.hoursAgo', { count: Math.floor(diff / 3600) });
   const days = Math.floor(diff / 86400);
-  if (days === 1) return 'yesterday';
-  if (days < 7) return `${days}d ago`;
-  return new Date(unixSecs * 1000).toLocaleDateString(undefined, {
+  if (days === 1) return tr('dates.yesterday');
+  if (days < 7) return tr('dates.daysAgo', { count: days });
+  return new Date(unixSecs * 1000).toLocaleDateString(activeLocale(), {
     month: 'short',
     day: 'numeric',
   });
@@ -180,13 +185,13 @@ export function dateGroupLabel(unixSecs: number): string {
   const now = new Date();
   const startOf = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const daysDiff = Math.round((startOf(now) - startOf(d)) / 86_400_000);
-  if (daysDiff === 0) return 'Today';
-  if (daysDiff === 1) return 'Yesterday';
-  return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  if (daysDiff === 0) return tr('dates.today');
+  if (daysDiff === 1) return tr('dates.yesterdayGroup');
+  return d.toLocaleDateString(activeLocale(), { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 export function formatDateTime(unixSecs: number): string {
-  return new Date(unixSecs * 1000).toLocaleString(undefined, {
+  return new Date(unixSecs * 1000).toLocaleString(activeLocale(), {
     month: 'short',
     day: 'numeric',
     year: 'numeric',

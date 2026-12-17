@@ -8,21 +8,22 @@ import {
   startRecorder,
 } from '../api';
 import type { MacosPermissions, PermissionKind, PermissionState } from '../types';
+import { useT, type TranslationKey } from '../i18n';
 
 // macOS files Screen Recording and Microphone under the outer Encore app that
 // contains the recorder, but Input Monitoring under the recorder bundle itself.
 // Naming the right entry matters: switching on the other one changes nothing.
-const ITEMS: { kind: PermissionKind; label: string; detail: string; listedAs: string }[] = [
-  { kind: 'screen', label: 'Screen & System Audio Recording', detail: 'Captures the game window, plus game and chat audio.', listedAs: 'ClipaAe' },
-  { kind: 'microphone', label: 'Microphone', detail: 'Records your voice as its own track.', listedAs: 'ClipaAe' },
-  { kind: 'input_monitoring', label: 'Input Monitoring', detail: 'Lets the save shortcut work while a game is focused.', listedAs: 'ClipaAe Recorder' },
+const ITEMS: { kind: PermissionKind; labelKey: TranslationKey; detailKey: TranslationKey; listedAs: string }[] = [
+  { kind: 'screen', labelKey: 'permissions.screenLabel', detailKey: 'permissions.screenDetail', listedAs: 'ClipaAe' },
+  { kind: 'microphone', labelKey: 'permissions.micLabel', detailKey: 'permissions.micDetail', listedAs: 'ClipaAe' },
+  { kind: 'input_monitoring', labelKey: 'permissions.inputLabel', detailKey: 'permissions.inputDetail', listedAs: 'ClipaAe Recorder' },
 ];
 
-const STATE_LABEL: Record<PermissionState, string> = {
-  granted: 'Allowed',
-  denied: 'Not allowed',
-  restricted: 'Blocked by policy',
-  not_determined: 'Not allowed',
+const STATE_LABEL: Record<PermissionState, TranslationKey> = {
+  granted: 'permissions.stateAllowed',
+  denied: 'permissions.stateNotAllowed',
+  restricted: 'permissions.stateBlocked',
+  not_determined: 'permissions.stateNotAllowed',
 };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -32,6 +33,7 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
  * this panel reads and requests them through the running recorder.
  */
 export function PermissionSettings() {
+  const t = useT();
   const [permissions, setPermissions] = useState<MacosPermissions | null>(null);
   const [working, setWorking] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -81,8 +83,8 @@ export function PermissionSettings() {
   if (!permissions) {
     return (
       <section className="settings-section" aria-labelledby="permissions-heading">
-        <h3 id="permissions-heading">Permissions</h3>
-        <p className="capture-mode-help">{error ?? 'Checking permissions…'}</p>
+        <h3 id="permissions-heading">{t('settings.section.permissions')}</h3>
+        <p className="capture-mode-help">{error ?? t('permissions.checking')}</p>
       </section>
     );
   }
@@ -90,26 +92,26 @@ export function PermissionSettings() {
   return (
     <section className="settings-section permission-settings" aria-labelledby="permissions-heading">
       <div>
-        <h3 id="permissions-heading">Permissions</h3>
+        <h3 id="permissions-heading">{t('settings.section.permissions')}</h3>
         <p className="capture-mode-help">
-          In System Settings › Privacy &amp; Security, switch on the entry named under each permission.
+          {t('permissions.help')}
         </p>
       </div>
 
       {!permissions.running ? (
         <div className="permission-row">
           <div className="permission-text">
-            <span className="permission-label">The recorder is not running</span>
-            <span className="capture-mode-help">Start it to check and grant permissions.</span>
+            <span className="permission-label">{t('permissions.recorderNotRunning')}</span>
+            <span className="capture-mode-help">{t('permissions.startToCheck')}</span>
           </div>
           <button type="button" className="btn-secondary" disabled={!!working}
             onClick={() => void run('start', startRecorder)}>
-            {working === 'start' ? 'Starting…' : 'Start recorder'}
+            {working === 'start' ? t('permissions.starting') : t('permissions.startRecorder')}
           </button>
         </div>
       ) : (
         <ul className="permission-list">
-          {ITEMS.map(({ kind, label, detail, listedAs }) => {
+          {ITEMS.map(({ kind, labelKey, detailKey, listedAs }) => {
             const state = permissions[kind] ?? 'not_determined';
             const granted = state === 'granted';
             const Icon = granted ? Check : X;
@@ -119,15 +121,15 @@ export function PermissionSettings() {
                   <Icon size={14} strokeWidth={3} />
                 </span>
                 <div className="permission-text">
-                  <span className="permission-label">{label}</span>
-                  <span className="capture-mode-help">{detail}</span>
-                  {!granted && <span className="capture-mode-help">Switch on <strong>{listedAs}</strong> in System Settings.</span>}
+                  <span className="permission-label">{t(labelKey)}</span>
+                  <span className="capture-mode-help">{t(detailKey)}</span>
+                  {!granted && <span className="capture-mode-help">{t('permissions.switchOnBefore')} <strong>{listedAs}</strong> {t('permissions.switchOnAfter')}</span>}
                 </div>
-                <span className={`permission-badge ${granted ? 'granted' : 'missing'}`}>{STATE_LABEL[state]}</span>
+                <span className={`permission-badge ${granted ? 'granted' : 'missing'}`}>{t(STATE_LABEL[state])}</span>
                 {!granted && (
                   <button type="button" className="btn-primary permission-allow" disabled={!!working || state === 'restricted'}
-                    aria-label={`Allow ${label}`} onClick={() => void allow(kind)}>
-                    {working === kind ? 'Opening…' : 'Allow'}
+                    aria-label={t('permissions.allowNamed', { label: t(labelKey) })} onClick={() => void allow(kind)}>
+                    {working === kind ? t('permissions.opening') : t('permissions.allow')}
                   </button>
                 )}
               </li>
@@ -138,49 +140,47 @@ export function PermissionSettings() {
 
       {permissions.running && permissions.screen !== 'granted' && (
         <div className="permission-notice" role="status">
-          <span>macOS applies a new Screen Recording permission only to a recorder that starts afterwards. Already switched it on? Restart the recorder.</span>
+          <span>{t('permissions.screenRestartNotice')}</span>
           <button type="button" className="btn-secondary" disabled={!!working}
             onClick={() => void run('restart', restartRecorder)}>
-            {working === 'restart' ? 'Restarting…' : 'Restart recorder'}
+            {working === 'restart' ? t('permissions.restarting') : t('permissions.restartRecorder')}
           </button>
         </div>
       )}
 
       {permissions.running && permissions.independent === false && (
         <div className="permission-notice" role="status">
-          <span>This recorder was started by an older ClipaAe, so macOS may file permissions under “ClipaAe”. Restart it to keep them in one place.</span>
+          <span>{t('permissions.olderRecorderNotice')}</span>
           <button type="button" className="btn-secondary" disabled={!!working}
             onClick={() => void run('restart', restartRecorder)}>
-            {working === 'restart' ? 'Restarting…' : 'Restart recorder'}
+            {working === 'restart' ? t('permissions.restarting') : t('permissions.restartRecorder')}
           </button>
         </div>
       )}
 
       {permissions.adhoc_signature && (
         <p className="capture-mode-help permission-warning" role="note">
-          This build has an ad-hoc signature, so macOS treats every new build as a different app.
-          Developers: run <code>npm --prefix apps/ui run setup:macos-signing</code> once before building to keep permissions.
+          {t('permissions.adhocBefore')} <code>npm --prefix apps/ui run setup:macos-signing</code> {t('permissions.adhocAfter')}
         </p>
       )}
 
       <div className="permission-reset">
         <span className="capture-mode-help">
-          Permission switch missing or stuck? Reset clears every ClipaAe entry, including ones left by older builds,
-          and restarts the recorder so macOS asks again.
+          {t('permissions.resetHelp')}
         </span>
         {confirmReset ? (
           <span className="permission-reset-actions">
-            <button type="button" className="btn-ghost" disabled={!!working} onClick={() => setConfirmReset(false)}>Cancel</button>
+            <button type="button" className="btn-ghost" disabled={!!working} onClick={() => setConfirmReset(false)}>{t('common.cancel')}</button>
             <button type="button" className="btn-secondary" disabled={!!working}
               onClick={() => void run('reset', resetMacosPermissions).then(() => {
                 setConfirmReset(false);
               })}>
-              {working === 'reset' ? 'Resetting…' : 'Reset now'}
+              {working === 'reset' ? t('permissions.resetting') : t('permissions.resetNow')}
             </button>
           </span>
         ) : (
           <button type="button" className="btn-ghost" disabled={!!working} onClick={() => setConfirmReset(true)}>
-            <RotateCcw size={13} /> Reset permissions
+            <RotateCcw size={13} /> {t('permissions.resetPermissions')}
           </button>
         )}
       </div>

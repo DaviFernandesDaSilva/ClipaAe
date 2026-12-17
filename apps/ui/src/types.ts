@@ -30,12 +30,15 @@ export interface Config {
   start_with_windows: boolean;
   notify_on_clip_saved: boolean;
   clip_sound: ClipSound;
+  language: Language;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;
 }
 
 export type ClipSound = 'classic' | 'click' | 'chime' | 'bell' | 'deep' | 'none';
+
+export type Language = 'pt-BR' | 'en';
 
 export type RecorderState = 'Idle' | 'Recording' | 'Saving';
 

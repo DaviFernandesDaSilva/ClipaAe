@@ -3,8 +3,10 @@ import { Check, FolderOpen, Gamepad2, Plus, RefreshCw } from 'lucide-react';
 import { listCaptureApplications, pickGameExecutable } from '../api';
 import type { CaptureApplication } from '../types';
 import { usePlatform } from '../platform';
+import { useT } from '../i18n';
 
 export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: string) => void }) {
+  const t = useT();
   const platform = usePlatform();
   const windows = platform.os === 'windows';
   const [open, setOpen] = useState(false);
@@ -27,7 +29,7 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
     try {
       setApplications(await listCaptureApplications());
     } catch {
-      setError('Could not load running applications. Try refreshing or browse for your game.');
+      setError(t('gamepicker.loadError'));
     } finally {
       refreshing.current = false;
       setLoading(false);
@@ -36,11 +38,11 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
 
   const add = (exe: string) => {
     if (hasGame(exe)) {
-      setAddedMessage(`${exe} is already in your games.`);
+      setAddedMessage(t('gamepicker.alreadyAdded', { exe }));
       return;
     }
     onAdd(exe);
-    setAddedMessage(`${exe} added. Save settings to remember it.`);
+    setAddedMessage(t('gamepicker.added', { exe }));
   };
 
   const browse = async () => {
@@ -51,7 +53,7 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
       const exe = await pickGameExecutable();
       if (exe) add(exe);
     } catch {
-      setError('Could not select the game. Choose its application and try again.');
+      setError(t('gamepicker.selectError'));
     } finally {
       setBrowsing(false);
     }
@@ -61,7 +63,7 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
     const name = manual.trim();
     const exe = windows && !name.toLowerCase().endsWith('.exe') ? `${name}.exe` : name;
     if (!name || (windows && exe.length <= 4) || /[\\/\x00-\x1f]/.test(exe) || (windows && /[:*?"<>|]/.test(exe))) {
-      setManualError(windows ? 'Enter an executable filename, such as Game.exe.' : 'Enter the application identifier shown in the running applications list.');
+      setManualError(windows ? t('gamepicker.manualErrorWindows') : t('gamepicker.manualErrorOther'));
       return;
     }
     setManualError(null);
@@ -73,28 +75,28 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
 
   return (
     <div className="game-picker">
-      <p className="capture-mode-help">{windows ? 'Open your game and choose its window, or browse for the game’s .exe file.' : 'Open your game and choose its window, or browse for its application.'}</p>
+      <p className="capture-mode-help">{windows ? t('gamepicker.helpWindows') : t('gamepicker.helpOther')}</p>
       <div className="game-picker-actions">
         <button type="button" className="btn-secondary" aria-expanded={open} aria-controls="running-game-picker"
           onClick={() => { setOpen(!open); if (!open) void refresh(); }}>
-          <Gamepad2 size={14} /> {open ? 'Hide running applications' : 'Choose running application'}
+          <Gamepad2 size={14} /> {open ? t('gamepicker.hideApps') : t('gamepicker.chooseApp')}
         </button>
         <button type="button" className="btn-secondary" disabled={browsing} onClick={() => void browse()}>
-          <FolderOpen size={14} /> {browsing ? 'Choosing…' : windows ? 'Browse game .exe' : 'Browse application'}
+          <FolderOpen size={14} /> {browsing ? t('gamepicker.choosing') : windows ? t('gamepicker.browseExe') : t('gamepicker.browseApp')}
         </button>
       </div>
-      {open && <div id="running-game-picker" className="running-game-picker" aria-label="Running applications">
+      {open && <div id="running-game-picker" className="running-game-picker" aria-label={t('gamepicker.runningApps')}>
         <div className="field-row">
-          <input type="search" aria-label="Search running applications" placeholder="Find your game…"
+          <input type="search" aria-label={t('gamepicker.searchApps')} placeholder={t('gamepicker.searchPlaceholder')}
             value={search} onChange={(event) => setSearch(event.target.value)} />
           <button type="button" className="btn-secondary" disabled={loading} onClick={() => void refresh()}>
-            <RefreshCw size={14} /> Refresh
+            <RefreshCw size={14} /> {t('common.refresh')}
           </button>
         </div>
-        {loading ? <p className="capture-mode-help" role="status">Loading running applications…</p>
+        {loading ? <p className="capture-mode-help" role="status">{t('gamepicker.loadingApps')}</p>
           : !error && filtered.length === 0 ? <p className="capture-mode-help" role="status">
-            {applications.length === 0 ? 'No application windows found. Open your game and refresh, or browse for its application.'
-              : 'No matching applications. Try another search or browse for your game.'}
+            {applications.length === 0 ? t('gamepicker.noWindows')
+              : t('gamepicker.noMatches')}
           </p>
           : <ul className="running-games">
             {filtered.map((app) => {
@@ -102,8 +104,8 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
               return <li key={app.exe.toLowerCase()}>
                 <div><strong>{app.title}</strong><span className="mono">{app.exe}</span></div>
                 <button type="button" className="btn-secondary" disabled={added}
-                  aria-label={added ? `${app.title} already added` : `Add ${app.title}`} onClick={() => add(app.exe)}>
-                  {added ? <Check size={14} /> : <Plus size={14} />} {added ? 'Added' : 'Add'}
+                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => add(app.exe)}>
+                  {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
                 </button>
               </li>;
             })}
@@ -112,12 +114,12 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
       {error && <p className="update-error" role="alert">{error}</p>}
       <p className="capture-mode-help game-picker-feedback" role="status">{addedMessage}</p>
       <details className="manual-game-entry">
-        <summary>Enter executable name manually</summary>
+        <summary>{t('gamepicker.manualSummary')}</summary>
         <div className="field-row">
-          <input type="text" placeholder={windows ? 'Game.exe' : platform.os === 'macos' ? 'com.example.game' : 'game'} aria-label="Add game executable" value={manual}
+          <input type="text" placeholder={windows ? 'Game.exe' : platform.os === 'macos' ? 'com.example.game' : 'game'} aria-label={t('gamepicker.manualAria')} value={manual}
             onChange={(event) => setManual(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addManually(); } }} />
-          <button type="button" className="btn-secondary" onClick={addManually}><Plus size={14} /> Add Game</button>
+          <button type="button" className="btn-secondary" onClick={addManually}><Plus size={14} /> {t('gamepicker.addGame')}</button>
         </div>
         {manualError && <p className="update-error" role="alert">{manualError}</p>}
       </details>

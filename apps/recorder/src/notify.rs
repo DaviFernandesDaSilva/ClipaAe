@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use encore_common::Language;
+
 /// A clip or recording save that reached a final state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveOutcome {
@@ -32,12 +34,25 @@ pub fn noop_notifier() -> SaveNotifier {
 }
 
 /// Title and body for a system notification about a finished save.
-pub fn notification_text(outcome: &SaveOutcome) -> (String, String) {
+pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, String) {
+    let pt = language.is_pt_br();
     match outcome {
-        SaveOutcome::ClipSaved(path) => ("Clip saved".into(), file_label(path)),
-        SaveOutcome::RecordingSaved(path) => ("Recording saved".into(), file_label(path)),
-        SaveOutcome::ClipFailed(error) => ("Clip failed to save".into(), truncate(error)),
-        SaveOutcome::RecordingFailed(error) => ("Recording failed to save".into(), truncate(error)),
+        SaveOutcome::ClipSaved(path) => (
+            if pt { "Clip salvo" } else { "Clip saved" }.into(),
+            file_label(path),
+        ),
+        SaveOutcome::RecordingSaved(path) => (
+            if pt { "Gravação salva" } else { "Recording saved" }.into(),
+            file_label(path),
+        ),
+        SaveOutcome::ClipFailed(error) => (
+            if pt { "Falha ao salvar o clip" } else { "Clip failed to save" }.into(),
+            truncate(error),
+        ),
+        SaveOutcome::RecordingFailed(error) => (
+            if pt { "Falha ao salvar a gravação" } else { "Recording failed to save" }.into(),
+            truncate(error),
+        ),
     }
 }
 
@@ -67,26 +82,34 @@ mod tests {
     fn saved_outcomes_name_the_file() {
         let clip = SaveOutcome::ClipSaved(PathBuf::from("Videos").join("Encore").join("clip.mp4"));
         assert_eq!(
-            notification_text(&clip),
+            notification_text(&clip, Language::En),
             ("Clip saved".into(), "clip.mp4".into())
         );
         let recording =
             SaveOutcome::RecordingSaved(PathBuf::from("Videos").join("Encore").join("rec.mp4"));
         assert_eq!(
-            notification_text(&recording),
+            notification_text(&recording, Language::En),
             ("Recording saved".into(), "rec.mp4".into())
         );
+    }
+
+    #[test]
+    fn pt_br_titles_are_localized() {
+        let clip = SaveOutcome::ClipSaved(PathBuf::from("clip.mp4"));
+        assert_eq!(notification_text(&clip, Language::PtBr).0, "Clip salvo");
+        let failed = SaveOutcome::RecordingFailed("disco cheio".into());
+        assert_eq!(notification_text(&failed, Language::PtBr).0, "Falha ao salvar a gravação");
     }
 
     #[test]
     fn failed_outcomes_keep_the_first_error_line_bounded() {
         let failed = SaveOutcome::ClipFailed("disk full\nwhile writing segment 3".into());
         assert_eq!(
-            notification_text(&failed),
+            notification_text(&failed, Language::En),
             ("Clip failed to save".into(), "disk full".into())
         );
         let long = SaveOutcome::RecordingFailed("x".repeat(400));
-        let (_, body) = notification_text(&long);
+        let (_, body) = notification_text(&long, Language::En);
         assert_eq!(body.chars().count(), 180);
         assert!(body.ends_with('…'));
     }

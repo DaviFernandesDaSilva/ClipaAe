@@ -65,6 +65,22 @@ pub enum ClipSound {
     None,
 }
 
+/// Interface language. ClipaAe is Brazilian-first: PT-BR is the default.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Language {
+    #[default]
+    #[serde(rename = "pt-BR")]
+    PtBr,
+    #[serde(rename = "en")]
+    En,
+}
+
+impl Language {
+    pub fn is_pt_br(self) -> bool {
+        matches!(self, Language::PtBr)
+    }
+}
+
 /// Per-recording overrides applied on top of clip settings (`None` inherits the clip value).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -111,6 +127,8 @@ pub struct Config {
     pub notify_on_clip_saved: bool,
     /// Confirmation sound played when a clip or recording finishes saving.
     pub clip_sound: ClipSound,
+    /// Interface language for the library, tray and notifications.
+    pub language: Language,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -139,6 +157,7 @@ impl Default for Config {
             start_with_windows: false,
             notify_on_clip_saved: true,
             clip_sound: ClipSound::Classic,
+            language: Language::PtBr,
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -588,6 +607,11 @@ mod tests {
         let silent: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"none"}"#).unwrap();
         assert_eq!(silent.clip_sound, ClipSound::None);
+        // Legacy configs predate the language field: PT-BR is the default.
+        assert_eq!(silent.language, Language::PtBr);
+        let english: Config =
+            serde_json::from_str(r#"{"hotkey":"Alt+S","language":"en"}"#).unwrap();
+        assert_eq!(english.language, Language::En);
         let off: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
         assert!(!off.notify_on_clip_saved);
