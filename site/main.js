@@ -5,15 +5,28 @@
   const revealObserver = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (entry.isIntersecting) {
+        // Reveal when entering the viewport or already scrolled past (fast jumps).
+        if (entry.isIntersecting || entry.boundingClientRect.bottom < 0) {
           entry.target.classList.add('visible');
           revealObserver.unobserve(entry.target);
         }
       }
     },
-    { threshold: 0.12, rootMargin: '0px 0px -40px 0px' },
+    { threshold: 0, rootMargin: '0px 0px -8% 0px' },
   );
   for (const el of document.querySelectorAll('.reveal')) revealObserver.observe(el);
+
+  // Fallback: fast scroll jumps can skip IntersectionObserver thresholds.
+  const revealSweep = () => {
+    for (const el of document.querySelectorAll('.reveal:not(.visible)')) {
+      if (el.getBoundingClientRect().top < innerHeight * 0.92) {
+        el.classList.add('visible');
+        revealObserver.unobserve(el);
+      }
+    }
+  };
+  window.addEventListener('scroll', revealSweep, { passive: true });
+  revealSweep();
 
   const countObserver = new IntersectionObserver(
     (entries) => {
@@ -248,7 +261,7 @@
     };
     const restart = () => {
       clearInterval(timer);
-      if (!reduced) timer = setInterval(() => go(index + 1), 4200);
+      timer = setInterval(() => go(index + 1), 4200);
     };
     carousel.querySelector('.prev').addEventListener('click', () => go(index - 1, true));
     carousel.querySelector('.next').addEventListener('click', () => go(index + 1, true));
