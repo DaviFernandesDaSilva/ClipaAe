@@ -34,7 +34,7 @@ Ctrl+V. Sem conta, sem nuvem, sem Electron: os clips ficam no teu PC.
 1. Baixe o instalador mais recente em
    [Releases](https://github.com/DaviFernandesDaSilva/ClipaAe/releases)
    ou pelo [site](https://clipaae.vercel.app).
-2. Execute `ClipaAe_0.1.2_x64-setup.exe`. Como o instalador ainda não
+2. Execute `ClipaAe_0.1.3_x64-setup.exe`. Como o instalador ainda não
    tem assinatura digital, o Windows pode mostrar o aviso do SmartScreen
    ("O Windows protegeu seu PC") — clique em **Mais informações** →
    **Executar assim mesmo**.
@@ -154,7 +154,7 @@ npm --prefix apps/ui run build:installer
 ```
 
 O instalador NSIS sai em
-`target/release/bundle/nsis/ClipaAe_0.1.2_x64-setup.exe`.
+`target/release/bundle/nsis/ClipaAe_0.1.3_x64-setup.exe`.
 
 Para desenvolver:
 

@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "clipaae-recorder"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "encore-common",
  "encore-encode",
@@ -555,7 +555,7 @@ dependencies = [
 
 [[package]]
 name = "clipaae-ui"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "encore-clipstore",
  "encore-common",
@@ -1075,7 +1075,7 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 
 [[package]]
 name = "encore-clipstore"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "encore-common",
  "rusqlite",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "encore-common"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "dirs",
  "global-hotkey",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "encore-editor"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "encore-common",
  "windows",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "encore-encode"
-version = "0.1.2"
+version = "0.1.3"
 
 [[package]]
 name = "endi"
