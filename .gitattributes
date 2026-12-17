@@ -1,1 +1,8 @@
 /.githooks/* text eol=lf
+
+# Language stats: the OBS-based native capture engine and the macOS
+# packaging scripts came with the Encore base; they are not the app's
+# own code (Windows capture is Rust/WGC), so keep them out of the
+# GitHub language breakdown.
+native/obs/** linguist-vendored
+apps/ui/scripts/*.py linguist-vendored
