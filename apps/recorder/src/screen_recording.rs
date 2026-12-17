@@ -303,7 +303,7 @@ pub(crate) struct RecordingFile {
 }
 
 impl RecordingFile {
-    pub(crate) fn new(folder: &Path, target: CaptureTarget) -> Result<Self, Err> {
+    pub(crate) fn new(folder: &Path, target: CaptureTarget, filename_pattern: &str) -> Result<Self, Err> {
         fs::create_dir_all(folder)
             .map_err(|error| format!("Could not create the clips folder: {error}"))?;
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -311,7 +311,12 @@ impl RecordingFile {
             CaptureTarget::Monitor(_) => "Screen Recording",
             CaptureTarget::Window(_) => "Game Recording",
         };
-        let output = folder.join(format!("{label} {stamp}.mp4"));
+        let name = encore_common::format_clip_filename(
+            filename_pattern,
+            label,
+            &crate::recorder::local_filename_parts(),
+        );
+        let output = crate::recorder::unique_clip_path(folder, &name);
         let temporary = folder.join(format!(".tmp_screen_recording_{stamp}.mp4"));
         Ok(Self {
             output,

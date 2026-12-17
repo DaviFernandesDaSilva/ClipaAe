@@ -34,6 +34,7 @@ export interface Config {
   overlay_position: OverlayPosition;
   overlay_duration_secs: number;
   overlay_show_thumbnail: boolean;
+  clip_filename_pattern: string;
   language: Language;
   accent_color: string;
   start_clipper_on_launch: boolean;

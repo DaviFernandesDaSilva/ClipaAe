@@ -62,6 +62,47 @@ interface AudioProfileValues {
 
 export const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
 export const FPS_OPTIONS = [30, 45, 60, 120];
+
+export const DEFAULT_FILENAME_PATTERN = 'ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}';
+
+const FILENAME_TOKENS = [
+  { key: 'jogo', label: 'settings.filename.game' },
+  { key: 'minuto', label: 'settings.filename.minute' },
+  { key: 'hora', label: 'settings.filename.hour' },
+  { key: 'dia', label: 'settings.filename.day' },
+  { key: 'mes', label: 'settings.filename.month' },
+  { key: 'ano', label: 'settings.filename.year' },
+  { key: 'segundo', label: 'settings.filename.second' },
+] as const;
+
+/** Mirror of the recorder's file name expansion, for the settings preview. */
+export function previewClipFilename(pattern: string): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const values: Record<string, string> = {
+    jogo: 'Counter-Strike_2',
+    game: 'Counter-Strike_2',
+    ano: String(now.getFullYear()),
+    year: String(now.getFullYear()),
+    mes: pad(now.getMonth() + 1),
+    month: pad(now.getMonth() + 1),
+    dia: pad(now.getDate()),
+    day: pad(now.getDate()),
+    hora: pad(now.getHours()),
+    hour: pad(now.getHours()),
+    minuto: pad(now.getMinutes()),
+    minute: pad(now.getMinutes()),
+    segundo: pad(now.getSeconds()),
+    second: pad(now.getSeconds()),
+    app: 'ClipaAe',
+  };
+  const expanded = (pattern.trim() || DEFAULT_FILENAME_PATTERN).replace(
+    /\{([^}]*)\}/g,
+    (whole, token: string) => values[token.trim().toLowerCase()] ?? whole,
+  );
+  const cleaned = expanded.replace(/[\\/:*?"<>|]/g, '-').trim().replace(/[. ]+$/, '');
+  return `${cleaned || 'ClipaAe_clip'}.mp4`;
+}
 export const HEIGHT_OPTIONS: { label: string; value: number }[] = [
   { label: 'Native', value: 0 },
   { label: '1440p', value: 1440 },
@@ -921,6 +962,59 @@ export function SettingsModal({
                         {hotkeyError}
                       </div>
                     )}
+                  </div>
+                </section>
+
+                <section className="settings-section">
+                  <h3>{t('settings.filename.title')}</h3>
+                  <p className="settings-description">{t('settings.filename.help')}</p>
+                  <div className="field-group">
+                    <input
+                      id="clip-filename-pattern"
+                      type="text"
+                      value={draft.clip_filename_pattern}
+                      spellCheck={false}
+                      onChange={(e) =>
+                        updateDraft((d) => ({ ...d, clip_filename_pattern: e.target.value }))
+                      }
+                      aria-label={t('settings.filename.title')}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {FILENAME_TOKENS.map((token) => (
+                      <button
+                        key={token.key}
+                        type="button"
+                        className="btn-ghost"
+                        style={{ fontSize: 11, padding: '4px 8px' }}
+                        onClick={() =>
+                          updateDraft((d) => ({
+                            ...d,
+                            clip_filename_pattern: `${d.clip_filename_pattern}{${token.key}}`,
+                          }))
+                        }
+                      >
+                        {`{${token.key}}`} · {t(token.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                    {t('settings.filename.preview')}:{' '}
+                    <span className="mono">{previewClipFilename(draft.clip_filename_pattern)}</span>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        updateDraft((d) => ({
+                          ...d,
+                          clip_filename_pattern: DEFAULT_FILENAME_PATTERN,
+                        }))
+                      }
+                    >
+                      {t('settings.filename.reset')}
+                    </button>
                   </div>
                 </section>
 

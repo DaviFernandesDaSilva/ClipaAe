@@ -1,5 +1,4 @@
 //! Rate-limited WGC capture + continuous Media Foundation encoding + bounded RAM replay.
-#[cfg(test)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -8,7 +7,39 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use encore_common::ipc::{RecorderState, RecorderStatus, ScreenRecordingState};
-use encore_common::{AudioMode, Config};
+use encore_common::{AudioMode, Config, FilenameParts};
+
+/// Local date/time parts for clip file names.
+pub(crate) fn local_filename_parts() -> FilenameParts {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    FilenameParts {
+        year: t.wYear,
+        month: t.wMonth as u8,
+        day: t.wDay as u8,
+        hour: t.wHour as u8,
+        minute: t.wMinute as u8,
+        second: t.wSecond as u8,
+    }
+}
+
+/// `dir/name.mp4`, with a `_2`, `_3`… suffix when the name is taken.
+pub(crate) fn unique_clip_path(dir: &Path, name: &str) -> PathBuf {
+    let first = dir.join(format!("{name}.mp4"));
+    if !first.exists() {
+        return first;
+    }
+    for n in 2..1000 {
+        let candidate = dir.join(format!("{name}_{n}.mp4"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    dir.join(format!("{name}_{stamp}.mp4"))
+}
 use encore_encode::RingBuffer;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
@@ -341,6 +372,7 @@ struct ReplaySession {
     buffer: Arc<Mutex<RingBuffer>>,
     saver: SaveWorker,
     save: Arc<AtomicBool>,
+    game: Option<String>,
 }
 
 struct AudioInput {
@@ -656,12 +688,12 @@ fn run_session(
             let buffer = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(cfg.buffer_secs.max(1) as u64), REPLAY_MAX_BYTES)));
             let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps)
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
-            let saver = SaveWorker::new(gpu.clone(), game, status.clone(), notifier);
-            (None, Some(ReplaySession { buffer, saver, save }), CaptureWriter::Replay(writer))
+            let saver = SaveWorker::new(gpu.clone(), game.clone(), status.clone(), notifier);
+            (None, Some(ReplaySession { buffer, saver, save, game }), CaptureWriter::Replay(writer))
         }
         CapturePurpose::Screen(session) => {
             status.lock().unwrap().screen_recording.capture_method = Some("Windows Graphics Capture".into());
-            let file = RecordingFile::new(&cfg.clips_dir, target)?;
+            let file = RecordingFile::new(&cfg.clips_dir, target, &cfg.clip_filename_pattern)?;
             let writer = file.open(&gpu, init_dims, cfg.height, fps)?;
             (Some((session, file)), None, CaptureWriter::Screen(writer))
         }
@@ -929,8 +961,12 @@ fn run_session(
                 let result = (|| -> Result<(), String> {
                     if replay.saver.pending() >= 2 { return Err("Replay save queue is busy; wait for the current clips to finish".into()); }
                     let snapshot = writer.snapshot(std::time::Duration::from_secs(cfg.buffer_secs.max(1) as u64)).map_err(|e| e.to_string())?;
-                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-                    replay.saver.submit(snapshot, cfg.clips_dir.join(format!("ClipaAe_{stamp}.mp4")))
+                    let name = encore_common::format_clip_filename(
+                        &cfg.clip_filename_pattern,
+                        replay.game.as_deref().unwrap_or("Clip"),
+                        &local_filename_parts(),
+                    );
+                    replay.saver.submit(snapshot, unique_clip_path(&cfg.clips_dir, &name))
                 })();
                 if let Err(error) = result {
                     eprintln!("Replay save request: {error}");
@@ -1542,7 +1578,7 @@ mod tests {
         let tex = tex.unwrap();
 
         let root = std::env::temp_dir().join(format!("encore_scale_test_{}", std::process::id()));
-        let recording = RecordingFile::new(&root, CaptureTarget::Monitor(1)).unwrap();
+        let recording = RecordingFile::new(&root, CaptureTarget::Monitor(1), &encore_common::default_clip_filename_pattern()).unwrap();
         let w = recording.open(&gpu, in_dims, 720, fps).unwrap();
         let silence = vec![0u8; 48_000 * 4 / fps as usize];
         let tone: Vec<u8> = (0..silence.len() / 4).flat_map(|index| {

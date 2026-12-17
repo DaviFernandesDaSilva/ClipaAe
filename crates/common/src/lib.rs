@@ -65,6 +65,76 @@ fn default_overlay_duration_secs() -> u32 {
     3
 }
 
+pub fn default_clip_filename_pattern() -> String {
+    "ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}".into()
+}
+
+/// Local date/time parts used by clip file names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilenameParts {
+    pub year: u16,
+    pub month: u8,
+    pub day: u8,
+    pub hour: u8,
+    pub minute: u8,
+    pub second: u8,
+}
+
+/// Expand a clip file name template. Unknown tokens stay literal; the
+/// result is made safe for Windows file names (no `.mp4` suffix added).
+pub fn format_clip_filename(pattern: &str, game: &str, parts: &FilenameParts) -> String {
+    let pattern = if pattern.trim().is_empty() {
+        default_clip_filename_pattern()
+    } else {
+        pattern.to_string()
+    };
+    let game_token = game.split_whitespace().collect::<Vec<_>>().join("_");
+    let game_token = if game_token.is_empty() { "Clip".to_string() } else { game_token };
+    let mut out = String::with_capacity(pattern.len() + 16);
+    let mut rest = pattern.as_str();
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        match after.find('}') {
+            Some(close) => {
+                let token = after[..close].trim().to_ascii_lowercase();
+                match token.as_str() {
+                    "jogo" | "game" => out.push_str(&game_token),
+                    "ano" | "year" => out.push_str(&format!("{:04}", parts.year)),
+                    "mes" | "month" => out.push_str(&format!("{:02}", parts.month)),
+                    "dia" | "day" => out.push_str(&format!("{:02}", parts.day)),
+                    "hora" | "hour" => out.push_str(&format!("{:02}", parts.hour)),
+                    "minuto" | "minute" => out.push_str(&format!("{:02}", parts.minute)),
+                    "segundo" | "second" => out.push_str(&format!("{:02}", parts.second)),
+                    "app" => out.push_str("ClipaAe"),
+                    _ => {
+                        out.push('{');
+                        out.push_str(&after[..close]);
+                        out.push('}');
+                    }
+                }
+                rest = &after[close + 1..];
+            }
+            None => {
+                out.push_str(&rest[open..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    sanitize_filename(&out)
+}
+
+fn sanitize_filename(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || c.is_control() { '-' } else { c })
+        .collect();
+    let trimmed = cleaned.trim().trim_end_matches(['.', ' ']).to_string();
+    let capped: String = trimmed.chars().take(120).collect();
+    if capped.is_empty() { "ClipaAe_clip".into() } else { capped }
+}
+
 /// Confirmation sound played when a clip or recording finishes saving.
 /// `None` keeps the visual notification but stays silent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +238,11 @@ pub struct Config {
     /// Include the saved clip's thumbnail in the overlay notice.
     #[serde(default = "default_true")]
     pub overlay_show_thumbnail: bool,
+    /// File name template for saved clips and recordings. Tokens:
+    /// `{jogo}`, `{ano}`, `{mes}`, `{dia}`, `{hora}`, `{minuto}`,
+    /// `{segundo}`, `{app}` (English aliases accepted too).
+    #[serde(default = "default_clip_filename_pattern")]
+    pub clip_filename_pattern: String,
     /// Interface language for the library, tray and notifications.
     pub language: Language,
     /// Accent colour as `#rrggbb`; drives the UI primary colour.
@@ -210,6 +285,7 @@ impl Default for Config {
             overlay_position: OverlayPosition::TopRight,
             overlay_duration_secs: 3,
             overlay_show_thumbnail: true,
+            clip_filename_pattern: default_clip_filename_pattern(),
             language: Language::PtBr,
             accent_color: default_accent_color(),
             start_clipper_on_launch: default_start_clipper_on_launch(),
@@ -233,6 +309,14 @@ pub fn pretty_game_name(exe: &str) -> String {
         "overwatch.exe" => "Overwatch".into(),
         "rocketleague.exe" => "Rocket League".into(),
         "gta5.exe" => "GTA V".into(),
+        "marvel-win64-shipping.exe" => "Marvel Rivals".into(),
+        "fc26.exe" => "EA Sports FC 26".into(),
+        "fc27.exe" => "EA Sports FC 27".into(),
+        "rainbowsix.exe" => "Rainbow Six Siege".into(),
+        "robloxplayerbeta.exe" => "Roblox".into(),
+        "brawlhalla.exe" => "Brawlhalla".into(),
+        "le mans ultimate.exe" => "Le Mans Ultimate".into(),
+        "acs.exe" | "assettocorsa.exe" => "Assetto Corsa".into(),
         _ => exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe).to_string(),
     }
 }
@@ -746,6 +830,23 @@ mod tests {
             );
         }
         assert!(!games.iter().any(|g| g.eq_ignore_ascii_case("Overwatch.exe")));
+    }
+
+    #[test]
+    fn clip_filename_pattern_expands_tokens() {
+        let parts = FilenameParts { year: 2026, month: 12, day: 17, hour: 1, minute: 5, second: 9 };
+        assert_eq!(
+            format_clip_filename(&default_clip_filename_pattern(), "Counter-Strike 2", &parts),
+            "ClipaAe_Counter-Strike_2_05_01_17_12_2026"
+        );
+        assert_eq!(
+            format_clip_filename("{app} {game} {year}-{month}-{day}", "VALORANT", &parts),
+            "ClipaAe VALORANT 2026-12-17"
+        );
+        assert_eq!(format_clip_filename("", "GTA V", &parts), "ClipaAe_GTA_V_05_01_17_12_2026");
+        assert_eq!(format_clip_filename("a/b:c", "x", &parts), "a-b-c");
+        assert_eq!(format_clip_filename("{jogo}", "", &parts), "Clip");
+        assert_eq!(Config::default().clip_filename_pattern, default_clip_filename_pattern());
     }
 
     #[test]

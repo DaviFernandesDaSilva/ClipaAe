@@ -238,3 +238,16 @@ test('overlay notice settings save and preview', async ({ page }) => {
   expect(last.overlay_duration_secs).toBe(5);
   expect(last.overlay_enabled).toBe(true);
 });
+
+test('clip file name pattern previews and saves', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByText(/ClipaAe_Counter-Strike_2_\d{2}_\d{2}_\d{2}_\d{2}_\d{4}\.mp4/)).toBeVisible();
+  await page.getByLabel('Clip file name').fill('MeuClip_{jogo}_{dia}-{mes}');
+  await expect(page.getByText(/MeuClip_Counter-Strike_2_\d{2}-\d{2}\.mp4/)).toBeVisible();
+  await page.getByRole('button', { name: /\{segundo\}/ }).click();
+  await expect(page.getByLabel('Clip file name')).toHaveValue('MeuClip_{jogo}_{dia}-{mes}{segundo}');
+  await expect.poll(() => calls(page, 'save_config')).not.toHaveLength(0);
+  const saves = await calls(page, 'save_config');
+  expect(saves[saves.length - 1].args.cfg.clip_filename_pattern).toBe('MeuClip_{jogo}_{dia}-{mes}{segundo}');
+});
