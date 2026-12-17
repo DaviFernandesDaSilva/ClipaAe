@@ -299,6 +299,21 @@ unsafe fn push_frame(hwnd: HWND, state: &OverlayState) {
 
 fn dpi_scale() -> f32 {
     unsafe {
+        // Per-monitor DPI of the foreground window's display, so the
+        // panel keeps its size on mixed-DPI multi-monitor setups.
+        let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
+        let (mut dpi_x, mut dpi_y) = (0u32, 0u32);
+        if windows::Win32::UI::HiDpi::GetDpiForMonitor(
+            monitor,
+            windows::Win32::UI::HiDpi::MDT_EFFECTIVE_DPI,
+            &mut dpi_x,
+            &mut dpi_y,
+        )
+        .is_ok()
+            && dpi_x > 0
+        {
+            return dpi_x as f32 / 96.0;
+        }
         let dc = GetDC(None);
         let dpi = GetDeviceCaps(Some(dc), LOGPIXELSX);
         ReleaseDC(None, dc);

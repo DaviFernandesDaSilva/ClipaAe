@@ -314,7 +314,16 @@ pub fn export_vertical_9_16(
             v.push("-an".into());
         }
         v.extend(h264_encoder_args(codec));
-        v.extend(["-pix_fmt".into(), "yuv420p".into(), "-movflags".into(), "+faststart".into(), dst.to_string_lossy().into_owned()]);
+        // Keep exports colour-faithful: BT.709 limited range, matching the
+        // recorder's tagged output instead of ffmpeg's untagged defaults.
+        v.extend([
+            "-pix_fmt".into(), "yuv420p".into(),
+            "-colorspace".into(), "bt709".into(),
+            "-color_primaries".into(), "bt709".into(),
+            "-color_trc".into(), "iec61966-2-1".into(),
+            "-color_range".into(), "tv".into(),
+            "-movflags".into(), "+faststart".into(), dst.to_string_lossy().into_owned(),
+        ]);
         v
     };
 
@@ -389,6 +398,10 @@ pub fn build_montage(ffmpeg: &Path, inputs: &[PathBuf], dst: &Path) -> Result<Pa
         args.extend(h264_encoder_args(encoder));
         args.extend([
             "-c:a".into(), "aac".into(), "-b:a".into(), "192k".into(),
+            "-colorspace".into(), "bt709".into(),
+            "-color_primaries".into(), "bt709".into(),
+            "-color_trc".into(), "iec61966-2-1".into(),
+            "-color_range".into(), "tv".into(),
             "-movflags".into(), "+faststart".into(), dst.to_string_lossy().into_owned(),
         ]);
         args
