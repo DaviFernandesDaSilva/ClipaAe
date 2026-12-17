@@ -1,23 +1,31 @@
-name: UI checks
+name: CI
 
 on:
   push:
-    branches: ['dev', 'codex/**']
-    paths: ['apps/ui/**', '.github/workflows/ui-checks.yml']
+    branches: [main]
   pull_request:
-    branches: [main, dev]
-    paths: ['apps/ui/**', '.github/workflows/ui-checks.yml']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ui-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked -p encore-common -p encore-encode -p encore-clipstore -p encore-editor
+
   ui:
+    name: UI tests
     runs-on: ubuntu-latest
     defaults:
       run:
