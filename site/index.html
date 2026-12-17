@@ -33,8 +33,12 @@
     <a class="btn btn-primary btn-nav" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar</a>
   </header>
 
+  <div class="scroll-progress" aria-hidden="true"></div>
+
   <main id="topo">
     <section class="hero">
+      <canvas class="hero-canvas" aria-hidden="true"></canvas>
+      <div class="aurora" aria-hidden="true"><span></span><span></span><span></span></div>
       <p class="eyebrow hero-anim" style="--d:0s">Windows · Grátis · Feito em Rust</p>
       <h1 class="hero-anim" style="--d:.08s">Seus clips,<br /><span class="accent-grad">do seu jeito.</span></h1>
       <p class="hero-sub hero-anim" style="--d:.16s">
@@ -52,7 +56,15 @@
       </figure>
     </section>
 
+    <div class="marquee" aria-hidden="true">
+      <div class="marquee-track">
+        <span>ALT+S PRA CLIPAR</span><span>~7 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
+        <span>ALT+S PRA CLIPAR</span><span>~7 MB DE RAM</span><span>FEITO EM RUST</span><span>CODIFICAÇÃO NA GPU</span><span>AVISO NA TELA</span><span>3 FAIXAS DE ÁUDIO</span><span>CTRL+V PRO DISCORD</span><span>SEM CONTA, SEM NUVEM</span>
+      </div>
+    </div>
+
     <section class="numbers reveal" aria-labelledby="desempenho-titulo">
+      <p class="section-eyebrow">Desempenho</p>
       <h2 id="desempenho-titulo">Desempenho que não rouba teu FPS</h2>
       <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o processo que fica em segundo plano usa só ~7 MB de RAM.</p>
       <ul class="stat-row reveal">
@@ -77,6 +89,7 @@
     </section>
 
     <section class="rust reveal" aria-labelledby="rust-titulo">
+      <p class="section-eyebrow">Tecnologia</p>
       <h2 id="rust-titulo">Por que Rust?</h2>
       <div class="rust-grid">
         <article>
@@ -95,6 +108,7 @@
     </section>
 
     <section id="recursos" class="features">
+      <p class="section-eyebrow">Recursos</p>
       <h2>Feito pra clipar sem sair do jogo</h2>
 
       <article class="feature reveal">
@@ -146,21 +160,41 @@
       </article>
     </section>
 
+    <section class="gallery reveal" aria-labelledby="galeria-titulo">
+      <p class="section-eyebrow">Galeria</p>
+      <h2 id="galeria-titulo">Veja por dentro</h2>
+      <div class="carousel" id="carousel">
+        <div class="carousel-stage">
+          <figure class="carousel-slide"><img src="assets/biblioteca.png" alt="Biblioteca de replays do ClipaAe" width="1340" height="840" loading="lazy" /><figcaption>Biblioteca — teus replays organizados por jogo</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/editor.png" alt="Editor do ClipaAe com faixas de áudio" width="1340" height="840" loading="lazy" /><figcaption>Editor — corta, ajusta o áudio e compartilha no Ctrl+V</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/qualidade.png" alt="Presets de qualidade de gravação" width="1340" height="840" loading="lazy" /><figcaption>Qualidade — presets com tamanho estimado na tela</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/notificacoes.png" alt="Configurações do aviso na tela" width="1340" height="840" loading="lazy" /><figcaption>Aviso na tela — confirmação sem alt-tab</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/clips-novos.png" alt="Clips novos com selo Novo" width="1340" height="840" loading="lazy" /><figcaption>Selo Novo — sabe o que tu ainda não viu</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/onboarding.png" alt="Boas-vindas do ClipaAe" width="1340" height="840" loading="lazy" /><figcaption>Primeira abertura — pronto em segundos</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/instalador.png" alt="Instalador do ClipaAe" width="1006" height="772" loading="lazy" /><figcaption>Instalador — um minuto e tá clipando</figcaption></figure>
+        </div>
+        <button class="carousel-btn prev" type="button" aria-label="Imagem anterior">‹</button>
+        <button class="carousel-btn next" type="button" aria-label="Próxima imagem">›</button>
+        <div class="carousel-dots" role="tablist" aria-label="Escolher imagem"></div>
+      </div>
+    </section>
+
     <section id="como-funciona" class="steps reveal">
+      <p class="section-eyebrow">Passo a passo</p>
       <h2>Como funciona</h2>
       <ol class="steps-grid">
         <li>
-          <span class="step-num">1</span>
+          <span class="step-num">01</span>
           <h3>Baixa e instala</h3>
           <p>Um instalador só, sem pedir administrador. O ClipaAe já abre com o clipper ligado.</p>
         </li>
         <li>
-          <span class="step-num">2</span>
+          <span class="step-num">02</span>
           <h3>Entra no jogo</h3>
           <p>Ele detecta os jogos mais comuns automaticamente — e dá pra adicionar qualquer outro nas configurações.</p>
         </li>
         <li>
-          <span class="step-num">3</span>
+          <span class="step-num">03</span>
           <h3>Aperta Alt+S</h3>
           <p>Os últimos segundos viram clip, o aviso confirma na tela e a jogada fica guardada na biblioteca.</p>
         </li>
@@ -171,6 +205,7 @@
     </section>
 
     <section id="faq" class="faq reveal">
+      <p class="section-eyebrow">FAQ</p>
       <h2>Perguntas frequentes</h2>
       <details>
         <summary>O Windows mostrou um aviso azul ao instalar. É seguro?</summary>
