@@ -630,7 +630,7 @@ async fn sync_and_list_clips(state: State<'_, AppState>, query: ClipQuery) -> Re
 }
 
 #[tauri::command]
-async fn mark_clip_seen(state: State<'_, AppState>, id: String) -> Result<u64, String> {
+async fn mark_clip_seen(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
         store.lock().map_err(|_| "store mutex poisoned".to_string())?.set_seen(&id)
@@ -639,7 +639,7 @@ async fn mark_clip_seen(state: State<'_, AppState>, id: String) -> Result<u64, S
 }
 
 #[tauri::command]
-async fn mark_all_clips_seen(state: State<'_, AppState>) -> Result<u64, String> {
+async fn mark_all_clips_seen(state: State<'_, AppState>) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
         store.lock().map_err(|_| "store mutex poisoned".to_string())?.mark_all_seen()
@@ -648,7 +648,7 @@ async fn mark_all_clips_seen(state: State<'_, AppState>) -> Result<u64, String> 
 }
 
 #[tauri::command]
-async fn toggle_favorite(state: State<'_, AppState>, id: String, favorite: bool) -> Result<u64, String> {
+async fn toggle_favorite(state: State<'_, AppState>, id: String, favorite: bool) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
         store.lock().map_err(|_| "store mutex poisoned".to_string())?.set_favorite(&id, favorite)
@@ -663,7 +663,7 @@ async fn update_clip_details(
     title: String,
     tag: String,
     description: String,
-) -> Result<u64, String> {
+) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
         store
@@ -675,7 +675,7 @@ async fn update_clip_details(
 }
 
 #[tauri::command]
-async fn delete_clip(state: State<'_, AppState>, id: String) -> Result<u64, String> {
+async fn delete_clip(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let store = state.store.clone();
     run_blocking(move || {
         store.lock().map_err(|_| "store mutex poisoned".to_string())?.delete(&id)
