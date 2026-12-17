@@ -8,7 +8,7 @@ test('checks once on launch, never downloads without confirmation, and supports 
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
   await expect(dialog).toContainText('ClipaAe will download the update');
-  await expect(dialog).toContainText('Better capture');
+  await expect(dialog).not.toContainText('Better capture');
   await dialog.getByRole('button', { name: 'Later', exact: true }).click();
   await notice.getByRole('button', { name: 'Later', exact: true }).click();
   await expect(notice).toHaveCount(0);
