@@ -345,7 +345,7 @@ export function LibraryView({
           ) : (
             <div className="library-heading-actions">
               <button className="btn-secondary" onClick={enterSelection}>
-                <ListChecks size={16} />
+                <Trash2 size={16} />
                 {t('library.selectMode')}
               </button>
               <button className="btn-primary" onClick={enterSelection}>
