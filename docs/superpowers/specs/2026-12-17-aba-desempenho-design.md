@@ -75,19 +75,28 @@ Novo bloco de estatísticas mantido junto da sessão de captura:
   inserção/expulsão — O(1) por pacote, sem varrer o buffer.
 - `buffer_secs_held`: duração coberta pelos pacotes atuais (último timestamp
   − primeiro), em segundos com uma casa decimal.
-- `encoder_name`: nome amigável derivado do MFT escolhido na criação do
-  encoder (`apps/recorder/src/encoder.rs`): contém "NVIDIA" → NVENC,
-  "AMD"/"AMF" → AMF, "Intel"/"Quick Sync" → QSV, senão o nome cru do MFT
-  truncado; software → "Software (x264)" quando aplicável.
+- `encoder_name`: inferido do `VendorId` DXGI do adaptador (detecção que já
+  existe em `encoder_avg_bitrate`): 0x10de → "NVENC (placa NVIDIA)",
+  0x1002 → "AMF (placa AMD)", 0x8086 → "QSV (placa Intel)", outro →
+  "Hardware (placa desconhecida)". O SinkWriter escolhe o transform
+  internamente e não expõe qual foi; a inferência por placa é a decisão
+  consciente (decisão de Davi, 2026-12-17) — enumerar MFTs via `MFTEnumEx`
+  foi rejeitado por custo/risco sem ganho real. Sem adaptador de hardware,
+  "Software (Microsoft H.264)".
 - `measured_bitrate_bps`: janela móvel de 5s sobre os bytes de vídeo
   codificados que entram no buffer (contador de bytes + timestamp; cálculo na
   leitura do status).
-- `dropped_frames`: contador da sessão — incrementa quando um frame de
-  captura não vira pacote (recusa do encoder após o retry de
-  `MF_E_SAMPLEALLOCATOR_EMPTY`, ou descarte por fila cheia). Zera ao iniciar
-  uma nova sessão de captura.
+- `dropped_frames`: descartes de captura — frames que chegaram e não viraram
+  pacote (`busy_drops` + `superseded`, hoje contados só no diagnostics
+  opt-in; passam a contadores sempre-ligados). Acumula enquanto o clipper
+  estiver ligado, **inclusive através de reinícios do watchdog**; zera ao
+  desligar/ligar o clipper ou trocar de alvo de captura (decisão de Davi,
+  2026-12-17). Falha de escrita do encoder após o retry segue o caminho
+  atual (erro → watchdog), não vira "drop" contado.
 - `process_memory_bytes`: WorkingSet do próprio processo no momento do
   status (Windows; `None` fora dele).
+- `out_width`/`out_height`: dimensões de saída da captura ativa, pra UI
+  calcular o bitrate alvo exato com `target_bitrate` espelhado em TS.
 
 `RecorderStatus` ganha `perf: Option<PerfStats>` com os campos acima
 (`#[serde(default)]`). `status_snapshot()` preenche a partir dos contadores;
@@ -111,7 +120,10 @@ sem sessão ativa, `perf` é `None`.
   - **Estimativas:** clip de `buffer_secs` ≈ bitrate alvo × segundos ÷ 8;
     cópia Ctrl+V ≈ alvo escolhido (19/49/sem limite → "sem limite" mostra o
     tamanho do clip). Reagem ao rascunho das configurações (draft), não só ao
-    salvo — mudar qualidade/FPS/buffer atualiza na hora.
+    salvo — mudar qualidade/FPS/buffer atualiza na hora. O bitrate alvo usa
+    `target_bitrate` espelhado em TS: com captura ativa, largura real do
+    `PerfStats` (exato); parado, assume 16:9 a partir da altura do rascunho
+    e o número leva "~" de aproximado (decisão de Davi, 2026-12-17).
   - **Dica:** texto fixo curto ligando preset/buffer ao consumo.
 - Sem `perf` (recorder parado): linhas ao vivo somem, fica o aviso + as
   estimativas + a dica.
@@ -130,6 +142,11 @@ sem sessão ativa, `perf` é `None`.
 
 - Dados ao vivo do recorder atualizando na tela (não só estimativas).
 - Conteúdo e layout conforme o esboço aprovado em 2026-12-17 18:03 -03.
+- Encoder inferido pela placa, rotulado com a placa (2026-12-17 18:05 -03).
+- Frames descartados = descartes de captura, acumulando através de
+  reinícios do watchdog (2026-12-17 18:05 -03).
+- Estimativas: largura real ao vivo; 16:9 assumido com "~" quando parado
+  (2026-12-17 18:05 -03).
 
 ## Fica pro construtor
 
