@@ -8,7 +8,7 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { listAudioApplications, listAudioDevices, pickClipsFolder, previewClipSound, selectCaptureSource } from '../api';
+import { exportDiagnostics, listAudioApplications, listAudioDevices, pickClipsFolder, previewClipSound, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
 import type {
   ApplicationAudioOptions,
   AudioDeviceInfo,
@@ -450,6 +450,22 @@ export function SettingsModal({
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [savedFading, setSavedFading] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [diagnosticsState, setDiagnosticsState] = useState<'idle' | 'exporting'>('idle');
+  const [diagnosticsPath, setDiagnosticsPath] = useState<string | null>(null);
+  const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+
+  const onExportDiagnostics = async () => {
+    setDiagnosticsState('exporting');
+    setDiagnosticsError(null);
+    try {
+      const path = await exportDiagnostics();
+      if (path) setDiagnosticsPath(path);
+    } catch (e) {
+      setDiagnosticsError(t('settings.diagnostics.failed', { error: String(e) }));
+    } finally {
+      setDiagnosticsState('idle');
+    }
+  };
 
   const [activeTab, setActiveTab] = useState('clipping');
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -1240,9 +1256,32 @@ export function SettingsModal({
               </div>
             </section>
 
-            {platform.recording && platform.autostart && (
+            {platform.recording && (
               <section className="settings-section">
                 <h3>{t('settings.startup')}</h3>
+                <div className="toggle-row">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{t('settings.startClipper')}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      {t('settings.startClipper.help')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-btn ${draft.start_clipper_on_launch ? 'on' : ''}`}
+                    onClick={() =>
+                      updateDraft((d) => ({
+                        ...d,
+                        start_clipper_on_launch: !d.start_clipper_on_launch,
+                      }))
+                    }
+                    aria-pressed={draft.start_clipper_on_launch}
+                    aria-label={t('settings.startClipper')}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+                {platform.autostart && (
                 <div className="toggle-row">
                   <div>
                     <div style={{ fontWeight: 600 }}>
@@ -1267,6 +1306,7 @@ export function SettingsModal({
                     <span className="switch-thumb" />
                   </button>
                 </div>
+                )}
               </section>
             )}
 
@@ -1328,6 +1368,45 @@ export function SettingsModal({
                 </div>
               </section>
             )}
+
+            <section className="settings-section">
+              <h3>{t('settings.diagnostics')}</h3>
+              <div style={{ fontSize: 12, color: 'var(--ink-engraved)' }}>
+                {t('settings.diagnostics.help')}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={diagnosticsState === 'exporting'}
+                  onClick={() => void onExportDiagnostics()}
+                >
+                  {diagnosticsState === 'exporting' ? t('settings.diagnostics.exporting') : t('settings.diagnostics.export')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void revealConfigDir().catch(() => {})}
+                >
+                  {t('settings.diagnostics.openFolder')}
+                </button>
+              </div>
+              {diagnosticsPath && (
+                <div style={{ fontSize: 12, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span>{t('settings.diagnostics.done', { path: diagnosticsPath })}</span>
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    onClick={() => void revealInExplorer(diagnosticsPath).catch(() => {})}
+                  >
+                    {t('settings.diagnostics.show')}
+                  </button>
+                </div>
+              )}
+              {diagnosticsError && (
+                <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{diagnosticsError}</div>
+              )}
+            </section>
 
             {platform.os === 'macos' && platform.recording && currentTab === 'general' && <PermissionSettings />}
             <UpdateSettings updater={updater} />

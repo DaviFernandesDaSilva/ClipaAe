@@ -147,3 +147,16 @@ test('accent colour presets recolour the interface', async ({ page }) => {
     getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
   expect(restored).toBe('#c20114');
 });
+
+test('clipper autostart toggle and diagnostics export work', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  const clipperToggle = page.getByRole('button', { name: 'Start the clipper when ClipaAe opens' });
+  await expect(clipperToggle).toHaveAttribute('aria-pressed', 'true');
+  await clipperToggle.click();
+  await expect(clipperToggle).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('button', { name: 'Export diagnostic logs' }).click();
+  await expect(page.getByText(/Saved to .*clipaae-diagnostico/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible();
+});

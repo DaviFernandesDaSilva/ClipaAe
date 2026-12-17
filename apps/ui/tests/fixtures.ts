@@ -20,6 +20,7 @@ export const config: Config = {
   clip_sound: 'classic',
   language: 'en',
   accent_color: '#c20114',
+  start_clipper_on_launch: true,
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
 };
@@ -190,6 +191,11 @@ export async function mockDesktop(
                   hotkey: cfg.hotkey,
                   buffer_secs: cfg.buffer_secs,
                 };
+              return;
+            case 'export_diagnostics':
+              return 'C:\\Users\\Test\\Downloads\\clipaae-diagnostico-20261216-2330.zip';
+            case 'reveal_config_dir':
+            case 'reveal_in_explorer':
               return;
             case 'toggle_favorite':
               records = records.map((c) =>

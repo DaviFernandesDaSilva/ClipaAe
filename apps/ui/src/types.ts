@@ -32,6 +32,7 @@ export interface Config {
   clip_sound: ClipSound;
   language: Language;
   accent_color: string;
+  start_clipper_on_launch: boolean;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;

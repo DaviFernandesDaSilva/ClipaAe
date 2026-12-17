@@ -162,6 +162,7 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
         .ok_or_else(|| "Could not find the ClipaAe recorder helper".to_string())?;
     let log_path = Config::dir().join("recorder.log");
     let _ = std::fs::create_dir_all(Config::dir());
+    rotate_log(&log_path);
     let log = std::fs::OpenOptions::new().create(true).append(true).open(&log_path)
         .map_err(|e| format!("Cannot create recorder log: {e}"))?;
     #[cfg(target_os = "macos")]
@@ -196,6 +197,175 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(format!("Recorder launched but did not respond. Details: {}", log_path.display()))
+}
+
+/// Recorder arguments for a fresh launch, honoring the user's clipper preference.
+fn clipper_launch_args() -> &'static [&'static str] {
+    if Config::load().start_clipper_on_launch {
+        &[]
+    } else {
+        &["--no-clipper"]
+    }
+}
+
+/// Keep one previous generation of a log once it grows past 5 MiB.
+fn rotate_log(path: &Path) {
+    const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
+        let old = path.with_extension("old.log");
+        let _ = std::fs::rename(path, old);
+    }
+}
+
+/// Format unix seconds as `YYYY-MM-DD HH:MM:SS UTC` without a date crate.
+fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let tod = secs % 86_400;
+    // Civil-from-days (Howard Hinnant's algorithm), epoch 1970-01-01.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02}:{:02} UTC", tod / 3600, (tod % 3600) / 60, tod % 60)
+}
+
+fn now_stamp() -> String {
+    utc_stamp(SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0))
+}
+
+/// Append one line to the interface log kept next to the recorder log.
+fn log_ui(message: &str) {
+    use std::io::Write;
+    let _ = std::fs::create_dir_all(Config::dir());
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(Config::dir().join("ui.log")) {
+        let _ = writeln!(f, "[{}] {message}", now_stamp());
+    }
+}
+
+#[cfg(windows)]
+fn windows_version() -> Option<String> {
+    use windows::Win32::System::Registry::{RegCloseKey, RegOpenKeyExW, RegQueryValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ};
+    use windows::core::{HSTRING, PCWSTR};
+    unsafe {
+        let mut key = HKEY::default();
+        let subkey = HSTRING::from(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion");
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, PCWSTR(subkey.as_ptr()), None, KEY_READ, &mut key).is_err() {
+            return None;
+        }
+        let read = |name: &str| -> Option<String> {
+            let name = HSTRING::from(name);
+            let mut len = 0u32;
+            if RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, None, Some(&mut len)).is_err() {
+                return None;
+            }
+            let mut buf = vec![0u16; (len as usize).div_ceil(2)];
+            if RegQueryValueExW(key, PCWSTR(name.as_ptr()), None, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)).is_err() {
+                return None;
+            }
+            while buf.last() == Some(&0) {
+                buf.pop();
+            }
+            Some(String::from_utf16_lossy(&buf))
+        };
+        let product = read("ProductName").unwrap_or_else(|| "Windows".into());
+        let display = read("DisplayVersion").unwrap_or_default();
+        let build = read("CurrentBuildNumber").unwrap_or_default();
+        let _ = RegCloseKey(key);
+        Some(format!("{product} {display} (build {build})").trim().to_string())
+    }
+}
+
+/// Bundle logs, config and system info into a zip the user can send for support.
+#[tauri::command]
+async fn export_diagnostics() -> Result<Option<String>, String> {
+    run_blocking(|| {
+        let stamp = now_stamp().replace(['-', ':', ' '], "").replace("UTC", "");
+        let default_name = format!("clipaae-diagnostico-{}-{}.zip", &stamp[..8], &stamp[8..12]);
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Salvar diagnóstico do ClipaAe")
+            .set_file_name(&default_name)
+            .add_filter("ZIP", &["zip"])
+            .save_file()
+        else {
+            return Ok(None);
+        };
+        write_diagnostics_zip(&path)?;
+        log_ui(&format!("Diagnostics exported to {}", path.display()));
+        Ok(Some(path.to_string_lossy().into_owned()))
+    })
+    .await
+}
+
+fn write_diagnostics_zip(path: &Path) -> Result<(), String> {
+    use std::io::Write;
+    let cfg = Config::load();
+    let file = std::fs::File::create(path).map_err(|e| format!("Cannot create {}: {e}", path.display()))?;
+    let mut zip = zip::ZipWriter::new(file);
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+
+    let mut system = String::new();
+    system.push_str(&format!("ClipaAe {}
+", env!("CARGO_PKG_VERSION")));
+    system.push_str(&format!("Gerado em: {}
+", now_stamp()));
+    system.push_str(&format!("Sistema: {} {}
+", std::env::consts::OS, std::env::consts::ARCH));
+    #[cfg(windows)]
+    if let Some(v) = windows_version() {
+        system.push_str(&format!("Windows: {v}
+"));
+    }
+    system.push_str(&format!("Modo de captura: {:?}
+", cfg.mode));
+    system.push_str(&format!("FPS: {} | Altura: {} | Buffer: {}s
+", cfg.fps, cfg.height, cfg.buffer_secs));
+    system.push_str(&format!("Atalho de clip: {} | Gravação: {}
+", cfg.hotkey, cfg.recording_hotkey));
+    system.push_str(&format!("Idioma: {:?} | Clipper ao abrir: {}
+", cfg.language, cfg.start_clipper_on_launch));
+    system.push_str(&format!("Pasta de clips: {}
+", cfg.clips_dir.display()));
+    zip.start_file("sistema.txt", options).map_err(|e| e.to_string())?;
+    zip.write_all(system.as_bytes()).map_err(|e| e.to_string())?;
+
+    for name in ["config.json", "recorder.log", "recorder.old.log", "ui.log"] {
+        let p = Config::dir().join(name);
+        if let Ok(bytes) = std::fs::read(&p) {
+            zip.start_file(name, options).map_err(|e| e.to_string())?;
+            zip.write_all(&bytes).map_err(|e| e.to_string())?;
+        }
+    }
+
+    let mut listing = String::new();
+    if let Ok(entries) = std::fs::read_dir(&cfg.clips_dir) {
+        let mut rows: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| {
+                let meta = e.metadata().ok()?;
+                let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs();
+                Some(format!("{} | {} bytes | {}", e.file_name().to_string_lossy(), meta.len(), utc_stamp(modified)))
+            })
+            .collect();
+        rows.sort();
+        listing = rows.join("\n");
+    }
+    zip.start_file("clips.txt", options).map_err(|e| e.to_string())?;
+    zip.write_all(listing.as_bytes()).map_err(|e| e.to_string())?;
+
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn reveal_config_dir() -> Result<(), String> {
+    let _ = std::fs::create_dir_all(Config::dir());
+    encore_common::platform::reveal_path(&Config::dir())
 }
 
 #[tauri::command]
@@ -281,7 +451,7 @@ async fn set_screen_recording(app: AppHandle, enabled: bool) -> Result<(), Strin
         let res_dir = app.path().resource_dir().ok();
         run_blocking(move || {
             let request = if enabled {
-                launch_recorder_with_args(res_dir.as_deref(), &["--no-clipper"])?;
+                launch_recorder_with_args(res_dir.as_deref(), clipper_launch_args())?;
                 IpcRequest::StartScreenRecording
             } else {
                 IpcRequest::StopScreenRecording
@@ -860,9 +1030,25 @@ pub fn run() {
             tauri::async_runtime::spawn_blocking(move || {
                 let _startup = startup;
                 updater::resume_after_update(&handle);
+                rotate_log(&Config::dir().join("ui.log"));
+                log_ui("ClipaAe interface started");
                 #[cfg(windows)]
-                if let Err(error) = launch_recorder_with_args(handle.path().resource_dir().ok().as_deref(), &["--no-clipper"]) {
-                    eprintln!("Could not start recording shortcut service: {error}");
+                {
+                    let cfg = Config::load();
+                    match launch_recorder_with_args(handle.path().resource_dir().ok().as_deref(), clipper_launch_args()) {
+                        Ok(()) => {
+                            log_ui("Recorder ready");
+                            if cfg.start_clipper_on_launch
+                                && matches!(ipc::send_request(&IpcRequest::GetStatus), Ok(IpcResponse::Status(s)) if s.clipper_enabled == Some(false))
+                            {
+                                let _ = ipc::send_request(&IpcRequest::SetClipperEnabled(true));
+                            }
+                        }
+                        Err(error) => {
+                            eprintln!("Could not start recording shortcut service: {error}");
+                            log_ui(&format!("Recorder failed to start: {error}"));
+                        }
+                    }
                 }
                 let _ = ipc::send_request(&IpcRequest::SetTrayVisible(true));
             });
@@ -911,6 +1097,8 @@ pub fn run() {
             build_montage_cmd,
             copy_clip_to_clipboard,
             reveal_in_explorer,
+            export_diagnostics,
+            reveal_config_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ClipaAe application");

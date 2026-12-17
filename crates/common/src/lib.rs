@@ -86,6 +86,11 @@ pub fn default_accent_color() -> String {
     "#c20114".into()
 }
 
+/// The clipper starts with the app unless the user turns it off.
+pub fn default_start_clipper_on_launch() -> bool {
+    true
+}
+
 /// Per-recording overrides applied on top of clip settings (`None` inherits the clip value).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -137,6 +142,9 @@ pub struct Config {
     /// Accent colour as `#rrggbb`; drives the UI primary colour.
     #[serde(default = "default_accent_color")]
     pub accent_color: String,
+    /// Start the replay clipper as soon as the app opens.
+    #[serde(default = "default_start_clipper_on_launch")]
+    pub start_clipper_on_launch: bool,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -167,6 +175,7 @@ impl Default for Config {
             clip_sound: ClipSound::Classic,
             language: Language::PtBr,
             accent_color: default_accent_color(),
+            start_clipper_on_launch: default_start_clipper_on_launch(),
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -669,6 +678,8 @@ mod tests {
         assert_eq!(english.language, Language::En);
         // Legacy configs predate the accent colour: signature red applies.
         assert_eq!(english.accent_color, "#c20114");
+        // ...and the clipper starts with the app.
+        assert!(english.start_clipper_on_launch);
         let off: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
         assert!(!off.notify_on_clip_saved);

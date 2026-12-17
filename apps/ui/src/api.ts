@@ -139,6 +139,12 @@ export const copyClipToClipboard = (
 export const revealInExplorer = (path: string): Promise<void> =>
   invoke<void>('reveal_in_explorer', { path });
 
+export const exportDiagnostics = (): Promise<string | null> =>
+  invoke<string | null>('export_diagnostics');
+
+export const revealConfigDir = (): Promise<void> =>
+  invoke<void>('reveal_config_dir');
+
 export function formatDuration(ms: number): string {
   const total = Math.max(0, Math.round(ms / 1000));
   const m = Math.floor(total / 60);
