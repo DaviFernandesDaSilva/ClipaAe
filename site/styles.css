@@ -35,15 +35,15 @@
 }
 
 :root {
-  --onyx: #0c120c;
-  --onyx-2: #111a12;
-  --onyx-3: #182118;
-  --line: #263026;
+  --onyx: #100709;
+  --onyx-2: #180b0e;
+  --onyx-3: #221014;
+  --line: #37202a;
   --accent: #c20114;
   --accent-lit: #e81b30;
-  --text: #ecebf3;
-  --text-dim: #b9beb4;
-  --text-faint: #8a9184;
+  --text: #f3ecec;
+  --text-dim: #bda6ad;
+  --text-faint: #82666f;
   --radius: 14px;
 }
 
@@ -417,7 +417,7 @@ footer {
 }
 .aurora span:nth-child(3) {
   width: 420px; height: 420px;
-  background: radial-gradient(circle, rgba(93, 115, 126, 0.3), transparent 65%);
+  background: radial-gradient(circle, rgba(150, 60, 80, 0.28), transparent 65%);
   bottom: -160px; left: 38%;
   animation: aurora-a 20s ease-in-out infinite alternate-reverse;
 }
