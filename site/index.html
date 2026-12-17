@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ClipaAe — seus clips, do seu jeito</title>
-  <meta name="description" content="ClipaAe grava os últimos segundos do teu jogo com um atalho: aviso na tela, áudio em faixas separadas, editor com Ctrl+V e só ~7 MB de RAM. Grátis e código aberto pra Windows." />
+  <meta name="description" content="ClipaAe é o gravador de clips em Rust que usa só ~7 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem." />
   <link rel="canonical" href="https://clipaae.vercel.app/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="ClipaAe — seus clips, do seu jeito" />
@@ -35,12 +35,12 @@
 
   <main id="topo">
     <section class="hero">
-      <p class="eyebrow hero-anim" style="--d:0s">Windows · Grátis · Código aberto</p>
+      <p class="eyebrow hero-anim" style="--d:0s">Windows · Grátis · Feito em Rust</p>
       <h1 class="hero-anim" style="--d:.08s">Seus clips,<br /><span class="accent-grad">do seu jeito.</span></h1>
       <p class="hero-sub hero-anim" style="--d:.16s">
         O ClipaAe guarda os últimos segundos do teu jogo e salva com <strong>Alt+S</strong> —
-        com aviso na tela, áudio em faixas separadas e um gravador que usa só
-        <strong>~7 MB de RAM</strong>. Sem conta, sem nuvem: os clips ficam no teu PC.
+        com um gravador em Rust que usa só <strong>~7 MB de RAM</strong> e codifica na GPU,
+        deixando a CPU livre pro jogo. Leve a ponto de esquecer que tá rodando.
       </p>
       <div class="hero-actions hero-anim" style="--d:.24s">
         <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar pra Windows</a>
@@ -52,27 +52,46 @@
       </figure>
     </section>
 
-    <section class="numbers reveal" aria-labelledby="numeros-titulo">
-      <h2 id="numeros-titulo">Números honestos</h2>
-      <p class="section-sub">Tu escolhe o equilíbrio entre nitidez e tamanho. Estes são os tamanhos reais de um clip de 30 segundos em 1080p60:</p>
-      <div class="table-wrap">
+    <section class="numbers reveal" aria-labelledby="desempenho-titulo">
+      <h2 id="desempenho-titulo">Desempenho que não rouba teu FPS</h2>
+      <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o processo que fica em segundo plano usa só ~7 MB de RAM.</p>
+      <ul class="stat-row reveal">
+        <li><strong data-count="7" data-prefix="~" data-suffix=" MB">~7 MB</strong><span>de RAM no gravador em segundo plano</span></li>
+        <li><strong>GPU</strong><span>codificação por hardware, CPU livre pro jogo</span></li>
+        <li><strong data-count="512" data-suffix=" MiB">512 MiB</strong><span>teto de memória do buffer de replay</span></li>
+        <li><strong>0 Electron</strong><span>app nativo em Rust + Tauri, sem navegador embutido</span></li>
+      </ul>
+      <div class="table-wrap compare-wrap">
         <table>
           <thead>
-            <tr><th>Preset</th><th>Bitrate</th><th>Clip de 30s</th><th>Pra quem</th></tr>
+            <tr><th></th><th>ClipaAe</th><th>Gravadores em Electron</th></tr>
           </thead>
           <tbody>
-            <tr><td>Economia</td><td>12 Mbps</td><td>~45 MB</td><td>Compartilhar rápido, disco apertado</td></tr>
-            <tr class="highlight"><td>Equilibrada</td><td>20 Mbps</td><td>~75 MB</td><td>O padrão: nítido sem pesar</td></tr>
-            <tr><td>Alta</td><td>30 Mbps</td><td>~113 MB</td><td>Máxima nitidez pra editar depois</td></tr>
+            <tr><td>Runtime</td><td class="highlight-cell">Rust nativo + WebView do sistema</td><td>Um Chromium inteiro embutido no app</td></tr>
+            <tr><td>RAM em segundo plano</td><td class="highlight-cell">~7 MB no gravador</td><td>Dezenas a centenas de MB só do runtime</td></tr>
+            <tr><td>Codificação de vídeo</td><td class="highlight-cell">Encoder de hardware da GPU</td><td>Varia; muitos caem pra CPU</td></tr>
+            <tr><td>Conta e nuvem</td><td class="highlight-cell">Nenhuma: tudo fica no teu PC</td><td>Conta e upload costumam ser o padrão</td></tr>
           </tbody>
         </table>
       </div>
-      <ul class="stat-row reveal">
-        <li><strong data-count="7" data-prefix="~" data-suffix=" MB">~7 MB</strong><span>de RAM no gravador</span></li>
-        <li><strong data-count="3" data-suffix=" faixas">3 faixas</strong><span>de áudio: jogo, chat e microfone</span></li>
-        <li><strong>0 contas</strong><span>sem cadastro, sem nuvem</span></li>
-        <li><strong data-count="100" data-suffix="% grátis">100% grátis</strong><span>código aberto (GPL-3.0)</span></li>
-      </ul>
+    </section>
+
+    <section class="rust reveal" aria-labelledby="rust-titulo">
+      <h2 id="rust-titulo">Por que Rust?</h2>
+      <div class="rust-grid">
+        <article>
+          <h3>Velocidade de código nativo</h3>
+          <p>Rust compila pra código de máquina, sem máquina virtual e sem coletor de lixo pausando no meio da partida. O gravador responde na hora e consome o mínimo.</p>
+        </article>
+        <article>
+          <h3>Memória sob controle</h3>
+          <p>Sem vazamentos silenciosos: o buffer de replay tem teto fixo de 512 MiB e o processo em segundo plano fica na casa dos 7 MB. Tu sabe exatamente quanto ele usa — hoje e daqui a 3 horas de jogo.</p>
+        </article>
+        <article>
+          <h3>Tauri, não Electron</h3>
+          <p>A interface usa o WebView que o Windows já tem, em vez de carregar um navegador inteiro junto. Resultado: app leve pra abrir, leve pra rodar e leve pra ficar na bandeja.</p>
+        </article>
+      </div>
     </section>
 
     <section id="recursos" class="features">
@@ -80,13 +99,21 @@
 
       <article class="feature reveal">
         <div class="feature-text">
+          <h3>Leve a ponto de esquecer que tá rodando</h3>
+          <p>O gravador em Rust guarda os últimos segundos num buffer em memória com teto de <strong>512 MiB</strong> e codifica direto na GPU. Nada de processo pesado disputando CPU com o jogo: tu clipa a jogada sem sentir o gravador existir.</p>
+        </div>
+        <figure class="shot tilt"><img src="assets/config-clip.png" alt="Configurações de clip do ClipaAe com duração do replay, atalho Alt+S e limite de memória do buffer" width="1340" height="840" loading="lazy" /></figure>
+      </article>
+
+      <article class="feature reverse reveal">
+        <div class="feature-text">
           <h3>Alt+S e pronto — com confirmação na tela</h3>
           <p>Apertou o atalho, o clip salva e um aviso aparece por cima do jogo com a miniatura do clip e um som de confirmação. Tu sabe na hora que funcionou, sem alt-tab. O aviso nunca entra na gravação, e posição, duração e som são configuráveis.</p>
         </div>
         <figure class="shot tilt"><img src="assets/notificacoes.png" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reverse reveal">
+      <article class="feature reveal">
         <div class="feature-text">
           <h3>Biblioteca que se organiza sozinha</h3>
           <p>Clips agrupados por jogo, selo <strong>Novo</strong> nos que tu ainda não viu, busca, tags e favoritos. O nome do arquivo segue o teu padrão — <code>ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}</code> — pra achar qualquer jogada depois.</p>
@@ -94,15 +121,15 @@
         <figure class="shot tilt"><img src="assets/clips-novos.png" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reveal">
+      <article class="feature reverse reveal">
         <div class="feature-text">
           <h3>Qualidade do teu tamanho</h3>
-          <p>Presets de qualidade com o tamanho estimado na tela, resolução até Nativa e 30–120 FPS. O bitrate escala de forma inteligente com resolução e FPS, então clip em 1440p ou 120 FPS não explode de tamanho.</p>
+          <p>Presets de qualidade com o tamanho estimado na tela (Economia ~45 MB, Equilibrada ~75 MB, Alta ~113 MB por clip de 30s em 1080p60), resolução até Nativa e 30–120 FPS. O bitrate escala de forma inteligente com resolução e FPS, então clip em 1440p ou 120 FPS não explode de tamanho.</p>
         </div>
         <figure class="shot tilt"><img src="assets/qualidade.png" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reverse reveal">
+      <article class="feature reveal">
         <div class="feature-text">
           <h3>Editor e Ctrl+V direto pro Discord</h3>
           <p>Corta o pedaço que importa, ajusta o volume de cada faixa de áudio, monta highlights e clica em compartilhar: o clip vai pro teu Ctrl+V já comprimido pra compartilhar. É só colar no Discord ou no WhatsApp.</p>
@@ -110,7 +137,7 @@
         <figure class="shot tilt"><img src="assets/editor.png" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reveal">
+      <article class="feature reverse reveal">
         <div class="feature-text">
           <h3>Do teu jeito, em português</h3>
           <p>Interface em PT-BR (com inglês incluso), cor de destaque personalizável, sons de confirmação à escolha e um onboarding rápido na primeira abertura. Feito em Rust + Tauri pra ser leve de verdade.</p>

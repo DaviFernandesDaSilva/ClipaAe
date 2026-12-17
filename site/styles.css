@@ -176,6 +176,25 @@ thead th { font-family: 'Barlow Condensed', sans-serif; font-size: 1.05rem; lett
 tbody td { color: var(--text-dim); }
 tbody tr:last-child td { border-bottom: 0; }
 tbody tr.highlight td { color: var(--text); background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 600; }
+.compare-wrap { margin-top: 28px; text-align: left; }
+td.highlight-cell { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--accent) 8%, transparent); }
+
+/* Rust section */
+.rust h2 { text-align: center; }
+.rust-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  margin-top: 32px;
+}
+.rust-grid article {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--onyx-2);
+  padding: 26px 22px;
+}
+.rust-grid h3 { color: var(--accent-lit); }
+.rust-grid p { margin-bottom: 0; }
 
 .stat-row {
   list-style: none;
@@ -288,6 +307,7 @@ footer {
   .feature.reverse .shot { order: 2; }
   .stat-row { grid-template-columns: repeat(2, 1fr); }
   .steps-grid { grid-template-columns: 1fr; }
+  .rust-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 640px) {
