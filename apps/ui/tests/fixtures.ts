@@ -74,7 +74,7 @@ declare global {
 /** The bridge only exists inside the test browser. Nothing is added to app code. */
 export async function mockDesktop(
   page: Page,
-  options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; unseen?: number;
+  options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: { exe: string; title: string }[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
     audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config> } = {},
@@ -137,9 +137,9 @@ export async function mockDesktop(
             case 'install_update':
               args.onProgress.onmessage({ phase: 'preparing' });
               await new Promise((resolve) => setTimeout(resolve, 200));
-              if (options.updateInstallError) throw new Error('Could not open the download page');
+              if (options.updateInstallError) throw new Error('Update download failed');
               args.onProgress.onmessage({ phase: 'installing' });
-              return;
+              return !options.updateManualFallback;
             case 'plugin:window|set_theme':
             case 'plugin:window|set_background_color':
               return;

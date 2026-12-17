@@ -7,7 +7,7 @@ test('checks once on launch, never downloads without confirmation, and supports 
   await expect(notice).toContainText('0.5.0');
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
-  await expect(dialog).toContainText('The download opens in your browser');
+  await expect(dialog).toContainText('ClipaAe will download the update');
   await expect(dialog).toContainText('Better capture');
   await dialog.getByRole('button', { name: 'Later', exact: true }).click();
   await notice.getByRole('button', { name: 'Later', exact: true }).click();
@@ -55,13 +55,24 @@ test('offline startup leaves the library usable and manual retry can find a rele
   expect(errors).toEqual([]);
 });
 
-test('confirmation opens the browser download and unlocks the UI', async ({ page }, testInfo) => {
+test('confirmation auto-installs the signed update and keeps the UI locked while installing', async ({ page }, testInfo) => {
   const errors = await mockDesktop(page, { update: '0.5.0' });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
   await page.screenshot({ path: testInfo.outputPath('update-confirmation.png') });
-  await expect(dialog).toContainText('The download opens in your browser');
-  await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
+  await expect(dialog).toContainText('ClipaAe will download the update');
+  await dialog.getByRole('button', { name: 'Update and restart', exact: true }).click();
+  await expect(dialog).toContainText('Starting the installer');
+  await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeDisabled();
+  expect(await page.evaluate(() => window.__uiCalls.filter((c) => c.command === 'install_update').length)).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('manual fallback opens the browser download and unlocks the UI', async ({ page }) => {
+  const errors = await mockDesktop(page, { update: '0.5.0', updateManualFallback: true });
+  await page.getByRole('button', { name: 'Review update', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
+  await dialog.getByRole('button', { name: 'Update and restart', exact: true }).click();
   await expect(dialog).toContainText('Download opened in your browser');
   await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => window.__uiCalls.filter((c) => c.command === 'install_update').length)).toBe(1);
@@ -70,15 +81,15 @@ test('confirmation opens the browser download and unlocks the UI', async ({ page
   expect(errors).toEqual([]);
 });
 
-test('failed download opening unlocks the UI and allows a fresh check', async ({ page }) => {
+test('failed update unlocks the UI and allows a fresh check', async ({ page }) => {
   const errors = await mockDesktop(page, { update: '0.5.0', updateInstallError: true });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
-  await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('Could not open the download page');
+  await dialog.getByRole('button', { name: 'Update and restart', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Update download failed');
   await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeEnabled();
   await dialog.getByRole('button', { name: 'Check again', exact: true }).click();
-  await expect(dialog.getByRole('button', { name: 'Download update', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Update and restart', exact: true })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Open Overtime winner' })).toBeVisible();
