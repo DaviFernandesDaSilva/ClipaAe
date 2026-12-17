@@ -11,14 +11,29 @@ criado por [yancelic](https://github.com/yancelic). Todo o crédito da base
 dos contribuidores do Encore. Este fork mantém a licença **GPL-3.0** e o
 código aberto, como a licença pede.
 
+![Biblioteca do ClipaAe](docs/assets/biblioteca.png)
+
 ## O que o ClipaAe adiciona
 
 - **Notificação de clip salvo** — toast do Windows + som de confirmação
   quando um clip ou gravação termina de salvar (inclusive quando falha).
+- **Aviso na tela por cima do jogo** — painel discreto com a miniatura do
+  clip (que nunca entra na gravação), posição e duração configuráveis.
 - **Sons de confirmação selecionáveis** — Clássico, Clique, Sininhos, Sino,
   Grave ou nenhum, com preview nas configurações.
-- **Interface em PT-BR** (com seletor de idioma) e **cor de destaque**
-  personalizável.
+- **Selo de clip novo** — clips recém-salvos ganham um selo "Novo" e um
+  contador na biblioteca, até você abrir, clicar ou o aviso expirar.
+- **Nome de arquivo configurável** — padrão
+  `ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}`, com prévia ao vivo.
+- **Cores fiéis** — captura e exportação em BT.709 com metadados de cor
+  corretos, sem deslocamento de contraste ou saturação.
+- **Interface em PT-BR** (com seletor de idioma), **cor de destaque**
+  personalizável, boas-vindas na primeira abertura e configurações
+  organizadas por categoria.
+- **Verificação de atualizações** — o app avisa quando sai uma versão nova
+  aqui no GitHub e abre o download do instalador.
+- **Diagnóstico pra suporte** — exportação de um .zip com logs e
+  informações do sistema, e botões de feedback direto no WhatsApp.
 
 ## Instalação (Windows)
 
