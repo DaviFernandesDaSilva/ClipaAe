@@ -29,11 +29,19 @@ export function assumedWidth(height: number): number {
   return Math.round((height * 16) / 9) & ~1;
 }
 
-export function formatMB(bytes: number): string {
-  const mb = bytes / 1_000_000;
-  return `${mb >= 100 ? Math.round(mb) : mb.toFixed(1).replace(/\.0$/, '')} MB`;
+/** MiB-based, matching Task Manager and the app's published 512 MiB cap. */
+export function formatMB(bytes: number, decimalComma = false): string {
+  const mb = bytes / 1_048_576;
+  const text = mb >= 100 ? String(Math.round(mb)) : mb.toFixed(1).replace(/\.0$/, '');
+  return `${decimalComma ? text.replace('.', ',') : text} MB`;
 }
 
-export function formatMbps(bps: number): string {
-  return `${(bps / 1_000_000).toFixed(1)} Mbps`;
+export function formatMbps(bps: number, decimalComma = false): string {
+  const text = (bps / 1_000_000).toFixed(1);
+  return `${decimalComma ? text.replace('.', ',') : text} Mbps`;
+}
+
+export function formatSecs(secs: number, decimalComma = false): string {
+  const text = secs.toFixed(1);
+  return decimalComma ? text.replace('.', ',') : text;
 }

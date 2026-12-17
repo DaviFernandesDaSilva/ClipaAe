@@ -965,7 +965,11 @@ fn run_session(
                     replay.buffer.lock().unwrap().clear();
                     local_idx = 0;
                     match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1, perf.clone()) {
-                        Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
+                        Ok(writer) => {
+                            active = Some(CaptureWriter::Replay(writer));
+                            let out = encore_common::output_dimensions(active_dims.0, active_dims.1, cfg.height, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1);
+                            perf.set_session(replay.buffer.clone(), encoder::encoder_display_name_for(&gpu.device).to_string(), out.0, out.1);
+                        }
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after stall: {e}"));
                             break;
@@ -999,7 +1003,11 @@ fn run_session(
                     active_dims = cur_dims;
                     local_idx = 0;
                     match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1, perf.clone()) {
-                        Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
+                        Ok(writer) => {
+                            active = Some(CaptureWriter::Replay(writer));
+                            let out = encore_common::output_dimensions(active_dims.0, active_dims.1, cfg.height, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1);
+                            perf.set_session(replay.buffer.clone(), encoder::encoder_display_name_for(&gpu.device).to_string(), out.0, out.1);
+                        }
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after resize: {e}"));
                             break;

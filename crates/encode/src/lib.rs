@@ -78,7 +78,8 @@ pub fn encoder_display_name(vendor_id: u32) -> &'static str {
         0x10de => "NVENC (placa NVIDIA)",
         0x1002 => "AMF (placa AMD)",
         0x8086 => "QSV (placa Intel)",
-        _ => "Software (Microsoft H.264)",
+        0 => "Software (Microsoft H.264)",
+        _ => "Hardware (placa desconhecida)",
     }
 }
 
@@ -419,6 +420,7 @@ mod tests {
         assert_eq!(encoder_display_name(0x1002), "AMF (placa AMD)");
         assert_eq!(encoder_display_name(0x8086), "QSV (placa Intel)");
         assert_eq!(encoder_display_name(0), "Software (Microsoft H.264)");
+        assert_eq!(encoder_display_name(0x1234), "Hardware (placa desconhecida)");
     }
 
     #[test]

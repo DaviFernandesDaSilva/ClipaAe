@@ -163,26 +163,31 @@ unsafe extern "system" fn msg_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
+fn hotkey_cache_key(role: &str, hotkey_str: &str) -> String {
+    format!("{role}\u{1}{hotkey_str}")
+}
+
 fn try_register_hotkey(
     manager: &GlobalHotKeyManager,
     role: &str,
     hotkey_str: &str,
     failures: &mut encore_common::HotkeyFailureCache,
 ) -> Result<HotKey, String> {
-    if let Some(error) = failures.cached_error(hotkey_str) {
+    let key = hotkey_cache_key(role, hotkey_str);
+    if let Some(error) = failures.cached_error(&key) {
         return Err(error);
     }
     let hk = parse_hotkey(hotkey_str)?;
     match manager.register(hk) {
         Ok(()) => {
-            failures.record_success(hotkey_str);
+            failures.record_success(&key);
             Ok(hk)
         }
         Err(e) => {
             let error = format!(
                 "Could not register the {role} hotkey {hotkey_str}: {e}. Another app probably uses it; change the hotkey in Settings."
             );
-            failures.record_failure(hotkey_str, error.clone());
+            failures.record_failure(&key, error.clone());
             Err(error)
         }
     }
@@ -488,7 +493,7 @@ pub fn main() {
                     if enabled != clipper_enabled {
                         let error = if enabled {
                             let config = cfg_shared.lock().unwrap();
-                            hotkey_failures.forget(&config.hotkey);
+                            hotkey_failures.forget(&hotkey_cache_key("Save Clip", &config.hotkey));
                             match try_register_hotkey(&manager, "Save Clip", &config.hotkey, &mut hotkey_failures) {
                                 Ok(hotkey) => { current_hotkey = Some(hotkey); None }
                                 Err(error) => Some(error),
@@ -514,6 +519,10 @@ pub fn main() {
                     let Some(ack) = ipc::take_window_reply(&ipc_shared.control_ack, msg.lParam) else { continue };
                     let mut new_cfg = Config::load();
                     apply_cli_overrides(&mut new_cfg, &args);
+                    // An explicit save is the user asking again: forget cached
+                    // registration failures so a freed combination works.
+                    hotkey_failures.forget(&hotkey_cache_key("Save Clip", &new_cfg.hotkey));
+                    hotkey_failures.forget(&hotkey_cache_key("Start / Stop Recording", &new_cfg.recording_hotkey));
                     let changing_source = cfg_shared.lock().unwrap().mode != new_cfg.mode;
                     let recording = status.lock().unwrap().screen_recording.state != ScreenRecordingState::Idle;
                     let hotkey = if changing_source && recording {

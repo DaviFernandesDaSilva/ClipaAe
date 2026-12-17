@@ -100,11 +100,19 @@ export function App() {
   const toastShownAtRef = useRef<Map<string, number>>(new Map());
   const pushToast = useCallback((kind: ToastMessage['kind'], text: string) => {
     // Identical errors that toggle on/off in the status poll must not stack:
-    // show each distinct text at most once per 15 s window.
-    const now = Date.now();
-    const last = toastShownAtRef.current.get(text) ?? 0;
-    if (now - last < 15_000) return;
-    toastShownAtRef.current.set(text, now);
+    // show each distinct error text at most once per 15 s window. Success and
+    // info toasts (e.g. two clips saved back to back) always show.
+    if (kind === 'error') {
+      const now = Date.now();
+      const last = toastShownAtRef.current.get(text) ?? 0;
+      if (now - last < 15_000) return;
+      toastShownAtRef.current.set(text, now);
+      if (toastShownAtRef.current.size > 64) {
+        for (const [key, at] of toastShownAtRef.current) {
+          if (now - at >= 15_000) toastShownAtRef.current.delete(key);
+        }
+      }
+    }
     const id = toastSeq.current++;
     setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
     window.setTimeout(() => {

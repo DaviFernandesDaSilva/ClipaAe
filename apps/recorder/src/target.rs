@@ -153,6 +153,7 @@ pub fn supervise(
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
+        let mut last_perf_key: Option<(bool, Option<(CaptureTarget, Option<Target>)>)> = None;
         let mut preferred = None;
         let mut announced_wait = false;
         while !stop.load(Ordering::Relaxed) {
@@ -164,6 +165,7 @@ pub fn supervise(
             let enabled = status.lock().unwrap().clipper_enabled.unwrap_or(true);
             let selected = if enabled { desired(&cfg_snap, preferred) } else { None };
             preferred = selected.as_ref().and_then(|w| w.game_window);
+            let selected_key = selected.as_ref().map(|s| (s.target, s.game_window));
             // Keep the minimized game selected, but stop capture until restoration.
             // The new session starts a fresh replay history.
             let want = selected.filter(|w| !w.minimized);
@@ -172,16 +174,17 @@ pub fn supervise(
                 (None, None) => true,
                 _ => false,
             };
-            if !same {
-                // A watchdog restart (same target, session died) keeps the
-                // drop counter; toggling the clipper or changing target resets it.
-                let watchdog_restart = matches!(
-                    (&current, &want),
-                    (Some((c, g, ctl)), Some(w)) if *c == w.target && *g == w.game_window && ctl.is_finished()
-                );
-                if !watchdog_restart {
+            // Drop counter resets only when the clipper toggles or the
+            // capture target changes — not on minimize, config reload, or
+            // watchdog restarts.
+            let perf_key = (enabled, selected_key);
+            if last_perf_key.as_ref() != Some(&perf_key) {
+                if last_perf_key.is_some() {
                     perf.reset_drops();
                 }
+                last_perf_key = Some(perf_key);
+            }
+            if !same {
                 if let Some((_, _, ctl)) = current.take() {
                     let _ = ctl.stop();
                     status.lock().unwrap().audio_warnings = Default::default();

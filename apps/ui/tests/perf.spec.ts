@@ -17,8 +17,8 @@ test('performance tab shows live recorder numbers', async ({ page }) => {
   await mockDesktop(page, { perf });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Performance', exact: true }).click();
-  await expect(page.getByText(/174 MB \(app ~9 MB/)).toBeVisible();
-  await expect(page.getByText(/165 MB \/ 537 MB/)).toBeVisible();
+  await expect(page.getByText(/166 MB \(app ~8\.6 MB/)).toBeVisible();
+  await expect(page.getByText(/157 MB \/ 512 MB/)).toBeVisible();
   await expect(page.getByText(/NVENC/)).toBeVisible();
   await expect(page.getByText(/29\.8 Mbps/)).toBeVisible();
   await expect(page.getByText(/Dropped frames/)).toBeVisible();
@@ -29,8 +29,8 @@ test('without perf it shows estimates and the offline notice, no fake zeros', as
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Performance', exact: true }).click();
   await expect(page.getByText(/live numbers/i)).toBeVisible();
-  // Fixture config: 30 s buffer, balanced, 1080p60 -> 20 Mbps -> ~75 MB.
-  await expect(page.locator('#settings-panel-performance').getByText(/~75 MB/)).toBeVisible();
+  // Fixture config: 30 s buffer, balanced, 1080p60 -> 20 Mbps -> ~71.5 MiB.
+  await expect(page.locator('#settings-panel-performance').getByText(/~71\.5 MB/)).toBeVisible();
   await expect(page.getByText(/^0 MB$/)).toHaveCount(0);
 });
 
@@ -39,6 +39,6 @@ test('estimates react to the draft quality', async ({ page }) => {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('radio', { name: /Economy/ }).check();
   await page.getByRole('tab', { name: 'Performance', exact: true }).click();
-  // Economy 1080p60 = 12 Mbps -> 30 s clip ~45 MB.
-  await expect(page.locator('#settings-panel-performance').getByText(/~45 MB/)).toBeVisible();
+  // Economy 1080p60 = 12 Mbps -> 30 s clip ~42.9 MiB.
+  await expect(page.locator('#settings-panel-performance').getByText(/~42\.9 MB/)).toBeVisible();
 });

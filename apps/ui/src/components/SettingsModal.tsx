@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
-import { assumedWidth, estimateClipBytes, formatMB, formatMbps, targetBitrateBps } from '../perf';
+import { assumedWidth, estimateClipBytes, formatMB, formatMbps, formatSecs, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
 
 const FEEDBACK_WHATSAPP = '5588992597379';
@@ -1365,10 +1365,17 @@ export function SettingsModal({
               >
                 {panelHead('performance')}
                 {(() => {
+                  const comma = (draft.language ?? config.language) === 'pt-BR';
                   const quality = draft.quality ?? 'balanced';
-                  const outH = perf?.out_height || (draft.height > 0 ? draft.height : 1080);
+                  const nativeH = Math.round(window.screen.height * (window.devicePixelRatio || 1)) || 1080;
+                  const outH = perf?.out_height || (draft.height > 0 ? draft.height : nativeH);
                   const outW = perf?.out_width || assumedWidth(outH);
                   const targetBps = targetBitrateBps(outW, outH, draft.fps, quality);
+                  // The live measured-vs-target line compares against the saved
+                  // config in force, not the unsaved draft.
+                  const liveTargetBps = perf
+                    ? targetBitrateBps(perf.out_width, perf.out_height, config.fps, config.quality ?? 'balanced')
+                    : targetBps;
                   const clipBytes = estimateClipBytes(targetBps, draft.buffer_secs);
                   const ctrlvBytes = draft.share_target_mb > 0
                     ? Math.min(clipBytes, draft.share_target_mb * 1_000_000)
@@ -1386,17 +1393,17 @@ export function SettingsModal({
                             <div className="field-group">
                               <span>{t('settings.perf.recorder')}</span>
                               <strong>
-                                {perf.process_memory_bytes != null ? formatMB(perf.process_memory_bytes) : '—'}
-                                {appBytes != null && appBytes > 0
-                                  ? ` (${t('settings.perf.app')} ~${formatMB(appBytes)} + ${t('settings.perf.buffer')} ${formatMB(perf.buffer_bytes)})`
+                                {perf.process_memory_bytes != null ? formatMB(perf.process_memory_bytes, comma) : '—'}
+                                {appBytes != null
+                                  ? ` (${t('settings.perf.app')} ${appBytes > 0 ? `~${formatMB(appBytes, comma)}` : '—'} + ${t('settings.perf.buffer')} ${formatMB(perf.buffer_bytes, comma)})`
                                   : ''}
                               </strong>
                             </div>
                             <div className="field-group">
                               <span>{t('settings.perf.buffer')}</span>
                               <strong>
-                                {formatMB(perf.buffer_bytes)} / {formatMB(perf.buffer_max_bytes)}
-                                {` · ${Math.round(perf.buffer_secs_held)}s ${t('settings.perf.of')} ${draft.buffer_secs}s`}
+                                {formatMB(perf.buffer_bytes, comma)} / {formatMB(perf.buffer_max_bytes, comma)}
+                                {` · ${formatSecs(perf.buffer_secs_held, comma)}s ${t('settings.perf.of')} ${config.buffer_secs}s`}
                               </strong>
                               <div className="perf-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
                                 aria-valuenow={Math.round((perf.buffer_bytes / Math.max(1, perf.buffer_max_bytes)) * 100)}>
@@ -1407,7 +1414,7 @@ export function SettingsModal({
                               <span>{t('settings.perf.encoder')}</span>
                               <strong>
                                 {perf.encoder_name}
-                                {` · ${perf.measured_bitrate_bps != null ? formatMbps(perf.measured_bitrate_bps) : '—'} (${t('settings.perf.target')} ${formatMbps(targetBps)})`}
+                                {` · ${perf.measured_bitrate_bps != null ? formatMbps(perf.measured_bitrate_bps, comma) : '—'} (${t('settings.perf.target')} ${formatMbps(liveTargetBps, comma)})`}
                               </strong>
                             </div>
                             <div className="field-group">
@@ -1424,11 +1431,11 @@ export function SettingsModal({
                         <div className="settings-grid">
                           <div className="field-group">
                             <span>{t('settings.perf.clipEstimate')}</span>
-                            <strong>{approx}{formatMB(clipBytes)}</strong>
+                            <strong>{approx}{formatMB(clipBytes, comma)}</strong>
                           </div>
                           <div className="field-group">
                             <span>{t('settings.perf.ctrlvEstimate')}</span>
-                            <strong>{approx}{formatMB(ctrlvBytes)}</strong>
+                            <strong>{approx}{formatMB(ctrlvBytes, comma)}</strong>
                           </div>
                         </div>
                         <p className="settings-description">{t('settings.perf.tip')}</p>
