@@ -205,18 +205,46 @@ pub fn pretty_game_name(exe: &str) -> String {
 /// Games recognised out of the box; the UI can edit this list.
 pub fn default_games() -> Vec<String> {
     [
-        "VALORANT-Win64-Shipping.exe",
         "League of Legends.exe",
+        "VALORANT-Win64-Shipping.exe",
         "cs2.exe",
         "FortniteClient-Win64-Shipping.exe",
         "r5apex.exe",
-        "Overwatch.exe",
+        "Marvel-Win64-Shipping.exe",
         "RocketLeague.exe",
         "GTA5.exe",
+        "FC26.exe",
+        "FC27.exe",
+        "RainbowSix.exe",
+        "RobloxPlayerBeta.exe",
+        "Brawlhalla.exe",
+        "Le Mans Ultimate.exe",
+        "acs.exe",
+        "AssettoCorsa.exe",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// The pre-0.1.0 default list. Configs still carrying exactly this set
+/// never customized their games, so they move to the current defaults.
+const LEGACY_DEFAULT_GAMES: [&str; 8] = [
+    "VALORANT-Win64-Shipping.exe",
+    "League of Legends.exe",
+    "cs2.exe",
+    "FortniteClient-Win64-Shipping.exe",
+    "r5apex.exe",
+    "Overwatch.exe",
+    "RocketLeague.exe",
+    "GTA5.exe",
+];
+
+fn is_legacy_default_games(games: &[String]) -> bool {
+    games.len() == LEGACY_DEFAULT_GAMES.len()
+        && LEGACY_DEFAULT_GAMES.iter().all(|legacy| {
+            games.iter().any(|g| g.eq_ignore_ascii_case(legacy))
+        })
 }
 
 impl Config {
@@ -297,6 +325,10 @@ impl Config {
                 c
             }
         };
+        if is_legacy_default_games(&cfg.games) {
+            cfg.games = default_games();
+            let _ = cfg.save();
+        }
         cfg
     }
 
@@ -650,6 +682,45 @@ mod tests {
     #[test]
     fn default_games_include_valorant() {
         assert!(Config::default().games.iter().any(|g| g.eq_ignore_ascii_case("valorant-win64-shipping.exe")));
+    }
+
+    #[test]
+    fn default_games_cover_the_curated_list() {
+        let games = Config::default().games;
+        assert_eq!(games.len(), 16);
+        for expected in [
+            "League of Legends.exe",
+            "cs2.exe",
+            "FortniteClient-Win64-Shipping.exe",
+            "r5apex.exe",
+            "Marvel-Win64-Shipping.exe",
+            "RocketLeague.exe",
+            "GTA5.exe",
+            "FC26.exe",
+            "FC27.exe",
+            "RainbowSix.exe",
+            "RobloxPlayerBeta.exe",
+            "Brawlhalla.exe",
+            "Le Mans Ultimate.exe",
+            "acs.exe",
+            "AssettoCorsa.exe",
+        ] {
+            assert!(
+                games.iter().any(|g| g.eq_ignore_ascii_case(expected)),
+                "missing {expected}"
+            );
+        }
+        assert!(!games.iter().any(|g| g.eq_ignore_ascii_case("Overwatch.exe")));
+    }
+
+    #[test]
+    fn legacy_default_games_are_detected_for_migration() {
+        let legacy: Vec<String> = LEGACY_DEFAULT_GAMES.iter().map(|s| s.to_string()).collect();
+        assert!(is_legacy_default_games(&legacy));
+        let mut customized = legacy.clone();
+        customized.push("MyGame.exe".into());
+        assert!(!is_legacy_default_games(&customized));
+        assert!(!is_legacy_default_games(&default_games()));
     }
 
     #[test]
