@@ -144,6 +144,7 @@ pub async fn install_update(
     match install_signed(&app, &on_progress).await {
         Ok(()) => Ok(true),
         Err(reason) => {
+            crate::log_ui(&format!("Signed update unavailable ({reason}); opening the download page"));
             eprintln!("signed update unavailable ({reason}); opening the download page");
             let _ = on_progress.send(UpdateProgress::Preparing);
             let url = state

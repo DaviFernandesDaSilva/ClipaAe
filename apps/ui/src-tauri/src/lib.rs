@@ -276,7 +276,7 @@ fn now_stamp() -> String {
 }
 
 /// Append one line to the interface log kept next to the recorder log.
-fn log_ui(message: &str) {
+pub(crate) fn log_ui(message: &str) {
     use std::io::Write;
     let _ = std::fs::create_dir_all(Config::dir());
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(Config::dir().join("ui.log")) {

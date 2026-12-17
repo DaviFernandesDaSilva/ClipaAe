@@ -64,7 +64,6 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
         </button>
       </div>
       <div className="modal-body update-body">
-        {updater.update.notes && <div className="update-notes">{updater.update.notes}</div>}
         <p>{t('updates.willRestart')}</p>
         <div aria-live="polite">
           {updater.phase === 'downloading' && <p>{updater.progress.total
