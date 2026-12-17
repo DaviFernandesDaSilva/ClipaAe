@@ -443,7 +443,7 @@ footer {
   display: flex;
   gap: 48px;
   width: max-content;
-  animation: marquee 26s linear infinite;
+  animation: marquee 30s linear infinite;
 }
 .marquee:hover .marquee-track { animation-play-state: paused; }
 .marquee-track span {
@@ -731,7 +731,6 @@ html.js .reveal.visible .stat-row li:nth-child(4) { transition-delay: 0.3s; }
   .shot-hero::before { animation: none; }
   .aurora span { animation: none; }
   .hero-logo img, .hero-logo span, .hero-logo em { animation: none; }
-  .marquee-track { animation: none; }
   .scroll-cue span::after { animation: none; }
   .shot img { transform: none; }
   html.js .feature .feature-text,
