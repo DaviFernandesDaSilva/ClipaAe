@@ -965,58 +965,6 @@ export function SettingsModal({
                   </div>
                 </section>
 
-                <section className="settings-section">
-                  <h3>{t('settings.filename.title')}</h3>
-                  <p className="settings-description">{t('settings.filename.help')}</p>
-                  <div className="field-group">
-                    <input
-                      id="clip-filename-pattern"
-                      type="text"
-                      value={draft.clip_filename_pattern}
-                      spellCheck={false}
-                      onChange={(e) =>
-                        updateDraft((d) => ({ ...d, clip_filename_pattern: e.target.value }))
-                      }
-                      aria-label={t('settings.filename.title')}
-                    />
-                  </div>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {FILENAME_TOKENS.map((token) => (
-                      <button
-                        key={token.key}
-                        type="button"
-                        className="btn-ghost"
-                        style={{ fontSize: 11, padding: '4px 8px' }}
-                        onClick={() =>
-                          updateDraft((d) => ({
-                            ...d,
-                            clip_filename_pattern: `${d.clip_filename_pattern}{${token.key}}`,
-                          }))
-                        }
-                      >
-                        {`{${token.key}}`} · {t(token.label)}
-                      </button>
-                    ))}
-                  </div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
-                    {t('settings.filename.preview')}:{' '}
-                    <span className="mono">{previewClipFilename(draft.clip_filename_pattern)}</span>
-                  </div>
-                  <div>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      onClick={() =>
-                        updateDraft((d) => ({
-                          ...d,
-                          clip_filename_pattern: DEFAULT_FILENAME_PATTERN,
-                        }))
-                      }
-                    >
-                      {t('settings.filename.reset')}
-                    </button>
-                  </div>
-                </section>
 
                 <section className="settings-section">
                   <h3>{t('settings.video.title')}</h3>
@@ -1070,6 +1018,59 @@ export function SettingsModal({
                     flushImmediate(nextDraft);
                   }}
                 />
+
+                <section className="settings-section">
+                  <h3>{t('settings.filename.title')}</h3>
+                  <p className="settings-description">{t('settings.filename.help')}</p>
+                  <div className="field-group">
+                    <input
+                      id="clip-filename-pattern"
+                      type="text"
+                      value={draft.clip_filename_pattern}
+                      spellCheck={false}
+                      onChange={(e) =>
+                        updateDraft((d) => ({ ...d, clip_filename_pattern: e.target.value }))
+                      }
+                      aria-label={t('settings.filename.title')}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {FILENAME_TOKENS.map((token) => (
+                      <button
+                        key={token.key}
+                        type="button"
+                        className="btn-ghost"
+                        style={{ fontSize: 11, padding: '4px 8px' }}
+                        onClick={() =>
+                          updateDraft((d) => ({
+                            ...d,
+                            clip_filename_pattern: `${d.clip_filename_pattern}{${token.key}}`,
+                          }))
+                        }
+                      >
+                        {`{${token.key}}`} · {t(token.label)}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                    {t('settings.filename.preview')}:{' '}
+                    <span className="mono">{previewClipFilename(draft.clip_filename_pattern)}</span>
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        updateDraft((d) => ({
+                          ...d,
+                          clip_filename_pattern: DEFAULT_FILENAME_PATTERN,
+                        }))
+                      }
+                    >
+                      {t('settings.filename.reset')}
+                    </button>
+                  </div>
+                </section>
               </div>
 
               <div
