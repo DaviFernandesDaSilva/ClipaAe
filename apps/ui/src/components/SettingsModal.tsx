@@ -1,11 +1,18 @@
 import { usePlatform } from '../platform';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
+  Bell,
   FolderOpen,
+  Gamepad2,
   Keyboard,
+  LifeBuoy,
   Monitor,
   Moon,
+  Palette,
+  Rocket,
+  Scissors,
   Sun,
+  Video,
   X,
 } from 'lucide-react';
 import { exportDiagnostics, listAudioApplications, listAudioDevices, pickClipsFolder, previewClipSound, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
@@ -469,17 +476,41 @@ export function SettingsModal({
 
   const [activeTab, setActiveTab] = useState('clipping');
   const bodyRef = useRef<HTMLDivElement>(null);
-  const tabs = platform.recording
-    ? [
-        { id: 'clipping', label: t('settings.tab.clipping') },
-        { id: 'recording', label: t('settings.tab.recording') },
-        { id: 'general', label: t('settings.tab.general') },
-      ]
-    : [
-        { id: 'library', label: t('settings.tab.library') },
-        { id: 'general', label: t('settings.tab.general') },
-      ];
-  const currentTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : tabs[0].id;
+  const categories = [
+    ...(platform.recording
+      ? [
+          { id: 'clipping', label: t('settings.cat.clipping'), icon: Scissors },
+          { id: 'recording', label: t('settings.cat.recording'), icon: Video },
+          { id: 'capture', label: t('settings.cat.capture'), icon: Gamepad2 },
+        ]
+      : []),
+    { id: 'library', label: t('settings.cat.library'), icon: FolderOpen },
+    { id: 'appearance', label: t('settings.cat.appearance'), icon: Palette },
+    ...(platform.clip_notifications
+      ? [{ id: 'notifications', label: t('settings.cat.notifications'), icon: Bell }]
+      : []),
+    ...(platform.recording
+      ? [{ id: 'startup', label: t('settings.cat.startup'), icon: Rocket }]
+      : []),
+    { id: 'support', label: t('settings.cat.support'), icon: LifeBuoy },
+  ];
+  const currentTab = categories.some((cat) => cat.id === activeTab) ? activeTab : categories[0].id;
+  const panelHeads = {
+    clipping: { label: 'settings.cat.clipping', desc: 'settings.cat.clipping.desc' },
+    recording: { label: 'settings.cat.recording', desc: 'settings.cat.recording.desc' },
+    capture: { label: 'settings.cat.capture', desc: 'settings.cat.capture.desc' },
+    library: { label: 'settings.cat.library', desc: 'settings.cat.library.desc' },
+    appearance: { label: 'settings.cat.appearance', desc: 'settings.cat.appearance.desc' },
+    notifications: { label: 'settings.cat.notifications', desc: 'settings.cat.notifications.desc' },
+    startup: { label: 'settings.cat.startup', desc: 'settings.cat.startup.desc' },
+    support: { label: 'settings.cat.support', desc: 'settings.cat.support.desc' },
+  } as const;
+  const panelHead = (id: keyof typeof panelHeads) => (
+    <div className="settings-panel-head">
+      <h3>{t(panelHeads[id].label)}</h3>
+      <p>{t(panelHeads[id].desc)}</p>
+    </div>
+  );
 
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
   const [applications, setApplications] = useState<ApplicationAudioOptions | null>(null);
@@ -775,30 +806,37 @@ export function SettingsModal({
         </div>
       </div>
 
-      <div className="settings-tabs" role="tablist" aria-label={t('settings.categories')}>
-        {tabs.map((tab, index) => (
+      <div className="settings-layout">
+      <div className="settings-nav" role="tablist" aria-orientation="vertical" aria-label={t('settings.categories')}>
+        {categories.map((cat, index) => {
+          const Icon = cat.icon;
+          return (
           <button
-            key={tab.id}
+            key={cat.id}
             type="button"
             role="tab"
-            id={`settings-tab-${tab.id}`}
-            aria-selected={currentTab === tab.id}
-            aria-controls={`settings-panel-${tab.id}`}
-            tabIndex={currentTab === tab.id ? 0 : -1}
-            onClick={() => changeTab(tab.id)}
+            className={`nav-item ${currentTab === cat.id ? 'active' : ''}`}
+            id={`settings-tab-${cat.id}`}
+            aria-selected={currentTab === cat.id}
+            aria-controls={`settings-panel-${cat.id}`}
+            tabIndex={currentTab === cat.id ? 0 : -1}
+            onClick={() => changeTab(cat.id)}
             onKeyDown={(event) => {
-              const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              const offset = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1
+                : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
               if (!offset && event.key !== 'Home' && event.key !== 'End') return;
               event.preventDefault();
-              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-                : (index + offset + tabs.length) % tabs.length;
-              changeTab(tabs[next].id);
-              document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? categories.length - 1
+                : (index + offset + categories.length) % categories.length;
+              changeTab(categories[next].id);
+              document.getElementById(`settings-tab-${categories[next].id}`)?.focus();
             }}
           >
-            {tab.label}
+            <Icon size={16} aria-hidden="true" />
+            <span>{cat.label}</span>
           </button>
-        ))}
+          );
+        })}
       </div>
 
       <div className="modal-body settings-body" ref={bodyRef}>
@@ -813,6 +851,7 @@ export function SettingsModal({
                 hidden={currentTab !== 'clipping'}
                 tabIndex={0}
               >
+                {panelHead('clipping')}
                 <section className="settings-section">
                   <h3>{t('settings.replay.title')}</h3>
                   <p className="settings-description">{t('settings.replay.help')}</p>
@@ -933,6 +972,7 @@ export function SettingsModal({
                 hidden={currentTab !== 'recording'}
                 tabIndex={0}
               >
+                {panelHead('recording')}
                 {platform.os === 'windows' && (
                   <section className="settings-section">
                     <h3>{t('settings.recordingShortcut')}</h3>
@@ -1069,30 +1109,17 @@ export function SettingsModal({
                 />
               </div>
             </>
-          ) : (
-            <div
-              id="settings-panel-library"
-              className="settings-panel"
-              role="tabpanel"
-              aria-labelledby="settings-tab-library"
-              hidden={currentTab !== 'library'}
-              tabIndex={0}
-            >
-              <p className="capture-mode-help" role="status">
-                {t('settings.libraryPreview')}
-              </p>
-              {clipsFolderSection}
-            </div>
-          )}
+          ) : null}
 
           <div
-            id="settings-panel-general"
+            id="settings-panel-capture"
             className="settings-panel"
             role="tabpanel"
-            aria-labelledby="settings-tab-general"
-            hidden={currentTab !== 'general'}
+            aria-labelledby="settings-tab-capture"
+            hidden={currentTab !== 'capture'}
             tabIndex={0}
           >
+            {panelHead('capture')}
             {platform.recording && (
               <>
                 <section className="settings-section">
@@ -1132,8 +1159,6 @@ export function SettingsModal({
                   {captureError && <p className="audio-routing-note" role="alert">{captureError}</p>}
                 </section>
 
-                {clipsFolderSection}
-
                 {!platform.portal_capture && (
                   <section className="settings-section">
                     <h3>{t('settings.games.title', { count: draft.games.length })}</h3>
@@ -1168,9 +1193,35 @@ export function SettingsModal({
                 )}
               </>
             )}
+          </div>
 
+          <div
+            id="settings-panel-library"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-library"
+            hidden={currentTab !== 'library'}
+            tabIndex={0}
+          >
+            {panelHead('library')}
+            {!platform.recording && (
+              <p className="capture-mode-help" role="status">
+                {t('settings.libraryPreview')}
+              </p>
+            )}
+            {clipsFolderSection}
+          </div>
+
+          <div
+            id="settings-panel-appearance"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-appearance"
+            hidden={currentTab !== 'appearance'}
+            tabIndex={0}
+          >
+            {panelHead('appearance')}
             <section className="settings-section appearance-section">
-              <h3>{t('settings.section.appearance')}</h3>
               <fieldset className="theme-picker">
                 <legend>{t('settings.theme')}</legend>
                 <div className="theme-options">
@@ -1255,10 +1306,19 @@ export function SettingsModal({
                 </div>
               </div>
             </section>
+          </div>
 
+          <div
+            id="settings-panel-startup"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-startup"
+            hidden={currentTab !== 'startup'}
+            tabIndex={0}
+          >
+            {panelHead('startup')}
             {platform.recording && (
               <section className="settings-section">
-                <h3>{t('settings.startup')}</h3>
                 <div className="toggle-row">
                   <div>
                     <div style={{ fontWeight: 600 }}>{t('settings.startClipper')}</div>
@@ -1309,10 +1369,19 @@ export function SettingsModal({
                 )}
               </section>
             )}
+          </div>
 
+          <div
+            id="settings-panel-notifications"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-notifications"
+            hidden={currentTab !== 'notifications'}
+            tabIndex={0}
+          >
+            {panelHead('notifications')}
             {platform.clip_notifications && (
               <section className="settings-section">
-                <h3>{t('settings.section.notifications')}</h3>
                 <div className="toggle-row">
                   <div>
                     <div style={{ fontWeight: 600 }}>{t('settings.notify')}</div>
@@ -1368,7 +1437,17 @@ export function SettingsModal({
                 </div>
               </section>
             )}
+          </div>
 
+          <div
+            id="settings-panel-support"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-support"
+            hidden={currentTab !== 'support'}
+            tabIndex={0}
+          >
+            {panelHead('support')}
             <section className="settings-section">
               <h3>{t('settings.diagnostics')}</h3>
               <div style={{ fontSize: 12, color: 'var(--ink-engraved)' }}>
@@ -1408,10 +1487,11 @@ export function SettingsModal({
               )}
             </section>
 
-            {platform.os === 'macos' && platform.recording && currentTab === 'general' && <PermissionSettings />}
+            {platform.os === 'macos' && platform.recording && currentTab === 'support' && <PermissionSettings />}
             <UpdateSettings updater={updater} />
           </div>
         </fieldset>
+      </div>
       </div>
 
       <div className="modal-footer">

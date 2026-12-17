@@ -45,11 +45,12 @@ test('native macOS settings preserve application identifiers and Command shortcu
   const clipPanel = page.locator('#settings-panel-clipping');
   await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
   await clipPanel.getByLabel('Chat application', { exact: true }).fill('com.hnc.Discord');
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await page.getByRole('button', { name: 'Choose running application', exact: true }).click();
   await page.getByRole('button', { name: 'Add My Mac Game', exact: true }).click();
+  await page.getByRole('tab', { name: 'Startup', exact: true }).click();
   await expect(page.getByLabel('Start recorder at login', { exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: 'Clipping', exact: true }).click();
+  await page.getByRole('tab', { name: 'Clip', exact: true }).click();
   await page.getByLabel('Save shortcut', { exact: true }).click();
   await page.keyboard.press('Meta+Shift+S');
   await expect(page.getByLabel('Save shortcut', { exact: true })).toContainText('Shift+Super+S');
@@ -71,7 +72,7 @@ test('Wayland uses the system window picker and explicit application audio', asy
   await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
   await clipPanel.getByLabel('Game audio application', { exact: true }).fill('game');
   await clipPanel.getByLabel('Chat application', { exact: true }).fill('Discord');
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Active window', exact: true })).toBeDisabled();
   await page.getByRole('button', { name: 'Choose recording window…', exact: true }).click();
   await expect.poll(() => calls(page, 'select_capture_source')).toHaveLength(1);
@@ -88,7 +89,7 @@ test('macOS settings manage every recorder permission in one place', async ({ pa
   const errors = await mockDesktop(page, { platform: 'macos', nativeRecording: true,
     permissions: { screen: 'not_determined', microphone: 'not_determined', input_monitoring: 'denied', adhoc_signature: true } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
   const section = page.getByRole('region', { name: 'Permissions', exact: true });
   await expect(section).toContainText('Encore Recorder');
   await expect(section).toContainText('ad-hoc signature');

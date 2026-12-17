@@ -1706,28 +1706,42 @@ kbd {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-.settings-tabs {
+.modal-card:has(.settings-layout) {
+  width: 900px;
+}
+.settings-layout {
   display: flex;
-  gap: 22px;
-  padding: 0 26px;
-  border-bottom: 1px solid var(--line);
+  flex: 1;
+  min-height: 0;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 200px;
   flex-shrink: 0;
+  padding: 16px 10px;
+  border-right: 1px solid var(--line);
+  overflow-y: auto;
 }
-.settings-tabs [role='tab'] {
-  min-height: 46px;
-  padding: 10px 2px;
+.settings-nav .nav-item {
   border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  color: var(--ink-engraved);
-  font-size: 12px;
-}
-.settings-tabs [aria-selected='true'] {
-  color: var(--ink);
-  border-bottom-color: var(--accent);
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12.5px;
 }
 .settings-body {
+  flex: 1;
+  min-width: 0;
   min-height: min(440px, 50vh);
+}
+.settings-panel-head h3 {
+  font: 600 21px/1.15 var(--font-display);
+}
+.settings-panel-head p {
+  color: var(--ink-engraved);
+  font-size: 12px;
+  margin-top: 5px;
 }
 .settings-review {
   margin-right: auto;
@@ -1740,9 +1754,11 @@ kbd {
 .settings-panel[hidden] {
   display: none;
 }
-.settings-panel > .settings-section + .settings-section {
-  border-top: 1px solid var(--line);
-  padding-top: 20px;
+.settings-panel > .settings-section {
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 16px 18px;
 }
 .settings-description {
   color: var(--ink-engraved);
@@ -2165,9 +2181,11 @@ kbd {
   }
   .modal-header,
   .modal-body,
-  .settings-tabs,
   .modal-footer {
     padding-inline: 18px;
+  }
+  .settings-nav {
+    width: 150px;
   }
 }
 @media (max-width: 480px) {

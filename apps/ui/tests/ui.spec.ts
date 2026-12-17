@@ -273,10 +273,10 @@ test('audio routing keeps device choices and accepts a generic application name'
   await expect(clipPanel.getByText('Some Chat App.exe is not running.', { exact: false })).toBeVisible();
   await clipPanel.getByLabel('Chat application').fill('Chat - voice channel');
   await expect(dialog.getByText('Fix audio settings to save', { exact: true })).toBeVisible();
-  await dialog.getByRole('tab', { name: 'General', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await dialog.getByRole('button', { name: 'Review audio settings', exact: true }).click();
-  await expect(dialog.getByRole('tab', { name: 'Clipping', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await expect(dialog.getByRole('tab', { name: 'Clipping', exact: true })).toBeFocused();
+  await expect(dialog.getByRole('tab', { name: 'Clip', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await expect(dialog.getByRole('tab', { name: 'Clip', exact: true })).toBeFocused();
   await clipPanel.getByLabel('Chat application').fill('TeamSpeak.exe');
   await clipPanel.getByRole('radio', { name: 'Audio devices', exact: true }).check();
   await expect(clipPanel.getByLabel('Game audio', { exact: true })).toHaveValue('Headphones');
@@ -364,7 +364,7 @@ for (const size of [
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
     await expect(
-      page.getByRole('tab', { name: 'Clipping', exact: true }),
+      page.getByRole('tab', { name: 'Clip', exact: true }),
     ).toBeInViewport();
     await page.screenshot({ path: testInfo.outputPath('settings-size.png') });
   });

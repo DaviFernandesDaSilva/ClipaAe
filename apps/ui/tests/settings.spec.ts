@@ -30,15 +30,15 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByLabel('Sort clips').selectOption('Oldest');
     await expect(page.getByLabel('Sort clips')).toHaveValue('Oldest');
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Clipping', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: 'Clip', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('radiogroup', { name: 'Replay length', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByLabel('Save shortcut', { exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('radio', { name: '1080p', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('radio', { name: '60 FPS', exact: true })).toBeInViewport({ ratio: 1 });
     await page.screenshot({ path: testInfo.outputPath(`clipping-${theme}.png`) });
     expect(await optionColors('#clip-mic-audio option')).toEqual(expected);
-    await page.getByRole('tab', { name: 'Video recording', exact: true }).click();
-    await expect(page.getByRole('tab', { name: 'Video recording', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await page.getByRole('tab', { name: 'Recording', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'Recording', exact: true })).toHaveAttribute('aria-selected', 'true');
     await page.screenshot({ path: testInfo.outputPath(`recording-${theme}.png`) });
     expect(errors).toEqual([]);
   });
@@ -53,15 +53,16 @@ test('tab navigation and radio keys preserve drafts across categories and autosa
   await page.keyboard.press('ArrowRight');
   await expect(page.getByRole('radio', { name: '120 FPS', exact: true })).toBeChecked();
   await page.locator('#clip-mic-audio').selectOption('off');
-  const clippingTab = page.getByRole('tab', { name: 'Clipping', exact: true });
+  const clippingTab = page.getByRole('tab', { name: 'Clip', exact: true });
   await clippingTab.focus();
-  await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('tab', { name: 'Video recording', exact: true })).toBeFocused();
-  await page.getByRole('tab', { name: 'Video recording', exact: true }).focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('tab', { name: 'Recording', exact: true })).toBeFocused();
+  await page.getByRole('tab', { name: 'Recording', exact: true }).focus();
   await page.keyboard.press('End');
-  await expect(page.getByRole('tab', { name: 'General', exact: true })).toBeFocused();
+  await expect(page.getByRole('tab', { name: 'Support', exact: true })).toBeFocused();
+  await page.getByRole('tab', { name: 'Startup', exact: true }).click();
   await page.getByRole('button', { name: 'Start recorder with Windows', exact: true }).click();
-  await page.getByRole('tab', { name: 'General', exact: true }).focus();
+  await page.getByRole('tab', { name: 'Startup', exact: true }).focus();
   await page.keyboard.press('Home');
   await expect(clippingTab).toBeFocused();
   await expect(page.getByRole('radio', { name: '75s (custom)', exact: true })).toBeChecked();
@@ -80,8 +81,8 @@ test('switching settings categories cancels shortcut listening and closing flush
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('radio', { name: '120s', exact: true }).check();
   await page.getByLabel('Save shortcut', { exact: true }).click();
-  await page.getByRole('tab', { name: 'Video recording', exact: true }).click();
-  await page.getByRole('tab', { name: 'Clipping', exact: true }).click();
+  await page.getByRole('tab', { name: 'Recording', exact: true }).click();
+  await page.getByRole('tab', { name: 'Clip', exact: true }).click();
   await expect(page.getByLabel('Save shortcut', { exact: true })).toContainText('Alt+S');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -102,7 +103,7 @@ test('clipping and video recording profiles save independently and support Same 
   expect(afterClip.fps).toBe(120);
   expect(afterClip.recording?.fps).toBeUndefined();
 
-  await dialog.getByRole('tab', { name: 'Video recording', exact: true }).click();
+  await dialog.getByRole('tab', { name: 'Recording', exact: true }).click();
   const recPanel = dialog.locator('#settings-panel-recording');
   await expect(recPanel.getByRole('radio', { name: '120 FPS', exact: true })).toBeChecked();
   await recPanel.getByRole('radio', { name: '30 FPS', exact: true }).check();
@@ -124,17 +125,17 @@ test('pt-BR is the interface language and can switch to English', async ({ page 
   await mockDesktop(page, { config: { language: 'pt-BR' } });
   await page.getByRole('button', { name: 'Configurações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Clips', exact: true })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('tab', { name: 'Geral', exact: true }).click();
+  await expect(page.getByRole('tab', { name: 'Clip', exact: true })).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('tab', { name: 'Aparência', exact: true }).click();
   await page.getByLabel('Idioma', { exact: true }).selectOption('en');
   await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
-  await expect(page.getByRole('tab', { name: 'Clipping', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Clip', exact: true })).toBeVisible();
 });
 
 test('accent colour presets recolour the interface', async ({ page }) => {
   await mockDesktop(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Appearance', exact: true }).click();
   await page.getByRole('button', { name: 'Blue', exact: true }).click();
   const accentBase = await page.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
@@ -151,11 +152,12 @@ test('accent colour presets recolour the interface', async ({ page }) => {
 test('clipper autostart toggle and diagnostics export work', async ({ page }) => {
   await mockDesktop(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'General', exact: true }).click();
+  await page.getByRole('tab', { name: 'Startup', exact: true }).click();
   const clipperToggle = page.getByRole('button', { name: 'Start the clipper when ClipaAe opens' });
   await expect(clipperToggle).toHaveAttribute('aria-pressed', 'true');
   await clipperToggle.click();
   await expect(clipperToggle).toHaveAttribute('aria-pressed', 'false');
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
   await page.getByRole('button', { name: 'Export diagnostic logs' }).click();
   await expect(page.getByText(/Saved to .*clipaae-diagnostico/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Show file' })).toBeVisible();
