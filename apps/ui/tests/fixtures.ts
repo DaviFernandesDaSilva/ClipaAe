@@ -22,7 +22,7 @@ export const config: Config = {
   overlay_position: 'top_right',
   overlay_duration_secs: 3,
   overlay_show_thumbnail: true,
-  clip_filename_pattern: 'ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}',
+  clip_filename_pattern: 'ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}',
   language: 'en',
   accent_color: '#c20114',
   start_clipper_on_launch: true,

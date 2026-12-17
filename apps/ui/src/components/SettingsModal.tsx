@@ -63,7 +63,7 @@ interface AudioProfileValues {
 export const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
 export const FPS_OPTIONS = [30, 45, 60, 120];
 
-export const DEFAULT_FILENAME_PATTERN = 'ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}';
+export const DEFAULT_FILENAME_PATTERN = 'ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}';
 
 const FILENAME_TOKENS = [
   { key: 'jogo', label: 'settings.filename.game' },

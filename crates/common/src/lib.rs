@@ -66,8 +66,12 @@ fn default_overlay_duration_secs() -> u32 {
 }
 
 pub fn default_clip_filename_pattern() -> String {
-    "ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}".into()
+    "ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}".into()
 }
+
+/// The pre-release default had minute before hour; configs still
+/// carrying it verbatim move to the corrected order.
+const LEGACY_FILENAME_PATTERN: &str = "ClipaAe_{jogo}_{minuto}_{hora}_{dia}_{mes}_{ano}";
 
 /// Local date/time parts used by clip file names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -446,6 +450,10 @@ impl Config {
         };
         if is_legacy_default_games(&cfg.games) {
             cfg.games = default_games();
+            let _ = cfg.save();
+        }
+        if cfg.clip_filename_pattern == LEGACY_FILENAME_PATTERN {
+            cfg.clip_filename_pattern = default_clip_filename_pattern();
             let _ = cfg.save();
         }
         cfg
@@ -837,13 +845,13 @@ mod tests {
         let parts = FilenameParts { year: 2026, month: 12, day: 17, hour: 1, minute: 5, second: 9 };
         assert_eq!(
             format_clip_filename(&default_clip_filename_pattern(), "Counter-Strike 2", &parts),
-            "ClipaAe_Counter-Strike_2_05_01_17_12_2026"
+            "ClipaAe_Counter-Strike_2_01_05_17_12_2026"
         );
         assert_eq!(
             format_clip_filename("{app} {game} {year}-{month}-{day}", "VALORANT", &parts),
             "ClipaAe VALORANT 2026-12-17"
         );
-        assert_eq!(format_clip_filename("", "GTA V", &parts), "ClipaAe_GTA_V_05_01_17_12_2026");
+        assert_eq!(format_clip_filename("", "GTA V", &parts), "ClipaAe_GTA_V_01_05_17_12_2026");
         assert_eq!(format_clip_filename("a/b:c", "x", &parts), "a-b-c");
         assert_eq!(format_clip_filename("{jogo}", "", &parts), "Clip");
         assert_eq!(Config::default().clip_filename_pattern, default_clip_filename_pattern());
