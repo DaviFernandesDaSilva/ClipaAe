@@ -53,7 +53,7 @@ export function OnboardingModal({ config, onFinish }: OnboardingModalProps) {
   const isLast = step === TOTAL_STEPS - 1;
 
   return (
-    <Modal titleId="onboarding-title" busy={false} onClose={finish} wide>
+    <Modal titleId="onboarding-title" busy={false} onClose={finish} wide dismissible={false}>
       <div className="onboarding">
         {step === 0 && (
           <div className="onboarding-welcome">

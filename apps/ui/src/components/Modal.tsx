@@ -6,10 +6,12 @@ interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   wide?: boolean;
+  /** When false, backdrop clicks and Escape do not close the modal. */
+  dismissible?: boolean;
 }
 
 /** Native modal semantics keep focus inside and restore it to the opener. */
-export function Modal({ titleId, busy, onClose, children, wide }: ModalProps) {
+export function Modal({ titleId, busy, onClose, children, wide, dismissible = true }: ModalProps) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -28,7 +30,7 @@ export function Modal({ titleId, busy, onClose, children, wide }: ModalProps) {
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (dismissible && !busy) onClose();
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Tab') return;
@@ -48,7 +50,7 @@ export function Modal({ titleId, busy, onClose, children, wide }: ModalProps) {
         }
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (dismissible && event.target === event.currentTarget && !busy) onClose();
       }}
     >
       <div className={`modal-card ${wide ? 'modal-wide' : ''}`}>{children}</div>

@@ -190,3 +190,13 @@ test('first-run onboarding can be skipped', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeHidden();
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
 });
+
+test('onboarding does not close on backdrop click or Escape', async ({ page }) => {
+  await mockDesktop(page, { config: { onboarding_done: false } });
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await page.mouse.click(8, 8);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeHidden();
+});
