@@ -56,6 +56,23 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
     }
 }
 
+/// Title and body for the on-screen overlay notice. Successes carry the
+/// product name; failures keep the plain wording so the problem reads first.
+pub fn overlay_text(outcome: &SaveOutcome, language: Language) -> (String, String) {
+    let pt = language.is_pt_br();
+    match outcome {
+        SaveOutcome::ClipSaved(path) => (
+            if pt { "Clip salvo no ClipaAe!" } else { "Clip saved in ClipaAe!" }.into(),
+            file_label(path),
+        ),
+        SaveOutcome::RecordingSaved(path) => (
+            if pt { "Gravação salva no ClipaAe!" } else { "Recording saved in ClipaAe!" }.into(),
+            file_label(path),
+        ),
+        _ => notification_text(outcome, language),
+    }
+}
+
 fn file_label(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -91,6 +108,15 @@ mod tests {
             notification_text(&recording, Language::En),
             ("Recording saved".into(), "rec.mp4".into())
         );
+    }
+
+    #[test]
+    fn overlay_success_titles_carry_the_product_name() {
+        let clip = SaveOutcome::ClipSaved(PathBuf::from("clip.mp4"));
+        assert_eq!(overlay_text(&clip, Language::PtBr).0, "Clip salvo no ClipaAe!");
+        assert_eq!(overlay_text(&clip, Language::En).0, "Clip saved in ClipaAe!");
+        let failed = SaveOutcome::ClipFailed("disk full".into());
+        assert_eq!(overlay_text(&failed, Language::PtBr).0, "Falha ao salvar o clip");
     }
 
     #[test]

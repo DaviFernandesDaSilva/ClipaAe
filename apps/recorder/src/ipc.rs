@@ -162,7 +162,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                                 .max_by_key(|e| e.metadata().and_then(|m| m.modified()).ok())
                                 .map(|e| e.path())
                         });
-                        let (title, body) = crate::notify::notification_text(
+                        let (title, body) = crate::notify::overlay_text(
                             &crate::notify::SaveOutcome::ClipSaved(
                                 newest_clip.clone().unwrap_or_else(|| std::path::PathBuf::from("ClipaAe_exemplo.mp4")),
                             ),
@@ -176,6 +176,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                             position: cfg.overlay_position,
                             duration_secs: cfg.overlay_duration_secs,
                             show_thumbnail: cfg.overlay_show_thumbnail,
+                            accent_color: cfg.accent_color.clone(),
                         });
                         IpcResponse::Ok
                     }

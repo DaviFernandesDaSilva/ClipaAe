@@ -425,7 +425,7 @@ pub fn main() {
                         let cfg = cfg_shared.lock().unwrap();
                         if cfg.overlay_enabled {
                             for outcome in &outcomes {
-                                let (title, body) = notify::notification_text(outcome, cfg.language);
+                                let (title, body) = notify::overlay_text(outcome, cfg.language);
                                 let clip_path = match outcome {
                                     notify::SaveOutcome::ClipSaved(path)
                                     | notify::SaveOutcome::RecordingSaved(path) => Some(path.clone()),
@@ -439,6 +439,7 @@ pub fn main() {
                                     position: cfg.overlay_position,
                                     duration_secs: cfg.overlay_duration_secs,
                                     show_thumbnail: cfg.overlay_show_thumbnail,
+                                    accent_color: cfg.accent_color.clone(),
                                 });
                             }
                         }

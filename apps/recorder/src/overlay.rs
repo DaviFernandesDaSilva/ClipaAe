@@ -47,6 +47,19 @@ pub struct OverlayRequest {
     pub position: OverlayPosition,
     pub duration_secs: u32,
     pub show_thumbnail: bool,
+    /// The user's accent colour (`#rrggbb`); paints the notice's accent bar.
+    pub accent_color: String,
+}
+
+/// Parse `#rrggbb` into RGB, falling back to the ClipaAe brand red.
+fn parse_accent(value: &str) -> (u8, u8, u8) {
+    let hex = value.trim().trim_start_matches('#');
+    if hex.len() == 6 {
+        if let Ok(n) = u32::from_str_radix(hex, 16) {
+            return ((n >> 16) as u8, (n >> 8) as u8, n as u8);
+        }
+    }
+    (194, 1, 20)
 }
 
 static SENDER: OnceLock<mpsc::Sender<OverlayRequest>> = OnceLock::new();
@@ -360,7 +373,7 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
     let h = (PANEL_H * scale) as i32;
     let mut buf = vec![0u8; (w * h * 4) as usize];
     let radius = 12.0 * scale;
-    let accent = if req.success { (47u8, 191u8, 113u8) } else { (255u8, 90u8, 90u8) };
+    let accent = if req.success { parse_accent(&req.accent_color) } else { (255u8, 90u8, 90u8) };
 
     // Panel body + accent bar + border.
     for y in 0..h {
@@ -593,6 +606,7 @@ mod tests {
             position: OverlayPosition::TopRight,
             duration_secs: 3,
             show_thumbnail: false,
+            accent_color: "#c20114".into(),
         };
         let (buf, w, h) = render_panel(&req, None, 1.0);
         assert_eq!(buf.len(), (w * h * 4) as usize);

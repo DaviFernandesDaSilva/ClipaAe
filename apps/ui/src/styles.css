@@ -1708,6 +1708,9 @@ kbd {
 }
 .modal-card:has(.settings-layout) {
   width: 900px;
+  /* Fixed height: categories scroll inside instead of resizing the
+     window and shifting the sidebar under the cursor. */
+  height: min(780px, calc(100dvh - 32px));
 }
 .settings-layout {
   display: flex;
@@ -1733,7 +1736,7 @@ kbd {
 .settings-body {
   flex: 1;
   min-width: 0;
-  min-height: min(440px, 50vh);
+  min-height: 0;
 }
 .settings-panel-head h3 {
   font: 600 21px/1.15 var(--font-display);
