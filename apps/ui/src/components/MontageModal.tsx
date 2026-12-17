@@ -8,6 +8,7 @@ import { useT } from '../i18n';
 interface MontageModalProps {
   initialClips: ClipRecord[];
   busy: boolean;
+  progress: number | null;
   onClose: () => void;
   onBuild: (ids: string[], title: string) => void;
 }
@@ -15,6 +16,7 @@ interface MontageModalProps {
 export function MontageModal({
   initialClips,
   busy,
+  progress,
   onClose,
   onBuild,
 }: MontageModalProps) {
@@ -143,6 +145,20 @@ export function MontageModal({
         </fieldset>
       </div>
 
+      {busy && (
+        <div
+          className="export-progress montage-progress"
+          role="progressbar"
+          aria-label={t('editor.exportProgress')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={progress ?? 0}
+        >
+          <div className="export-progress-fill" style={{ width: `${progress ?? 0}%` }} />
+          <span className="export-progress-label">{progress ?? 0}%</span>
+        </div>
+      )}
+
       <div className="modal-footer">
         <button className="btn-ghost" onClick={onClose} disabled={busy}>
           {t('common.cancel')}
@@ -157,7 +173,7 @@ export function MontageModal({
             )
           }
         >
-          {busy ? t('montage.creating') : t('montage.create')}
+          {busy ? `${t('montage.creating')} ${progress ?? 0}%` : t('montage.create')}
         </button>
       </div>
     </Modal>

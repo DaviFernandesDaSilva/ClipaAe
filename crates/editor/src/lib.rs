@@ -13,19 +13,66 @@ mod clipboard;
 pub use clipboard::copy_file_to_clipboard;
 
 fn run_ffmpeg(ffmpeg: &Path, args: &[&OsStr]) -> Result<(), String> {
-    let out = Command::new(ffmpeg)
+    run_ffmpeg_progress(ffmpeg, args, 0.0, &|_| {})
+}
+
+/// Run ffmpeg while reporting encode progress (0-100) parsed from its
+/// `-progress` stream. `total_secs` is the expected output duration;
+/// when it is not positive, only the final 100 is reported.
+fn run_ffmpeg_progress(
+    ffmpeg: &Path,
+    args: &[&OsStr],
+    total_secs: f64,
+    on_progress: &dyn Fn(u8),
+) -> Result<(), String> {
+    use std::io::{BufRead, BufReader, Read};
+    let mut child = Command::new(ffmpeg)
         .background()
+        .args(["-nostats", "-progress", "pipe:1"])
         .args(args)
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()
+        .spawn()
         .map_err(|e| format!("could not run ffmpeg: {e}"))?;
-    if out.status.success() {
+    let mut stderr_pipe = child.stderr.take().expect("stderr piped");
+    let stderr_thread = std::thread::spawn(move || {
+        let mut buf = String::new();
+        let _ = stderr_pipe.read_to_string(&mut buf);
+        buf
+    });
+    let stdout_pipe = child.stdout.take().expect("stdout piped");
+    let mut last_sent: i32 = -1;
+    let mut report = |pct: u8| {
+        if pct as i32 != last_sent {
+            last_sent = pct as i32;
+            on_progress(pct);
+        }
+    };
+    report(0);
+    for line in BufReader::new(stdout_pipe).lines() {
+        let Ok(line) = line else { break };
+        if let Some(value) = line
+            .strip_prefix("out_time_us=")
+            .or_else(|| line.strip_prefix("out_time_ms="))
+        {
+            if total_secs > 0.0 {
+                if let Ok(us) = value.trim().parse::<f64>() {
+                    let pct = ((us / 1_000_000.0) / total_secs * 100.0).clamp(0.0, 99.0) as u8;
+                    report(pct);
+                }
+            }
+        } else if line.starts_with("progress=end") {
+            report(100);
+        }
+    }
+    let status = child.wait().map_err(|e| format!("ffmpeg wait failed: {e}"))?;
+    let stderr = stderr_thread.join().unwrap_or_default();
+    if status.success() {
+        report(100);
         Ok(())
     } else {
-        let err = String::from_utf8_lossy(&out.stderr);
-        let tail: Vec<&str> = err.lines().rev().take(6).collect();
-        Err(format!("ffmpeg failed ({}): {}", out.status, tail.into_iter().rev().collect::<Vec<_>>().join(" | ")))
+        let tail: Vec<&str> = stderr.lines().rev().take(6).collect();
+        Err(format!("ffmpeg failed ({}): {}", status, tail.into_iter().rev().collect::<Vec<_>>().join(" | ")))
     }
 }
 
@@ -42,14 +89,19 @@ fn h264_encoder_args(encoder: &str) -> Vec<String> {
 
 /// Use the platform's hardware encoder, then fall back if it is unavailable.
 /// Apple exports must never depend on NVIDIA or receive NVENC/x264 options.
-fn run_h264_export(ffmpeg: &Path, build_args: impl Fn(&str) -> Vec<String>) -> Result<(), String> {
+fn run_h264_export(
+    ffmpeg: &Path,
+    total_secs: f64,
+    on_progress: &dyn Fn(u8),
+    build_args: impl Fn(&str) -> Vec<String>,
+) -> Result<(), String> {
     let hardware = if cfg!(target_os = "macos") { "h264_videotoolbox" } else { "h264_nvenc" };
     let args = build_args(hardware);
     let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    if run_ffmpeg(ffmpeg, &refs).is_err() {
+    if run_ffmpeg_progress(ffmpeg, &refs, total_secs, on_progress).is_err() {
         let args = build_args("libx264");
         let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        run_ffmpeg(ffmpeg, &refs)?;
+        run_ffmpeg_progress(ffmpeg, &refs, total_secs, on_progress)?;
     }
     Ok(())
 }
@@ -83,6 +135,7 @@ pub fn export_share_clip(
     src: &Path,
     dst: &Path,
     opts: &TrimOpts<'_>,
+    on_progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
     if !opts.start_secs.is_finite() || !opts.end_secs.is_finite()
         || opts.start_secs < 0.0 || opts.end_secs <= opts.start_secs + 0.05
@@ -133,7 +186,7 @@ pub fn export_share_clip(
         ]);
         args
     };
-    run_h264_export(ffmpeg, build_args)?;
+    run_h264_export(ffmpeg, opts.end_secs - opts.start_secs, on_progress, build_args)?;
     Ok(dst.to_path_buf())
 }
 
@@ -144,6 +197,7 @@ pub fn trim_clip(
     src: &Path,
     dst: &Path,
     opts: &TrimOpts<'_>,
+    on_progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
     if opts.end_secs <= opts.start_secs + 0.05 {
         return Err("Trim range must be at least 0.05s".into());
@@ -175,7 +229,7 @@ pub fn trim_clip(
             OsStr::new("+faststart"),
             dst.as_os_str(),
         ];
-        run_ffmpeg(ffmpeg, &args)?;
+        run_ffmpeg_progress(ffmpeg, &args, opts.end_secs - opts.start_secs, on_progress)?;
     } else {
         let mut owned: Vec<String> = vec![
             "-y".into(),
@@ -211,7 +265,7 @@ pub fn trim_clip(
             dst.to_string_lossy().into_owned(),
         ]);
         let refs: Vec<&OsStr> = owned.iter().map(OsStr::new).collect();
-        run_ffmpeg(ffmpeg, &refs)?;
+        run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress)?;
     }
     Ok(dst.to_path_buf())
 }
@@ -233,6 +287,8 @@ pub fn export_vertical_9_16(
     ffmpeg: &Path,
     src: &Path,
     dst: &Path,
+    total_secs: f64,
+    on_progress: &dyn Fn(u8),
     opts: &VerticalExportOpts<'_>,
 ) -> Result<PathBuf, String> {
     if let Some(p) = dst.parent() {
@@ -327,12 +383,18 @@ pub fn export_vertical_9_16(
         v
     };
 
-    run_h264_export(ffmpeg, build_args)?;
+    run_h264_export(ffmpeg, total_secs, on_progress, build_args)?;
     Ok(dst.to_path_buf())
 }
 
 /// Concatenate 2+ clips into a montage MP4. Fast stream-copy first, normalizing transcode fallback if formats differ.
-pub fn build_montage(ffmpeg: &Path, inputs: &[PathBuf], dst: &Path) -> Result<PathBuf, String> {
+pub fn build_montage(
+    ffmpeg: &Path,
+    inputs: &[PathBuf],
+    dst: &Path,
+    total_secs: f64,
+    on_progress: &dyn Fn(u8),
+) -> Result<PathBuf, String> {
     if inputs.len() < 2 {
         return Err("Select at least 2 clips to build a montage".into());
     }
@@ -362,7 +424,7 @@ pub fn build_montage(ffmpeg: &Path, inputs: &[PathBuf], dst: &Path) -> Result<Pa
         OsStr::new("+faststart"),
         dst.as_os_str(),
     ];
-    let fast_ok = run_ffmpeg(ffmpeg, &copy_args).is_ok();
+    let fast_ok = run_ffmpeg_progress(ffmpeg, &copy_args, total_secs, on_progress).is_ok();
     let _ = std::fs::remove_file(&list);
     if fast_ok {
         return Ok(dst.to_path_buf());
@@ -407,11 +469,11 @@ pub fn build_montage(ffmpeg: &Path, inputs: &[PathBuf], dst: &Path) -> Result<Pa
         args
     };
     if cfg!(target_os = "macos") {
-        run_h264_export(ffmpeg, build_args)?;
+        run_h264_export(ffmpeg, total_secs, on_progress, build_args)?;
     } else {
         let args = build_args("libx264");
         let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        run_ffmpeg(ffmpeg, &refs)?;
+        run_ffmpeg_progress(ffmpeg, &refs, total_secs, on_progress)?;
     }
     Ok(dst.to_path_buf())
 }
@@ -497,7 +559,7 @@ mod tests {
             muted_tracks: &[], track_volumes: &[],
         };
         let mixed = dir.join("mixed.mp4");
-        export_share_clip(&ff, &src, &mixed, &opts).unwrap();
+        export_share_clip(&ff, &src, &mixed, &opts, &|_| {}).unwrap();
 
         let decode_audio = |path: &Path| {
             let out = Command::new(&ff).args(["-v", "error", "-i"]).arg(path)
@@ -538,7 +600,7 @@ mod tests {
         let levels = dir.join("levels.mp4");
         export_share_clip(&ff, &src, &levels, &TrimOpts {
             muted_tracks: &[true, false, false], track_volumes: &[1.0, 0.25, 0.5], ..opts
-        }).unwrap();
+        }, &|_| {}).unwrap();
         let levels = decode_audio(&levels);
         assert!(tone_amplitude(&levels, 440.0) < 0.003, "game mute ignored");
         for (hz, gain) in [(880.0, 0.25), (1320.0, 0.5)] {
@@ -549,7 +611,7 @@ mod tests {
         let silent = dir.join("silent.mp4");
         export_share_clip(&ff, &src, &silent, &TrimOpts {
             muted_tracks: &[true, true, true], ..opts
-        }).unwrap();
+        }, &|_| {}).unwrap();
         assert!(track_peak(&ff, &silent, 0) < 0.001);
 
         let no_audio = dir.join("no_audio.mp4");
@@ -557,7 +619,7 @@ mod tests {
             .args(["-map", "0:v:0", "-c", "copy", "-an"]).arg(&no_audio).output().unwrap();
         assert!(video.status.success());
         let video_share = dir.join("video_share.mp4");
-        export_share_clip(&ff, &no_audio, &video_share, &TrimOpts { audio_tracks: 0, ..opts }).unwrap();
+        export_share_clip(&ff, &no_audio, &video_share, &TrimOpts { audio_tracks: 0, ..opts }, &|_| {}).unwrap();
         let probe = Command::new(&ff).args(["-hide_banner", "-i"]).arg(&video_share).output().unwrap();
         let probe = String::from_utf8_lossy(&probe.stderr);
         assert!(probe.contains("Video:") && !probe.contains("Audio:"), "{probe}");
@@ -565,7 +627,7 @@ mod tests {
         for (start, end) in [(f64::NAN, 2.0), (0.0, f64::INFINITY), (-1.0, 2.0), (2.0, 1.0)] {
             assert!(export_share_clip(&ff, &src, &mixed, &TrimOpts {
                 start_secs: start, end_secs: end, ..opts
-            }).is_err());
+            }, &|_| {}).is_err());
         }
         assert_eq!(std::fs::read(&src).unwrap(), original, "source clip was modified");
         let _ = std::fs::remove_dir_all(dir);
@@ -580,13 +642,13 @@ mod tests {
         let dst = dir.join("crop.mp4");
         make_clip(&ff, &src, 640, 360, 1);
         let mut opts = VerticalExportOpts { crop: Some([0.25, 0.0, 0.5, 1.0]), blur_bg: false, start_secs: Some(0.0), end_secs: Some(0.5), audio_tracks: 3, muted_tracks: &[false, true, true], track_volumes: &[0.5, 1.0, 1.0] };
-        export_vertical_9_16(&ff, &src, &dst, &opts).unwrap();
+        export_vertical_9_16(&ff, &src, &dst, 3.0, &|_| {}, &opts).unwrap();
         let probe = Command::new(&ff).args(["-i", dst.to_str().unwrap(), "-f", "null", "-"]).output().unwrap();
         let info = String::from_utf8_lossy(&probe.stderr);
         assert!(probe.status.success() && info.contains("320x360"), "{info}");
         for invalid in [[0.9, 0.0, 0.5, 1.0], [0.0, 0.0, -0.5, 1.0], [f64::NAN, 0.0, 0.5, 1.0]] {
             opts.crop = Some(invalid);
-            assert!(export_vertical_9_16(&ff, &src, &dir.join("invalid.mp4"), &opts).is_err());
+            assert!(export_vertical_9_16(&ff, &src, &dir.join("invalid.mp4"), 3.0, &|_| {}, &opts).is_err());
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -604,6 +666,7 @@ mod tests {
         make_clip(&ff, &src2, 640, 360, 2);
 
         let trimmed = dir.join("trimmed.mp4");
+        let progress_seen = std::sync::Mutex::new(Vec::new());
         trim_clip(
             &ff,
             &src1,
@@ -615,8 +678,12 @@ mod tests {
                 muted_tracks: &[false, true, false],
                 track_volumes: &[0.25, 1.0, 1.0],
             },
+            &|pct| progress_seen.lock().unwrap().push(pct),
         )
         .unwrap();
+        let progress_seen = progress_seen.into_inner().unwrap();
+        assert_eq!(progress_seen.first(), Some(&0));
+        assert_eq!(progress_seen.last(), Some(&100));
         assert!(trimmed.exists() && std::fs::metadata(&trimmed).unwrap().len() > 5000);
         let p0 = track_peak(&ff, &trimmed, 0);
         let p1 = track_peak(&ff, &trimmed, 1);
@@ -630,6 +697,8 @@ mod tests {
             &ff,
             &src1,
             &vert,
+            1.5,
+            &|_| {},
             &VerticalExportOpts {
                 crop: None,
                 blur_bg: true,
@@ -655,6 +724,8 @@ mod tests {
             &ff,
             &src1,
             &vert_single,
+            1.0,
+            &|_| {},
             &VerticalExportOpts {
                 crop: None,
                 blur_bg: false,
@@ -675,6 +746,8 @@ mod tests {
             &ff,
             &src1,
             &vert_silent,
+            1.0,
+            &|_| {},
             &VerticalExportOpts {
                 crop: None,
                 blur_bg: false,
@@ -689,7 +762,7 @@ mod tests {
         assert!(vert_silent.exists() && std::fs::metadata(&vert_silent).unwrap().len() > 2000);
 
         let montage = dir.join("montage.mp4");
-        build_montage(&ff, &[src1.clone(), src2], &montage).unwrap();
+        build_montage(&ff, &[src1.clone(), src2], &montage, 5.0, &|_| {}).unwrap();
         assert!(montage.exists() && std::fs::metadata(&montage).unwrap().len() > 10000);
 
         // Verify CF_HDROP clipboard copy succeeds in user session (or check clean result).

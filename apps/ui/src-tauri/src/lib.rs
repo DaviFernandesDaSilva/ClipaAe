@@ -31,7 +31,7 @@ use encore_editor::{
     build_montage, copy_file_to_clipboard, export_share_clip, export_vertical_9_16, trim_clip, TrimOpts,
     VerticalExportOpts,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{ipc::Channel, AppHandle, Manager, State};
 
 
 pub struct AppState {
@@ -708,6 +708,12 @@ async fn get_clip_audio_tracks(state: State<'_, AppState>, id: String) -> Result
     .await
 }
 
+fn progress_sender(channel: Channel<u8>) -> impl Fn(u8) + Send {
+    move |pct| {
+        let _ = channel.send(pct);
+    }
+}
+
 #[tauri::command]
 async fn trim_clip_cmd(
     state: State<'_, AppState>,
@@ -716,9 +722,11 @@ async fn trim_clip_cmd(
     end_secs: f64,
     muted_tracks: Vec<bool>,
     track_volumes: Option<Vec<f64>>,
+    on_progress: Channel<u8>,
 ) -> Result<ClipRecord, String> {
     let store = state.store.clone();
     let volumes = track_volumes.unwrap_or_default();
+    let send_progress = progress_sender(on_progress);
     run_export(move || {
         let rec = store.lock().map_err(|_| "store mutex poisoned".to_string())?.get(&id)?;
         let src = PathBuf::from(&rec.path);
@@ -737,6 +745,7 @@ async fn trim_clip_cmd(
                 muted_tracks: &muted_tracks,
                 track_volumes: &volumes,
             },
+            &send_progress,
         )?;
 
         let cfg = Config::load();
@@ -764,9 +773,11 @@ async fn export_vertical_cmd(
     end_secs: Option<f64>,
     muted_tracks: Vec<bool>,
     track_volumes: Option<Vec<f64>>,
+    on_progress: Channel<u8>,
 ) -> Result<ClipRecord, String> {
     let store = state.store.clone();
     let volumes = track_volumes.unwrap_or_default();
+    let send_progress = progress_sender(on_progress);
     run_export(move || {
         let rec = store.lock().map_err(|_| "store mutex poisoned".to_string())?.get(&id)?;
         let src = PathBuf::from(&rec.path);
@@ -774,10 +785,16 @@ async fn export_vertical_cmd(
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("Clip");
         let dst = unique_output_path(dir, stem, if crop.is_some() { "_crop" } else { "_9x16" });
         let ff = ffmpeg_path();
+        let total_secs = match (start_secs, end_secs) {
+            (Some(start), Some(end)) if end > start => end - start,
+            _ => rec.duration_ms as f64 / 1000.0,
+        };
         export_vertical_9_16(
             &ff,
             &src,
             &dst,
+            total_secs,
+            &send_progress,
             &VerticalExportOpts {
                 blur_bg,
                 crop,
@@ -808,20 +825,25 @@ async fn build_montage_cmd(
     state: State<'_, AppState>,
     ids: Vec<String>,
     title: String,
+    on_progress: Channel<u8>,
 ) -> Result<ClipRecord, String> {
     let store = state.store.clone();
+    let send_progress = progress_sender(on_progress);
     run_export(move || {
-        let inputs: Vec<PathBuf> = {
+        let (inputs, total_secs): (Vec<PathBuf>, f64) = {
             let guard = store.lock().map_err(|_| "store mutex poisoned".to_string())?;
-            ids.iter()
-                .map(|id| guard.get(id).map(|r| PathBuf::from(r.path)))
-                .collect::<Result<Vec<_>, _>>()?
+            let records = ids
+                .iter()
+                .map(|id| guard.get(id))
+                .collect::<Result<Vec<_>, _>>()?;
+            let total = records.iter().map(|r| r.duration_ms as f64 / 1000.0).sum();
+            (records.into_iter().map(|r| PathBuf::from(r.path)).collect(), total)
         };
         let cfg = Config::load();
         let stem = format!("ClipaAe_Montage_{}", now_unix());
         let dst = unique_output_path(&cfg.clips_dir, &stem, "");
         let ff = ffmpeg_path();
-        build_montage(&ff, &inputs, &dst)?;
+        build_montage(&ff, &inputs, &dst, total_secs, &send_progress)?;
 
         let guard = store.lock().map_err(|_| "store mutex poisoned".to_string())?;
         guard.sync_dir(&cfg.clips_dir, &ff)?;
@@ -846,8 +868,10 @@ async fn copy_clip_to_clipboard(
     end_secs: Option<f64>,
     muted_tracks: Option<Vec<bool>>,
     track_volumes: Option<Vec<f64>>,
+    on_progress: Channel<u8>,
 ) -> Result<(), String> {
     let store = state.store.clone();
+    let send_progress = progress_sender(on_progress);
     run_export(move || {
         let rec = store.lock().map_err(|_| "store mutex poisoned".to_string())?.get(&id)?;
         let src = PathBuf::from(&rec.path);
@@ -867,6 +891,7 @@ async fn copy_clip_to_clipboard(
                 muted_tracks: &muted,
                 track_volumes: &volumes,
             },
+            &send_progress,
         ).and_then(|path| copy_shared_file(&app, &path));
         if result.is_err() {
             let _ = std::fs::remove_file(&dst);

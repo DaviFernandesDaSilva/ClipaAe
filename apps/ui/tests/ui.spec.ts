@@ -199,7 +199,8 @@ test('share uses unsaved trim and audio mix and waits for export', async ({ page
   await page.mouse.click(lane!.x + lane!.width * 0.75, lane!.y + lane!.height / 2);
   await page.keyboard.press('o');
   await page.getByRole('button', { name: 'Share Clip', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Preparing share...', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Preparing share... 42%', exact: true })).toBeDisabled();
+  await expect(page.getByRole('progressbar', { name: 'Export progress' })).toHaveAttribute('aria-valuenow', '42');
   await expect(page.getByRole('button', { name: 'Save Trim', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Copied to Clipboard!', exact: true })).toBeVisible();
   const shares = await calls(page, 'copy_clip_to_clipboard');

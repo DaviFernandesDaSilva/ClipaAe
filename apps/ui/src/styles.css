@@ -1338,6 +1338,33 @@ kbd {
   flex-direction: column;
   gap: 6px;
 }
+.export-progress {
+  position: relative;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--surface-muted);
+  border: 1px solid var(--line);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.export-progress-fill {
+  height: 100%;
+  background: var(--primary);
+  transition: width 0.25s ease;
+}
+.export-progress-label {
+  position: absolute;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+  text-shadow: 0 0 4px var(--surface-muted), 0 0 4px var(--surface-muted);
+}
+.montage-progress {
+  margin: 0 20px 12px;
+}
 .timeline-ruler-row,
 .track-row {
   display: flex;

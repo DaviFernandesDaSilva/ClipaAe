@@ -40,6 +40,7 @@ interface EditorViewProps {
   theme: ResolvedTheme;
   clip: ClipRecord;
   busyAction: string | null;
+  exportProgress: number | null;
   onBack: () => void;
   onSaveDetails: (id: string, title: string, tag: string, description: string) => Promise<void>;
   onTrimClip: (
@@ -181,6 +182,7 @@ export function EditorView({
   theme,
   clip,
   busyAction,
+  exportProgress,
   onBack,
   onSaveDetails,
   onTrimClip,
@@ -707,7 +709,7 @@ export function EditorView({
             </div>
             {canvasMode === 'custom' && <>
               <CropControls crop={crop} onChange={setCrop} width={clip.width} height={clip.height} />
-              <button className="btn-primary" disabled={Boolean(busyAction)} onClick={() => onExportVertical(clip.id, false, trimStart, trimEnd, mutedTracks.slice(0, trackCount), trackVolumes.slice(0, trackCount), crop)}><Download size={14} />{busyAction === 'export916' ? t('editor.exporting') : t('editor.exportCropped')}</button>
+              <button className="btn-primary" disabled={Boolean(busyAction)} onClick={() => onExportVertical(clip.id, false, trimStart, trimEnd, mutedTracks.slice(0, trackCount), trackVolumes.slice(0, trackCount), crop)}><Download size={14} />{busyAction === 'export916' ? `${t('editor.exporting')} ${exportProgress ?? 0}%` : t('editor.exportCropped')}</button>
             </>}
 
             {canvasMode === '9:16' && (
@@ -743,7 +745,7 @@ export function EditorView({
                   }
                 >
                   <Download size={14} />
-                  {busyAction === 'export916' ? t('editor.exporting916') : t('editor.export916')}
+                  {busyAction === 'export916' ? `${t('editor.exporting916')} ${exportProgress ?? 0}%` : t('editor.export916')}
                 </button>
               </div>
             )}
@@ -907,7 +909,7 @@ export function EditorView({
               title={t('editor.saveTrimTitle')}
             >
               <Scissors size={14} />
-              {busyAction === 'trim' ? t('editor.trimming') : t('editor.saveTrim')}
+              {busyAction === 'trim' ? `${t('editor.trimming')} ${exportProgress ?? 0}%` : t('editor.saveTrim')}
             </button>
 
             <button
@@ -917,10 +919,27 @@ export function EditorView({
               title={t('editor.shareClipTitle')}
             >
               {copiedFeedback ? <Check size={14} /> : <ClipboardCopy size={14} />}
-              {busyAction === 'share' ? t('editor.preparingShare') : copiedFeedback ? t('editor.copiedClipboard') : t('editor.shareClip')}
+              {busyAction === 'share' ? `${t('editor.preparingShare')} ${exportProgress ?? 0}%` : copiedFeedback ? t('editor.copiedClipboard') : t('editor.shareClip')}
             </button>
           </div>
         </div>
+
+        {(busyAction === 'trim' || busyAction === 'share' || busyAction === 'export916') && (
+          <div
+            className="export-progress"
+            role="progressbar"
+            aria-label={t('editor.exportProgress')}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={exportProgress ?? 0}
+          >
+            <div
+              className="export-progress-fill"
+              style={{ width: `${exportProgress ?? 0}%` }}
+            />
+            <span className="export-progress-label">{exportProgress ?? 0}%</span>
+          </div>
+        )}
 
         <div className="tracks-board">
           {/* Ruler and lanes share one horizontal coordinate system. */}

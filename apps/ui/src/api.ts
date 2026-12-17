@@ -1,4 +1,4 @@
-import { convertFileSrc, invoke } from '@tauri-apps/api/core';
+import { Channel, convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { activeLocale, translate } from './i18n';
 import type { CropRect } from './components/CropControls';
 import type {
@@ -96,12 +96,19 @@ export const getClipWaveforms = (id: string): Promise<number[][]> =>
 export const getClipAudioTracks = (id: string): Promise<string[]> =>
   invoke<string[]>('get_clip_audio_tracks', { id });
 
+const progressChannel = (onProgress?: (percent: number) => void) => {
+  const channel = new Channel<number>();
+  channel.onmessage = (percent) => onProgress?.(percent);
+  return channel;
+};
+
 export const trimClip = (
   id: string,
   startSecs: number,
   endSecs: number,
   mutedTracks: boolean[],
   trackVolumes: number[],
+  onProgress?: (percent: number) => void,
 ): Promise<ClipRecord> =>
   invoke<ClipRecord>('trim_clip_cmd', {
     id,
@@ -109,6 +116,7 @@ export const trimClip = (
     endSecs,
     mutedTracks,
     trackVolumes,
+    onProgress: progressChannel(onProgress),
   });
 
 export const exportVertical = (
@@ -119,6 +127,7 @@ export const exportVertical = (
   mutedTracks: boolean[],
   trackVolumes: number[],
   crop?: CropRect,
+  onProgress?: (percent: number) => void,
 ): Promise<ClipRecord> =>
   invoke<ClipRecord>('export_vertical_cmd', {
     id,
@@ -128,10 +137,15 @@ export const exportVertical = (
     endSecs,
     mutedTracks,
     trackVolumes,
+    onProgress: progressChannel(onProgress),
   });
 
-export const buildMontage = (ids: string[], title: string): Promise<ClipRecord> =>
-  invoke<ClipRecord>('build_montage_cmd', { ids, title });
+export const buildMontage = (
+  ids: string[],
+  title: string,
+  onProgress?: (percent: number) => void,
+): Promise<ClipRecord> =>
+  invoke<ClipRecord>('build_montage_cmd', { ids, title, onProgress: progressChannel(onProgress) });
 
 export const copyClipToClipboard = (
   id: string,
@@ -139,9 +153,11 @@ export const copyClipToClipboard = (
   endSecs?: number,
   mutedTracks?: boolean[],
   trackVolumes?: number[],
+  onProgress?: (percent: number) => void,
 ): Promise<void> =>
   invoke<void>('copy_clip_to_clipboard', {
     id, startSecs, endSecs, mutedTracks, trackVolumes,
+    onProgress: progressChannel(onProgress),
   });
 
 export const revealInExplorer = (path: string): Promise<void> =>

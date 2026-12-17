@@ -249,6 +249,9 @@ export async function mockDesktop(
             case 'trim_clip_cmd':
             case 'export_vertical_cmd':
             case 'build_montage_cmd': {
+              args.onProgress?.onmessage(42);
+              await new Promise((resolve) => setTimeout(resolve, 250));
+              args.onProgress?.onmessage(100);
               const clip = {
                 ...records[0],
                 id: `new-${records.length}`,
@@ -312,7 +315,9 @@ export async function mockDesktop(
             case 'reveal_in_explorer':
               return;
             case 'copy_clip_to_clipboard':
+              args.onProgress?.onmessage(42);
               if (options.shareDelay) await new Promise(resolve => setTimeout(resolve, options.shareDelay));
+              args.onProgress?.onmessage(100);
               if (options.shareError) throw new Error('Share export failed');
               return;
             case 'get_macos_permissions':

@@ -78,6 +78,7 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [montageClips, setMontageClips] = useState<ClipRecord[] | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const toastSeq = useRef(1);
@@ -392,8 +393,9 @@ export function App() {
   ): Promise<boolean> => {
     if (busyAction) return false;
     setBusyAction('share');
+    setExportProgress(0);
     try {
-      await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes);
+      await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes, setExportProgress);
       pushToast('success', t('app.clipCopied'));
       return true;
     } catch (e) {
@@ -401,6 +403,7 @@ export function App() {
       return false;
     } finally {
       setBusyAction(null);
+      setExportProgress(null);
     }
   };
 
@@ -477,8 +480,9 @@ export function App() {
     trackVolumes: number[],
   ) => {
     setBusyAction('trim');
+    setExportProgress(0);
     try {
-      const created = await trimClip(id, startSecs, endSecs, mutedTracks, trackVolumes);
+      const created = await trimClip(id, startSecs, endSecs, mutedTracks, trackVolumes, setExportProgress);
       await refreshClips();
       setActiveClipId(created.id);
       pushToast('success', t('app.savedTrim', { title: created.title }));
@@ -486,6 +490,7 @@ export function App() {
       pushToast('error', String(e));
     } finally {
       setBusyAction(null);
+      setExportProgress(null);
     }
   };
 
@@ -499,6 +504,7 @@ export function App() {
     crop?: CropRect,
   ) => {
     setBusyAction('export916');
+    setExportProgress(0);
     try {
       const created = await exportVertical(
         id,
@@ -508,6 +514,7 @@ export function App() {
         mutedTracks,
         trackVolumes,
         crop,
+        setExportProgress,
       );
       await refreshClips();
       setActiveClipId(created.id);
@@ -516,13 +523,15 @@ export function App() {
       pushToast('error', String(e));
     } finally {
       setBusyAction(null);
+      setExportProgress(null);
     }
   };
 
   const handleBuildMontage = async (ids: string[], title: string) => {
     setBusyAction('montage');
+    setExportProgress(0);
     try {
-      const created = await buildMontage(ids, title);
+      const created = await buildMontage(ids, title, setExportProgress);
       setMontageClips(null);
       await refreshClips();
       setActiveClipId(created.id);
@@ -531,6 +540,7 @@ export function App() {
       pushToast('error', String(e));
     } finally {
       setBusyAction(null);
+      setExportProgress(null);
     }
   };
 
@@ -559,6 +569,7 @@ export function App() {
           theme={theme.resolved}
           clip={activeClip}
           busyAction={busyAction}
+          exportProgress={exportProgress}
           onBack={() => setActiveClipId(null)}
           onSaveDetails={handleSaveDetails}
           onTrimClip={handleTrimClip}
@@ -627,6 +638,7 @@ export function App() {
         <MontageModal
           initialClips={montageClips}
           busy={busyAction === 'montage'}
+          progress={exportProgress}
           onClose={() => setMontageClips(null)}
           onBuild={handleBuildMontage}
         />
