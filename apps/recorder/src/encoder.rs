@@ -17,8 +17,9 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Main,
-    CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
-    ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
+    CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
+    CODECAPI_AVEncCommonRateControlMode,
+    ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFMediaType, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFCreateSinkWriterFromMediaSink, MFMediaType_Audio, MFMediaType_Video, MFShutdown, MFStartup,
     MFNominalRange_0_255, MFNominalRange_16_235, MFVideoFormat_ARGB32, MFVideoFormat_H264,
@@ -58,10 +59,16 @@ fn variant_ui4(value: u32) -> VARIANT {
 /// (30 Mbps target -> 60 Mbps clips; 20 Mbps target -> 40 Mbps).
 /// Peak-constrained VBR did not stick on AMF either, so use CBR,
 /// which every vendor's encoder honors: the mean bitrate becomes the
-/// actual average and clip sizes stay predictable. Best effort:
-/// encoders that reject a property simply keep their defaults, and
-/// the readbacks are logged so diagnostics show what stuck.
-fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32) {
+/// actual average and clip sizes stay predictable. Some encoders
+/// (AMF's MF wrapper) only read CodecAPI properties while their
+/// output type is being negotiated, which already happened inside
+/// the first `SetInputMediaType`, so renegotiate the input type
+/// after setting the properties. Best effort: encoders that reject
+/// a property simply keep their defaults, and the readbacks are
+/// logged so diagnostics show what stuck. Logging goes to stderr:
+/// stdout to a file is block-buffered in Rust and would sit
+/// unflushed while the recorder stays alive.
+fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32, in_type: &IMFMediaType) {
     unsafe {
         let mut codec_ptr: *mut core::ffi::c_void = core::ptr::null_mut();
         let service = writer.GetServiceForStream(
@@ -71,25 +78,39 @@ fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate
             &mut codec_ptr,
         );
         if service.is_err() || codec_ptr.is_null() {
-            println!("encoder rate control: encoder config unavailable ({service:?}); keeping defaults");
+            eprintln!("encoder rate control: encoder config unavailable ({service:?}); keeping defaults");
             return;
         }
         let codec = ICodecAPI::from_raw(codec_ptr);
-        let mode = variant_ui4(eAVEncCommonRateControlMode_CBR.0 as u32);
-        let mode_result = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode);
-        let mean = variant_ui4(bitrate);
-        let mean_result = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean);
-        let peak = variant_ui4(bitrate);
-        let peak_result = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+        // One second of VBV buffer: strict CBR without starving
+        // brief complexity spikes.
+        let set_all = |codec: &ICodecAPI| {
+            let mode = variant_ui4(eAVEncCommonRateControlMode_CBR.0 as u32);
+            let mode_result = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode);
+            let mean = variant_ui4(bitrate);
+            let mean_result = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean);
+            let peak = variant_ui4(bitrate);
+            let peak_result = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+            let buffer = variant_ui4(bitrate);
+            let buffer_result = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &buffer);
+            (mode_result, mean_result, peak_result, buffer_result)
+        };
+        let (mode_result, mean_result, peak_result, buffer_result) = set_all(&codec);
+        // Renegotiating can recreate the encoder (dropping the
+        // properties above) or make it finally read them, depending
+        // on the vendor, so set them again afterwards either way.
+        let renegotiate = writer.SetInputMediaType(video_stream, in_type, None);
+        let (mode_result2, mean_result2, peak_result2, buffer_result2) = set_all(&codec);
         let readback = |api: &windows_core::GUID| match codec.GetValue(api) {
             Ok(value) => (*value.Anonymous.Anonymous).Anonymous.ulVal,
             Err(_) => u32::MAX,
         };
-        println!(
-            "encoder rate control: target {bitrate} bps; set mode={mode_result:?} mean={mean_result:?} max={peak_result:?}; readback mode={} mean={} max={}",
+        eprintln!(
+            "encoder rate control: target {bitrate} bps; set mode={mode_result:?}/{mode_result2:?} mean={mean_result:?}/{mean_result2:?} max={peak_result:?}/{peak_result2:?} buffer={buffer_result:?}/{buffer_result2:?}; renegotiate={renegotiate:?}; readback mode={} mean={} max={} buffer={}",
             readback(&CODECAPI_AVEncCommonRateControlMode),
             readback(&CODECAPI_AVEncCommonMeanBitRate),
             readback(&CODECAPI_AVEncCommonMaxBitRate),
+            readback(&CODECAPI_AVEncCommonBufferSize),
         );
     }
 }
@@ -259,7 +280,7 @@ impl SampleWriter {
             v_in.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
             v_in.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB.0 as u32)?;
             writer.SetInputMediaType(video_stream, &v_in, None)?;
-            bound_encoder_rate_control(&writer, video_stream, bitrate);
+            bound_encoder_rate_control(&writer, video_stream, bitrate, &v_in);
 
             let mut audio_streams = Vec::with_capacity(audio_tracks);
             for _ in 0..audio_tracks {
