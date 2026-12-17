@@ -16,6 +16,7 @@
   <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="stylesheet" href="styles.css" />
+  <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
   <header class="nav">
@@ -34,24 +35,24 @@
 
   <main id="topo">
     <section class="hero">
-      <p class="eyebrow">Windows · Grátis · Código aberto</p>
-      <h1>Seus clips,<br />do seu jeito.</h1>
-      <p class="hero-sub">
+      <p class="eyebrow hero-anim" style="--d:0s">Windows · Grátis · Código aberto</p>
+      <h1 class="hero-anim" style="--d:.08s">Seus clips,<br /><span class="accent-grad">do seu jeito.</span></h1>
+      <p class="hero-sub hero-anim" style="--d:.16s">
         O ClipaAe guarda os últimos segundos do teu jogo e salva com <strong>Alt+S</strong> —
         com aviso na tela, áudio em faixas separadas e um gravador que usa só
         <strong>~7 MB de RAM</strong>. Sem conta, sem nuvem: os clips ficam no teu PC.
       </p>
-      <div class="hero-actions">
+      <div class="hero-actions hero-anim" style="--d:.24s">
         <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar pra Windows</a>
         <a class="btn btn-ghost btn-big" href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">Ver no GitHub</a>
       </div>
       <p class="release-info" id="release-info" hidden></p>
-      <figure class="shot shot-hero">
+      <figure class="shot shot-hero hero-anim tilt" style="--d:.34s">
         <img src="assets/biblioteca.png" alt="Biblioteca do ClipaAe com replays organizados por jogo, selo Novo e botão Salvar clip" width="1340" height="840" />
       </figure>
     </section>
 
-    <section class="numbers" aria-labelledby="numeros-titulo">
+    <section class="numbers reveal" aria-labelledby="numeros-titulo">
       <h2 id="numeros-titulo">Números honestos</h2>
       <p class="section-sub">Tu escolhe o equilíbrio entre nitidez e tamanho. Estes são os tamanhos reais de um clip de 30 segundos em 1080p60:</p>
       <div class="table-wrap">
@@ -66,59 +67,59 @@
           </tbody>
         </table>
       </div>
-      <ul class="stat-row">
-        <li><strong>~7 MB</strong><span>de RAM no gravador</span></li>
-        <li><strong>3 faixas</strong><span>de áudio: jogo, chat e microfone</span></li>
+      <ul class="stat-row reveal">
+        <li><strong data-count="7" data-prefix="~" data-suffix=" MB">~7 MB</strong><span>de RAM no gravador</span></li>
+        <li><strong data-count="3" data-suffix=" faixas">3 faixas</strong><span>de áudio: jogo, chat e microfone</span></li>
         <li><strong>0 contas</strong><span>sem cadastro, sem nuvem</span></li>
-        <li><strong>100% grátis</strong><span>código aberto (GPL-3.0)</span></li>
+        <li><strong data-count="100" data-suffix="% grátis">100% grátis</strong><span>código aberto (GPL-3.0)</span></li>
       </ul>
     </section>
 
     <section id="recursos" class="features">
       <h2>Feito pra clipar sem sair do jogo</h2>
 
-      <article class="feature">
+      <article class="feature reveal">
         <div class="feature-text">
           <h3>Alt+S e pronto — com confirmação na tela</h3>
           <p>Apertou o atalho, o clip salva e um aviso aparece por cima do jogo com a miniatura do clip e um som de confirmação. Tu sabe na hora que funcionou, sem alt-tab. O aviso nunca entra na gravação, e posição, duração e som são configuráveis.</p>
         </div>
-        <figure class="shot"><img src="assets/notificacoes.png" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/notificacoes.png" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reverse">
+      <article class="feature reverse reveal">
         <div class="feature-text">
           <h3>Biblioteca que se organiza sozinha</h3>
           <p>Clips agrupados por jogo, selo <strong>Novo</strong> nos que tu ainda não viu, busca, tags e favoritos. O nome do arquivo segue o teu padrão — <code>ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}</code> — pra achar qualquer jogada depois.</p>
         </div>
-        <figure class="shot"><img src="assets/clips-novos.png" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/clips-novos.png" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature">
+      <article class="feature reveal">
         <div class="feature-text">
           <h3>Qualidade do teu tamanho</h3>
           <p>Presets de qualidade com o tamanho estimado na tela, resolução até Nativa e 30–120 FPS. O bitrate escala de forma inteligente com resolução e FPS, então clip em 1440p ou 120 FPS não explode de tamanho.</p>
         </div>
-        <figure class="shot"><img src="assets/qualidade.png" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/qualidade.png" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
       </article>
 
-      <article class="feature reverse">
+      <article class="feature reverse reveal">
         <div class="feature-text">
           <h3>Editor e Ctrl+V direto pro Discord</h3>
           <p>Corta o pedaço que importa, ajusta o volume de cada faixa de áudio, monta highlights e clica em compartilhar: o clip vai pro teu Ctrl+V já comprimido pra compartilhar. É só colar no Discord ou no WhatsApp.</p>
         </div>
-        <figure class="shot"><img src="assets/editor.png" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/editor.png" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
-      <article class="feature">
+      <article class="feature reveal">
         <div class="feature-text">
           <h3>Do teu jeito, em português</h3>
           <p>Interface em PT-BR (com inglês incluso), cor de destaque personalizável, sons de confirmação à escolha e um onboarding rápido na primeira abertura. Feito em Rust + Tauri pra ser leve de verdade.</p>
         </div>
-        <figure class="shot"><img src="assets/onboarding.png" alt="Tela de boas-vindas do ClipaAe na primeira abertura" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/onboarding.png" alt="Tela de boas-vindas do ClipaAe na primeira abertura" width="1340" height="840" loading="lazy" /></figure>
       </article>
     </section>
 
-    <section id="como-funciona" class="steps">
+    <section id="como-funciona" class="steps reveal">
       <h2>Como funciona</h2>
       <ol class="steps-grid">
         <li>
@@ -142,7 +143,7 @@
       </figure>
     </section>
 
-    <section id="faq" class="faq">
+    <section id="faq" class="faq reveal">
       <h2>Perguntas frequentes</h2>
       <details>
         <summary>O Windows mostrou um aviso azul ao instalar. É seguro?</summary>
@@ -166,7 +167,7 @@
       </details>
     </section>
 
-    <section class="cta-final">
+    <section class="cta-final reveal">
       <h2>Experimenta aí</h2>
       <p>Instala em um minuto e clipa a próxima jogada.</p>
       <a class="btn btn-primary btn-big" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar o ClipaAe</a>
