@@ -1,5 +1,6 @@
 export type CaptureMode = 'GameDetection' | 'ScreenCapture' | 'ActiveWindow';
 export type AudioMode = 'Devices' | 'Applications';
+export type RecordingQuality = 'economy' | 'balanced' | 'high';
 
 export interface RecordingProfile {
   fps?: number | null;
@@ -17,6 +18,7 @@ export interface Config {
   mode: CaptureMode;
   fps: number;
   height: number;
+  quality: RecordingQuality;
   recording_hotkey?: string;
   buffer_secs: number;
   hotkey: string;

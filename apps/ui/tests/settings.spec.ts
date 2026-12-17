@@ -42,6 +42,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByLabel('Save shortcut', { exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('radio', { name: '1080p', exact: true })).toBeInViewport({ ratio: 1 });
     await expect(page.getByRole('radio', { name: '60 FPS', exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('radiogroup', { name: 'Recording quality', exact: true })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /Balanced/ })).toBeChecked();
+    await page.getByRole('radio', { name: /Economy/ }).check();
+    await expect(page.getByRole('radio', { name: /Economy/ })).toBeChecked();
     await page.screenshot({ path: testInfo.outputPath(`clipping-${theme}.png`) });
     expect(await optionColors('#clip-mic-audio option')).toEqual(expected);
     await page.getByRole('tab', { name: 'Recording', exact: true }).click();
@@ -178,7 +182,7 @@ test('first-run onboarding walks through the essentials and saves them', async (
   await page.locator('#onboarding-hotkey').click();
   await page.keyboard.press('Alt+F9');
   await expect(page.locator('#onboarding-hotkey')).toContainText('Alt+F9');
-  await page.getByRole('radio', { name: '30s' }).click();
+  await page.getByRole('radio', { name: '30s', exact: true }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.getByRole('button', { name: 'Blue' }).click();
   await page.getByRole('button', { name: 'Continue' }).click();
@@ -189,7 +193,7 @@ test('first-run onboarding walks through the essentials and saves them', async (
     getComputedStyle(document.documentElement).getPropertyValue('--accent-base').trim());
   expect(accentBase).toBe('#1971c2');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await expect(page.getByRole('radio', { name: '30s' })).toBeChecked();
+  await expect(page.getByRole('radio', { name: '30s', exact: true })).toBeChecked();
 });
 
 test('first-run onboarding can be skipped', async ({ page }) => {

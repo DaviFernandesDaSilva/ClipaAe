@@ -331,9 +331,10 @@ impl RecordingFile {
         input: (u32, u32),
         height: u32,
         fps: u32,
+        quality: encore_common::RecordingQuality,
     ) -> Result<SampleWriter, Err> {
         let output = encore_common::scale_dimensions(input.0, input.1, height);
-        let bitrate = encore_common::target_bitrate(output.0, output.1, fps);
+        let bitrate = encore_common::target_bitrate(output.0, output.1, fps, quality);
         SampleWriter::open(gpu, &self.temporary, input, output, fps, bitrate, 3)
             .map_err(|error| format!("Could not open the screen recording file: {error}").into())
     }

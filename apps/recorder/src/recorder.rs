@@ -308,9 +308,10 @@ fn target_is_available(target: CaptureTarget, owner_pid: Option<u32>) -> bool {
 
 fn open_replay_encoder(
     gpu: &MfGpu, replay: Arc<Mutex<RingBuffer>>, input: (u32, u32), height: u32, fps: u32,
+    quality: encore_common::RecordingQuality,
 ) -> Result<ReplayEncoder, Err> {
     let output = encore_common::scale_dimensions(input.0, input.1, height);
-    ReplayEncoder::open(gpu, replay, input, output, fps, encore_common::target_bitrate(output.0, output.1, fps))
+    ReplayEncoder::open(gpu, replay, input, output, fps, encore_common::target_bitrate(output.0, output.1, fps, quality))
 }
 
 fn application_game_audio(target: CaptureTarget, owner_pid: Option<u32>, enabled: bool) -> Option<audio::AudioSource> {
@@ -686,7 +687,7 @@ fn run_session(
     let (screen, replay, writer) = match purpose {
         CapturePurpose::Replay { game, save } => {
             let buffer = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(cfg.buffer_secs.max(1) as u64), REPLAY_MAX_BYTES)));
-            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps)
+            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps, cfg.quality)
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
             let saver = SaveWorker::new(gpu.clone(), game.clone(), status.clone(), notifier);
             (None, Some(ReplaySession { buffer, saver, save, game }), CaptureWriter::Replay(writer))
@@ -694,7 +695,7 @@ fn run_session(
         CapturePurpose::Screen(session) => {
             status.lock().unwrap().screen_recording.capture_method = Some("Windows Graphics Capture".into());
             let file = RecordingFile::new(&cfg.clips_dir, target, &cfg.clip_filename_pattern)?;
-            let writer = file.open(&gpu, init_dims, cfg.height, fps)?;
+            let writer = file.open(&gpu, init_dims, cfg.height, fps, cfg.quality)?;
             (Some((session, file)), None, CaptureWriter::Screen(writer))
         }
     };
@@ -843,7 +844,7 @@ fn run_session(
                     replay.buffer.lock().unwrap().clear();
                     active_dims = cur_dims;
                     local_idx = 0;
-                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps) {
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality) {
                         Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after resize: {e}"));
@@ -1579,7 +1580,7 @@ mod tests {
 
         let root = std::env::temp_dir().join(format!("encore_scale_test_{}", std::process::id()));
         let recording = RecordingFile::new(&root, CaptureTarget::Monitor(1), &encore_common::default_clip_filename_pattern()).unwrap();
-        let w = recording.open(&gpu, in_dims, 720, fps).unwrap();
+        let w = recording.open(&gpu, in_dims, 720, fps, encore_common::RecordingQuality::Balanced).unwrap();
         let silence = vec![0u8; 48_000 * 4 / fps as usize];
         let tone: Vec<u8> = (0..silence.len() / 4).flat_map(|index| {
             let phase = std::f64::consts::TAU * index as f64 / 100.0;

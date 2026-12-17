@@ -174,6 +174,32 @@ impl Language {
     }
 }
 
+/// Recording quality preset: trades clip file size against image detail.
+/// The base bitrate is the 1080p60 target; other resolutions and frame
+/// rates scale from it (see `target_bitrate`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordingQuality {
+    /// ~45 MB per 30 s clip at 1080p60.
+    Economy,
+    /// ~75 MB per 30 s clip at 1080p60.
+    #[default]
+    Balanced,
+    /// ~113 MB per 30 s clip at 1080p60.
+    High,
+}
+
+impl RecordingQuality {
+    /// Target video bitrate at 1080p60, in bits per second.
+    pub fn base_bps(self) -> u64 {
+        match self {
+            RecordingQuality::Economy => 12_000_000,
+            RecordingQuality::Balanced => 20_000_000,
+            RecordingQuality::High => 30_000_000,
+        }
+    }
+}
+
 /// ClipaAe's signature red, used when no accent colour is stored yet.
 pub fn default_accent_color() -> String {
     "#c20114".into()
@@ -206,6 +232,9 @@ pub struct Config {
     pub mode: CaptureMode,
     pub fps: u32,
     pub height: u32,
+    /// Recording quality preset (clip file size vs image detail).
+    #[serde(default)]
+    pub quality: RecordingQuality,
     pub recording_hotkey: String,
     /// Length of the saved clip in seconds.
     pub buffer_secs: u32,
@@ -272,6 +301,7 @@ impl Default for Config {
             mode: CaptureMode::GameDetection,
             fps: 60,
             height: 1080,
+            quality: RecordingQuality::Balanced,
             recording_hotkey: "Ctrl+Alt+R".into(),
             buffer_secs: 60,
             hotkey: "Alt+S".into(),
@@ -503,12 +533,16 @@ pub fn scale_dimensions(src_w: u32, src_h: u32, target_height: u32) -> (u32, u32
     (ow, oh)
 }
 
-/// Scale video bitrate proportionally to pixel rate around a 1080p60 = 20 Mbps baseline.
-pub fn target_bitrate(out_w: u32, out_h: u32, fps: u32) -> u32 {
-    let px_per_sec = (out_w as u64) * (out_h as u64) * (fps.max(1) as u64);
-    let base_px = 1920u64 * 1080 * 60;
-    let bps = (px_per_sec * 30_000_000) / base_px;
-    bps.clamp(8_000_000, 80_000_000) as u32
+/// Target video bitrate for an output size, frame rate and quality preset.
+///
+/// Scaling is sublinear (pixel-rate ratio to the 0.8 power): doubling the
+/// resolution or frame rate needs less than double the bitrate for the
+/// same perceived quality, so 1440p and 120 FPS clips do not balloon.
+pub fn target_bitrate(out_w: u32, out_h: u32, fps: u32, quality: RecordingQuality) -> u32 {
+    let px_per_sec = (out_w as f64) * (out_h as f64) * (fps.max(1) as f64);
+    let base_px = 1920.0 * 1080.0 * 60.0;
+    let scaled = quality.base_bps() as f64 * (px_per_sec / base_px).powf(0.8);
+    scaled.round().clamp(6_000_000.0, 45_000_000.0) as u32
 }
 
 /// Locate FFmpeg in a bundle, development checkout, or PATH.
@@ -793,9 +827,29 @@ mod tests {
 
     #[test]
     fn target_bitrate_scales_within_bounds() {
-        assert_eq!(target_bitrate(1920, 1080, 60), 30_000_000);
-        assert_eq!(target_bitrate(1280, 720, 30), 8_000_000);
-        assert_eq!(target_bitrate(1920, 1080, 240), 80_000_000);
+        use RecordingQuality::{Balanced, Economy, High};
+        // Presets at the 1080p60 baseline.
+        assert_eq!(target_bitrate(1920, 1080, 60, Economy), 12_000_000);
+        assert_eq!(target_bitrate(1920, 1080, 60, Balanced), 20_000_000);
+        assert_eq!(target_bitrate(1920, 1080, 60, High), 30_000_000);
+        // Sublinear scaling: 1440p60 and 1080p120 stay well under the
+        // old linear targets (53 Mbps and 60 Mbps at the high preset).
+        let p1440 = target_bitrate(2560, 1440, 60, Balanced);
+        assert!((30_000_000..33_000_000).contains(&p1440), "1440p60 balanced: {p1440}");
+        let fps120 = target_bitrate(1920, 1080, 120, Balanced);
+        assert!((33_000_000..36_000_000).contains(&fps120), "1080p120 balanced: {fps120}");
+        // Low end stays near the floor; the cap binds at 4K high.
+        let low = target_bitrate(1280, 720, 30, Balanced);
+        assert!((6_000_000..6_500_000).contains(&low), "720p30 balanced: {low}");
+        assert_eq!(target_bitrate(3840, 2160, 60, High), 45_000_000);
+    }
+
+    #[test]
+    fn quality_defaults_to_balanced_for_old_configs() {
+        let config: Config = serde_json::from_str(r#"{"fps":60}"#).unwrap();
+        assert_eq!(config.quality, RecordingQuality::Balanced);
+        let config: Config = serde_json::from_str(r#"{"quality":"economy"}"#).unwrap();
+        assert_eq!(config.quality, RecordingQuality::Economy);
     }
 
     #[test]

@@ -7,6 +7,7 @@ export const config: Config = {
   mode: 'GameDetection',
   fps: 60,
   height: 1080,
+  quality: 'balanced',
   buffer_secs: 30,
   hotkey: 'Alt+S',
   audio_mode: 'Devices',

@@ -16,7 +16,9 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncH264VProfile_Main, IMF2DBuffer, IMFDXGIDeviceManager, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
+    eAVEncCommonRateControlMode_PeakConstrainedVBR, eAVEncH264VProfile_Main,
+    CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate, CODECAPI_AVEncCommonRateControlMode,
+    ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFCreateSinkWriterFromMediaSink, MFMediaType_Audio, MFMediaType_Video, MFShutdown, MFStartup,
     MFNominalRange_0_255, MFNominalRange_16_235, MFVideoFormat_ARGB32, MFVideoFormat_H264,
@@ -26,8 +28,10 @@ use windows::Win32::Media::MediaFoundation::{
     MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
     MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE, MF_MT_MAX_KEYFRAME_SPACING, MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO,
     MF_MT_SUBTYPE, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES, MF_MT_YUV_MATRIX,
-    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER, MF_VERSION,
+    MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER, MF_SINK_WRITER_ENCODER_CONFIG,
+    MF_VERSION,
 };
+use windows::Win32::System::Variant::{VARIANT, VT_UI4};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
 use windows::{
@@ -36,6 +40,44 @@ use windows::{
 };
 
 pub type Err = Box<dyn std::error::Error + Send + Sync>;
+
+fn variant_ui4(value: u32) -> VARIANT {
+    let mut variant = VARIANT::default();
+    unsafe {
+        (*variant.Anonymous.Anonymous).vt = VT_UI4;
+        (*variant.Anonymous.Anonymous).Anonymous.ulVal = value;
+    }
+    variant
+}
+
+/// Bound the hardware encoder's rate control to the requested bitrate.
+///
+/// `MF_MT_AVG_BITRATE` alone is not enough on every vendor: AMD's AMF
+/// encoder treats it as a VBR target with a default peak of 2x and
+/// rides near that peak in high-motion scenes, doubling clip sizes
+/// (a 30 Mbps target produced 60 Mbps clips). Peak-constrained VBR
+/// with an explicit mean and a 1.25x peak keeps sizes predictable
+/// while leaving headroom for busy frames. Best effort: encoders
+/// that reject a property simply keep their defaults.
+fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32) {
+    unsafe {
+        let mut codec_ptr: *mut core::ffi::c_void = core::ptr::null_mut();
+        if writer
+            .GetServiceForStream(video_stream, &MF_SINK_WRITER_ENCODER_CONFIG, &ICodecAPI::IID, &mut codec_ptr)
+            .is_err()
+            || codec_ptr.is_null()
+        {
+            return;
+        }
+        let codec = ICodecAPI::from_raw(codec_ptr);
+        let mode = variant_ui4(eAVEncCommonRateControlMode_PeakConstrainedVBR.0 as u32);
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonRateControlMode, &mode);
+        let mean = variant_ui4(bitrate);
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonMeanBitRate, &mean);
+        let peak = variant_ui4(bitrate.saturating_mul(5) / 4);
+        let _ = codec.SetValue(&CODECAPI_AVEncCommonMaxBitRate, &peak);
+    }
+}
 
 /// Ensure COM MTA is initialized on the calling worker thread.
 pub fn ensure_com_mta() {
@@ -202,6 +244,7 @@ impl SampleWriter {
             v_in.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
             v_in.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB.0 as u32)?;
             writer.SetInputMediaType(video_stream, &v_in, None)?;
+            bound_encoder_rate_control(&writer, video_stream, bitrate);
 
             let mut audio_streams = Vec::with_capacity(audio_tracks);
             for _ in 0..audio_tracks {

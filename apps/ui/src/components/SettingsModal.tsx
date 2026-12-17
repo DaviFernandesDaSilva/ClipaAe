@@ -28,6 +28,7 @@ import type {
   Config,
   OverlayPosition,
   RecordingProfile,
+  RecordingQuality,
 } from '../types';
 import { Modal } from './Modal';
 import type { ThemePreference } from '../theme';
@@ -992,6 +993,18 @@ export function SettingsModal({
                       onChange={(fps) => updateDraft((d) => ({ ...d, fps }))}
                     />
                   </div>
+                  <SettingChoices<RecordingQuality>
+                    id="capture-quality"
+                    label={t('settings.video.quality')}
+                    value={draft.quality ?? 'balanced'}
+                    options={[
+                      { value: 'economy', label: t('settings.video.qualityEconomy') },
+                      { value: 'balanced', label: t('settings.video.qualityBalanced') },
+                      { value: 'high', label: t('settings.video.qualityHigh') },
+                    ]}
+                    onChange={(quality) => updateDraft((d) => ({ ...d, quality }))}
+                  />
+                  <p className="settings-description">{t('settings.video.qualityHelp')}</p>
                 </section>
 
                 <AudioRoutingSection
