@@ -4,6 +4,7 @@ import {
   Bell,
   FolderOpen,
   Gamepad2,
+  Gauge,
   Keyboard,
   LifeBuoy,
   Monitor,
@@ -15,7 +16,8 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { exportDiagnostics, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { assumedWidth, estimateClipBytes, formatMB, formatMbps, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
 
 const FEEDBACK_WHATSAPP = '5588992597379';
@@ -27,6 +29,7 @@ import type {
   ClipSound,
   Config,
   OverlayPosition,
+  PerfStats,
   RecordingProfile,
   RecordingQuality,
 } from '../types';
@@ -538,6 +541,7 @@ export function SettingsModal({
           { id: 'clipping', label: t('settings.cat.clipping'), icon: Scissors },
           { id: 'recording', label: t('settings.cat.recording'), icon: Video },
           { id: 'capture', label: t('settings.cat.capture'), icon: Gamepad2 },
+          { id: 'performance', label: t('settings.cat.performance'), icon: Gauge },
         ]
       : []),
     { id: 'library', label: t('settings.cat.library'), icon: FolderOpen },
@@ -555,6 +559,7 @@ export function SettingsModal({
     clipping: { label: 'settings.cat.clipping', desc: 'settings.cat.clipping.desc' },
     recording: { label: 'settings.cat.recording', desc: 'settings.cat.recording.desc' },
     capture: { label: 'settings.cat.capture', desc: 'settings.cat.capture.desc' },
+    performance: { label: 'settings.cat.performance', desc: 'settings.cat.performance.desc' },
     library: { label: 'settings.cat.library', desc: 'settings.cat.library.desc' },
     appearance: { label: 'settings.cat.appearance', desc: 'settings.cat.appearance.desc' },
     notifications: { label: 'settings.cat.notifications', desc: 'settings.cat.notifications.desc' },
@@ -574,6 +579,21 @@ export function SettingsModal({
   const [recordingKey, setRecordingKey] = useState<'hotkey' | 'recording_hotkey' | null>(null);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  const [perf, setPerf] = useState<PerfStats | null>(null);
+
+  // Live performance numbers while the Desempenho tab is open.
+  useEffect(() => {
+    if (currentTab !== 'performance' || !platform.recording) return;
+    let alive = true;
+    const read = () => {
+      getRecorderStatus()
+        .then((st) => { if (alive) setPerf(st?.perf ?? null); })
+        .catch(() => { if (alive) setPerf(null); });
+    };
+    read();
+    const timer = window.setInterval(read, 1000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [currentTab, platform.recording]);
 
   const updateDraft = useCallback((updaterFn: (prev: Config) => Config) => {
     setDraft((prev) => {
@@ -1334,7 +1354,89 @@ export function SettingsModal({
                 )}
               </>
             )}
-          </div>
+              </div>
+              <div
+                id="settings-panel-performance"
+                className="settings-panel"
+                role="tabpanel"
+                aria-labelledby="settings-tab-performance"
+                hidden={currentTab !== 'performance'}
+                tabIndex={0}
+              >
+                {panelHead('performance')}
+                {(() => {
+                  const quality = draft.quality ?? 'balanced';
+                  const outH = perf?.out_height || (draft.height > 0 ? draft.height : 1080);
+                  const outW = perf?.out_width || assumedWidth(outH);
+                  const targetBps = targetBitrateBps(outW, outH, draft.fps, quality);
+                  const clipBytes = estimateClipBytes(targetBps, draft.buffer_secs);
+                  const ctrlvBytes = draft.share_target_mb > 0
+                    ? Math.min(clipBytes, draft.share_target_mb * 1_000_000)
+                    : clipBytes;
+                  const approx = perf ? '' : '~';
+                  const appBytes = perf?.process_memory_bytes != null
+                    ? perf.process_memory_bytes - perf.buffer_bytes
+                    : null;
+                  return (
+                    <>
+                      {perf ? (
+                        <section className="settings-section">
+                          <h3>{t('settings.perf.live')}</h3>
+                          <div className="settings-grid">
+                            <div className="field-group">
+                              <span>{t('settings.perf.recorder')}</span>
+                              <strong>
+                                {perf.process_memory_bytes != null ? formatMB(perf.process_memory_bytes) : '—'}
+                                {appBytes != null && appBytes > 0
+                                  ? ` (${t('settings.perf.app')} ~${formatMB(appBytes)} + ${t('settings.perf.buffer')} ${formatMB(perf.buffer_bytes)})`
+                                  : ''}
+                              </strong>
+                            </div>
+                            <div className="field-group">
+                              <span>{t('settings.perf.buffer')}</span>
+                              <strong>
+                                {formatMB(perf.buffer_bytes)} / {formatMB(perf.buffer_max_bytes)}
+                                {` · ${Math.round(perf.buffer_secs_held)}s ${t('settings.perf.of')} ${draft.buffer_secs}s`}
+                              </strong>
+                              <div className="perf-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                                aria-valuenow={Math.round((perf.buffer_bytes / Math.max(1, perf.buffer_max_bytes)) * 100)}>
+                                <div style={{ width: `${Math.min(100, (perf.buffer_bytes / Math.max(1, perf.buffer_max_bytes)) * 100)}%` }} />
+                              </div>
+                            </div>
+                            <div className="field-group">
+                              <span>{t('settings.perf.encoder')}</span>
+                              <strong>
+                                {perf.encoder_name}
+                                {` · ${perf.measured_bitrate_bps != null ? formatMbps(perf.measured_bitrate_bps) : '—'} (${t('settings.perf.target')} ${formatMbps(targetBps)})`}
+                              </strong>
+                            </div>
+                            <div className="field-group">
+                              <span>{t('settings.perf.dropped')}</span>
+                              <strong>{perf.dropped_frames}</strong>
+                            </div>
+                          </div>
+                        </section>
+                      ) : (
+                        <p className="settings-description" role="status">{t('settings.perf.offline')}</p>
+                      )}
+                      <section className="settings-section">
+                        <h3>{t('settings.perf.estimates')}</h3>
+                        <div className="settings-grid">
+                          <div className="field-group">
+                            <span>{t('settings.perf.clipEstimate')}</span>
+                            <strong>{approx}{formatMB(clipBytes)}</strong>
+                          </div>
+                          <div className="field-group">
+                            <span>{t('settings.perf.ctrlvEstimate')}</span>
+                            <strong>{approx}{formatMB(ctrlvBytes)}</strong>
+                          </div>
+                        </div>
+                        <p className="settings-description">{t('settings.perf.tip')}</p>
+                      </section>
+                    </>
+                  );
+                })()}
+              </div>
 
           <div
             id="settings-panel-library"

@@ -2461,3 +2461,17 @@ kbd {
 .onboarding-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--surface-selected); }
 .onboarding-dot.active { background: var(--primary); }
 .onboarding-actions { display: flex; gap: 8px; }
+
+.perf-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-3, rgba(127, 127, 127, 0.25));
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.perf-bar > div {
+  height: 100%;
+  background: var(--accent, #c20114);
+  transition: width 0.4s ease;
+}
