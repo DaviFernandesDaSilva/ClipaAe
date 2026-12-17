@@ -134,6 +134,17 @@ fn encoder_avg_bitrate(device: &ID3D11Device, bitrate: u32) -> u32 {
             "encoder rate control: AMD adapter (vendor {vendor_id:#x}); MF_MT_AVG_BITRATE {avg} for target {bitrate} (AMF VBR peak compensation)"
         );
         avg
+    } else if vendor_id == 0x10de {
+        // NVENC's MF encoder also lacks the CodecAPI service
+        // (MF_E_UNSUPPORTED_SERVICE), so it runs VBR around the mean
+        // and overshoots in busy scenes (measured 37.8 Mbps average
+        // at a 30 Mbps target, ~1.26x). Divide by 1.3 to land the
+        // average on target.
+        let avg = (bitrate as f64 / 1.3).round() as u32;
+        eprintln!(
+            "encoder rate control: NVIDIA adapter (vendor {vendor_id:#x}); MF_MT_AVG_BITRATE {avg} for target {bitrate} (NVENC VBR overshoot compensation)"
+        );
+        avg
     } else {
         eprintln!("encoder rate control: adapter vendor {vendor_id:#x}; MF_MT_AVG_BITRATE {bitrate}");
         bitrate
@@ -336,6 +347,30 @@ impl SampleWriter {
         }
     }
 
+    /// Write one sample, retrying briefly on MF_E_SAMPLEALLOCATOR_EMPTY
+    /// (0xC00D4A3E): the sink writer returns it when the encoder has
+    /// not consumed the previous sample yet, and dropping the frame
+    /// (the old behavior) lost video/audio and flooded the log.
+    unsafe fn write_sample_retry(
+        &self,
+        stream: u32,
+        sample: &windows::Win32::Media::MediaFoundation::IMFSample,
+    ) -> Result<(), Err> {
+        unsafe {
+            let mut attempt = 0;
+            loop {
+                match self.writer.WriteSample(stream, sample) {
+                    Ok(()) => return Ok(()),
+                    Err(e) if e.code().0 == 0xC00D4A3Eu32 as i32 && attempt < 25 => {
+                        attempt += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+    }
+
     pub fn write_video(&self, tex: &ID3D11Texture2D, pts_100ns: i64, dur_100ns: i64) -> Result<(), Err> {
         unsafe {
             let buf = MFCreateDXGISurfaceBuffer(&ID3D11Texture2D::IID, tex, 0, false)?;
@@ -346,7 +381,7 @@ impl SampleWriter {
             sample.AddBuffer(&buf)?;
             sample.SetSampleTime(pts_100ns)?;
             sample.SetSampleDuration(dur_100ns)?;
-            self.writer.WriteSample(self.video_stream, &sample)?;
+            self.write_sample_retry(self.video_stream, &sample)?;
             Ok(())
         }
     }
@@ -366,7 +401,7 @@ impl SampleWriter {
             sample.AddBuffer(&buf)?;
             sample.SetSampleTime(pts_100ns)?;
             sample.SetSampleDuration(dur_100ns)?;
-            self.writer.WriteSample(self.audio_streams[track], &sample)?;
+            self.write_sample_retry(self.audio_streams[track], &sample)?;
             Ok(())
         }
     }

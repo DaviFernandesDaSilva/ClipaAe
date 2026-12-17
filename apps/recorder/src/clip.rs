@@ -66,7 +66,19 @@ pub fn save_replay(
                 if packet.info.keyframe {
                     sample.SetUINT32(&MFSampleExtension_CleanPoint, 1)?;
                 }
-                writer.WriteSample(ids[stream], &sample)?;
+                // Same transient as the live encoder: retry briefly on
+                // MF_E_SAMPLEALLOCATOR_EMPTY instead of failing the save.
+                let mut attempt = 0;
+                loop {
+                    match writer.WriteSample(ids[stream], &sample) {
+                        Ok(()) => break,
+                        Err(e) if e.code().0 == 0xC00D4A3Eu32 as i32 && attempt < 25 => {
+                            attempt += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(2));
+                        }
+                        Err(e) => return Err(e.into()),
+                    }
+                }
                 positions[stream] += 1;
             }
             writer.Finalize()?;

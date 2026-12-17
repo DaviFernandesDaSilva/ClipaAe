@@ -784,6 +784,16 @@ fn run_session(
         // replay encoder epoch instead of hanging forever.
         let mut slow_writes: u32 = 0;
         let mut restart_encoder = false;
+        // Throttled failure logging: an encoder that rejects every
+        // sample used to write 4 log lines per frame (a tester log
+        // reached 118 MB / 1M lines and the I/O itself stutters).
+        // Log the first failure and every 500th, with the running total.
+        let mut video_failures: u64 = 0;
+        let mut audio_failures: u64 = 0;
+        // Resize debounce: only restart the encoder epoch when the new
+        // size has been stable for ~500 ms (windowed games flap dims
+        // during alt-tab/resize and each restart clears the buffer).
+        let mut pending_dims: Option<((u32, u32), Instant)> = None;
 
         // Hard-hang watchdog: the slow-write counter above only runs
         // after write_video returns, so a WriteSample that never
@@ -903,7 +913,21 @@ fn run_session(
 
             // Drain the old epoch before clearing history. Pending saves still own their
             // immutable old-size snapshots and remain charged to this same memory budget.
-            let encode_tex = if cur_dims != active_dims {
+            let dims_changed = if cur_dims != active_dims {
+                match pending_dims {
+                    Some((dims, since)) if dims == cur_dims => {
+                        since.elapsed() >= Duration::from_millis(500)
+                    }
+                    _ => {
+                        pending_dims = Some((cur_dims, Instant::now()));
+                        false
+                    }
+                }
+            } else {
+                pending_dims = None;
+                false
+            };
+            let encode_tex = if dims_changed {
                 if let Some(replay) = &replay {
                     if let Some(CaptureWriter::Replay(writer)) = active.take() {
                         if let Err(error) = writer.finish() { eprintln!("draining replay encoder: {error}"); }
@@ -988,7 +1012,10 @@ fn run_session(
                         interruption = Some(format!("Could not write recording video: {e}"));
                         break;
                     }
-                    eprintln!("write_video failed: {e}");
+                    video_failures += 1;
+                    if video_failures == 1 || video_failures % 500 == 0 {
+                        eprintln!("write_video failed ({video_failures} total): {e}");
+                    }
                 } else {
                     if !recorded_frame {
                         recorded_frame = true;
@@ -1000,7 +1027,10 @@ fn run_session(
                 }
                 for (t, pcm) in pcms.iter().enumerate() {
                     if let Err(e) = writer.write_audio(t, pcm, a_pts, a_dur) {
-                        eprintln!("write_audio[{t}] failed: {e}");
+                        audio_failures += 1;
+                        if audio_failures == 1 || audio_failures % 500 == 0 {
+                            eprintln!("write_audio[{t}] failed ({audio_failures} total): {e}");
+                        }
                         if screen.is_some() {
                             interruption = Some(format!("Could not write recording audio: {e}"));
                             break;
