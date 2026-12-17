@@ -2306,6 +2306,32 @@ kbd {
   }
 }
 @media (max-height: 760px) {
+  /* Short windows (down to the 660px minimum): tighten settings spacing
+     so the Clip essentials stay on the first screen without scrolling. */
+  .settings-body {
+    padding-top: 14px;
+    padding-bottom: 14px;
+  }
+  .settings-panel {
+    gap: 12px;
+  }
+  .settings-panel-head h3 {
+    font-size: 18px;
+  }
+  .settings-panel-head p {
+    margin-top: 2px;
+  }
+  .settings-panel > .settings-section {
+    padding-top: 11px;
+    padding-bottom: 11px;
+  }
+  .settings-section {
+    gap: 8px;
+  }
+  .setting-choices legend,
+  .theme-picker legend {
+    margin-bottom: 5px;
+  }
   .timeline-deck {
     padding: 10px 20px 12px;
   }

@@ -6,8 +6,8 @@ test('checks once on launch, never downloads without confirmation, and supports 
   const notice = page.getByRole('complementary', { name: 'App update available' });
   await expect(notice).toContainText('0.5.0');
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Encore 0.5.0' });
-  await expect(dialog).toContainText('current replay buffer and unsaved edits will be cleared');
+  const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
+  await expect(dialog).toContainText('The download opens in your browser');
   await expect(dialog).toContainText('Better capture');
   await dialog.getByRole('button', { name: 'Later', exact: true }).click();
   await notice.getByRole('button', { name: 'Later', exact: true }).click();
@@ -19,7 +19,7 @@ test('checks once on launch, never downloads without confirmation, and supports 
   expect(calls).not.toContain('stop_recorder');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Support', exact: true }).click();
-  await page.getByRole('button', { name: 'Review Encore 0.5.0' }).click();
+  await page.getByRole('button', { name: 'Review ClipaAe 0.5.0' }).click();
   await expect(dialog).toBeVisible();
   expect(errors).toEqual([]);
 });
@@ -50,7 +50,7 @@ test('offline startup leaves the library usable and manual retry can find a rele
     };
   });
   await page.getByRole('button', { name: 'Check for updates', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Review Encore 0.5.0' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review ClipaAe 0.5.0' })).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -58,7 +58,7 @@ test('offline startup leaves the library usable and manual retry can find a rele
 test('confirmation opens the browser download and unlocks the UI', async ({ page }, testInfo) => {
   const errors = await mockDesktop(page, { update: '0.5.0' });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Encore 0.5.0' });
+  const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
   await page.screenshot({ path: testInfo.outputPath('update-confirmation.png') });
   await expect(dialog).toContainText('The download opens in your browser');
   await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
@@ -73,7 +73,7 @@ test('confirmation opens the browser download and unlocks the UI', async ({ page
 test('failed download opening unlocks the UI and allows a fresh check', async ({ page }) => {
   const errors = await mockDesktop(page, { update: '0.5.0', updateInstallError: true });
   await page.getByRole('button', { name: 'Review update', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Encore 0.5.0' });
+  const dialog = page.getByRole('dialog', { name: 'ClipaAe 0.5.0' });
   await dialog.getByRole('button', { name: 'Download update', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not open the download page');
   await expect(dialog.getByRole('button', { name: 'Later', exact: true })).toBeEnabled();
@@ -90,7 +90,7 @@ test('stable macOS shows its version and checks the signed feed once', async ({ 
   await expect(page.getByRole('complementary', { name: 'App update available' })).toContainText('0.7.0');
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Support', exact: true }).click();
-  await expect(page.getByText(/^Encore \d+\.\d+\.\d+ · Checks when you open the library\.$/)).toBeVisible();
+  await expect(page.getByText(/^ClipaAe \d+\.\d+\.\d+ · Checks when you open the library\.$/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check for updates', exact: true })).toBeEnabled();
   expect(await page.evaluate(() => window.__uiCalls.filter((c) => c.command === 'check_for_updates').length)).toBe(1);
   expect(errors).toEqual([]);
@@ -100,7 +100,7 @@ test('previews without in-app updates still show the installed version', async (
   const errors = await mockDesktop(page, { platform: 'macos', nativeRecording: true });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Support', exact: true }).click();
-  await expect(page.getByText(/^Encore \d+\.\d+\.\d+.* · Update this preview through the download page or your package manager\.$/)).toBeVisible();
+  await expect(page.getByText(/^ClipaAe \d+\.\d+\.\d+.* · Update this preview through the download page or your package manager\.$/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Check for updates', exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => window.__uiCalls.some((c) => c.command === 'check_for_updates'))).toBe(false);
   expect(errors).toEqual([]);

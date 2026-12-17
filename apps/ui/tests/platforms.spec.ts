@@ -91,7 +91,7 @@ test('macOS settings manage every recorder permission in one place', async ({ pa
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Support', exact: true }).click();
   const section = page.getByRole('region', { name: 'Permissions', exact: true });
-  await expect(section).toContainText('Encore Recorder');
+  await expect(section).toContainText('ClipaAe Recorder');
   await expect(section).toContainText('ad-hoc signature');
 
   const microphone = section.getByRole('listitem').filter({ hasText: 'Microphone' });
