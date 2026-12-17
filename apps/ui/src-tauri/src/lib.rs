@@ -258,7 +258,7 @@ async fn trigger_save_clip() -> Result<(), String> {
 async fn preview_clip_sound(sound: encore_common::ClipSound) -> Result<(), String> {
     #[cfg(windows)]
     {
-        run_blocking(|| match ipc::send_request(&IpcRequest::PreviewClipSound(sound)) {
+        run_blocking(move || match ipc::send_request(&IpcRequest::PreviewClipSound(sound)) {
             Ok(IpcResponse::Ok) => Ok(()),
             Ok(IpcResponse::Err(e)) => Err(e),
             Err(e) => Err(format!("Recorder is offline: {e}")),
