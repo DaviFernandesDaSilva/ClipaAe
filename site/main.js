@@ -288,6 +288,75 @@
   }
 })();
 
+// Smooth inertial scrolling (Lenis-style) for mouse wheels.
+(() => {
+  if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return;
+  let target = window.scrollY;
+  let current = window.scrollY;
+  let raf = 0;
+  let animating = false;
+
+  const maxScroll = () => document.documentElement.scrollHeight - innerHeight;
+  const clamp = (value) => Math.max(0, Math.min(value, maxScroll()));
+
+  const step = () => {
+    current += (target - current) * 0.1;
+    if (Math.abs(target - current) < 0.5) {
+      current = target;
+      animating = false;
+      window.scrollTo(0, current);
+      return;
+    }
+    window.scrollTo(0, current);
+    raf = requestAnimationFrame(step);
+  };
+  const kick = () => {
+    if (!animating) {
+      animating = true;
+      raf = requestAnimationFrame(step);
+    }
+  };
+
+  window.addEventListener(
+    'wheel',
+    (event) => {
+      if (event.ctrlKey) return; // keep pinch-zoom native
+      event.preventDefault();
+      const delta = event.deltaMode === 1 ? event.deltaY * 33 : event.deltaY;
+      target = clamp(target + delta);
+      kick();
+    },
+    { passive: false },
+  );
+
+  // Keep in sync with scrollbar drags, keyboard and anchor jumps.
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!animating) {
+        target = window.scrollY;
+        current = window.scrollY;
+      }
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', () => {
+    target = clamp(target);
+  });
+  document.documentElement.classList.add('smooth-scroll');
+  for (const link of document.querySelectorAll('a[href^="#"]')) {
+    link.addEventListener('click', (event) => {
+      const id = link.getAttribute('href').slice(1);
+      const el = id ? document.getElementById(id) : null;
+      if (!el) return;
+      event.preventDefault();
+      target = clamp(el.getBoundingClientRect().top + window.scrollY - 84);
+      kick();
+      history.replaceState(null, '', `#${id}`);
+    });
+  }
+})();
+
 // Mobile sticky download bar appears after the hero.
 (() => {
   const bar = document.querySelector('#mobile-download');
