@@ -47,6 +47,15 @@
     ],
     "targets": [
       "app"
-    ]
+    ],
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_CLIPAAE_UPDATER_PUBKEY",
+      "endpoints": [
+        "https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest/download/latest.json"
+      ]
+    }
   }
 }

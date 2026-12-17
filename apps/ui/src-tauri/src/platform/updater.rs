@@ -1,12 +1,17 @@
 //! Update checks against ClipaAe's own GitHub releases.
 //!
-//! There is no signed auto-install channel yet, so "installing" an
-//! update means opening the release download in the browser; the user
-//! runs the installer manually. The check itself runs on launch and
-//! from Settings, exactly like a signed updater would.
+//! The check reads the latest release from the GitHub API for version
+//! and notes. Installing uses the Tauri updater plugin: it downloads
+//! the signed NSIS installer named by the release's `latest.json`,
+//! verifies the minisign signature against the pubkey in
+//! tauri.conf.json, installs silently and restarts the app. When the
+//! signed channel is unavailable (older release without latest.json,
+//! placeholder pubkey in a dev build), installing falls back to
+//! opening the release download in the browser.
 use std::sync::Mutex;
 use tauri::{ipc::Channel, AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 const RELEASES_API: &str =
     "https://api.github.com/repos/DaviFernandesDaSilva/ClipaAe/releases/latest";
@@ -127,24 +132,69 @@ pub async fn check_for_updates(
     }
 }
 
+/// Install the available update. Returns true when the signed
+/// auto-install ran (the app restarts itself), false when it fell
+/// back to opening the download in the browser.
 #[tauri::command]
 pub async fn install_update(
     app: AppHandle,
     state: State<'_, UpdateState>,
     on_progress: Channel<UpdateProgress>,
+) -> Result<bool, String> {
+    match install_signed(&app, &on_progress).await {
+        Ok(()) => Ok(true),
+        Err(reason) => {
+            eprintln!("signed update unavailable ({reason}); opening the download page");
+            let _ = on_progress.send(UpdateProgress::Preparing);
+            let url = state
+                .download_url
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| RELEASES_PAGE.to_string());
+            app.opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| format!("Could not open the download page: {e}"))?;
+            let _ = on_progress.send(UpdateProgress::Installing);
+            Ok(false)
+        }
+    }
+}
+
+async fn install_signed(
+    app: &AppHandle,
+    on_progress: &Channel<UpdateProgress>,
 ) -> Result<(), String> {
+    let update = app
+        .updater()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no signed update offered".to_string())?;
+    // The installer replaces files the recorder is running from, so
+    // stop it before installing; the restarted app starts the clipper
+    // again when configured to.
     let _ = on_progress.send(UpdateProgress::Preparing);
-    let url = state
-        .download_url
-        .lock()
-        .unwrap()
-        .clone()
-        .unwrap_or_else(|| RELEASES_PAGE.to_string());
-    app.opener()
-        .open_url(url, None::<&str>)
-        .map_err(|e| format!("Could not open the download page: {e}"))?;
-    let _ = on_progress.send(UpdateProgress::Installing);
-    Ok(())
+    crate::stop_recorder_blocking();
+    let downloaded = std::sync::atomic::AtomicUsize::new(0);
+    let progress = on_progress.clone();
+    update
+        .download_and_install(
+            |chunk, total| {
+                let done = downloaded.fetch_add(chunk, std::sync::atomic::Ordering::Relaxed) + chunk;
+                let _ = progress.send(UpdateProgress::Downloading {
+                    downloaded: done,
+                    total,
+                });
+            },
+            || {
+                let _ = on_progress.send(UpdateProgress::Installing);
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 pub fn resume_after_update(app: &AppHandle) {

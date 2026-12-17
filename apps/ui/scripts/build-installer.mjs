@@ -48,3 +48,18 @@ run(
   ui,
 );
 console.log('Installer ready in target/release/bundle/nsis/');
+
+// Signed auto-update manifest (latest.json) for the Tauri updater.
+// Needs the signing key; without it the build still produces a
+// manual installer, it just cannot be auto-installed by the app.
+if (process.env.TAURI_SIGNING_PRIVATE_KEY) {
+  run(
+    process.execPath,
+    [fileURLToPath(new URL('./make-latest-json.mjs', import.meta.url))],
+    ui,
+  );
+} else {
+  console.log(
+    'TAURI_SIGNING_PRIVATE_KEY not set: skipping latest.json (manual install only).',
+  );
+}

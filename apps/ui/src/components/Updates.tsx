@@ -65,9 +65,13 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
       </div>
       <div className="modal-body update-body">
         {updater.update.notes && <div className="update-notes">{updater.update.notes}</div>}
-        <p>{t('updates.manualHelp')}</p>
+        <p>{t('updates.willRestart')}</p>
         <div aria-live="polite">
-          {(updater.phase === 'preparing' || updater.phase === 'installing' || updater.phase === 'downloading') && <p>{t('updates.openingDownload')}</p>}
+          {updater.phase === 'downloading' && <p>{updater.progress.total
+            ? t('updates.downloadingPercent', { percent: Math.min(100, Math.round((updater.progress.downloaded / updater.progress.total) * 100)) })
+            : t('updates.downloading')}</p>}
+          {updater.phase === 'preparing' && <p>{t('updates.finishing')}</p>}
+          {updater.phase === 'installing' && <p>{t('updates.installing')}</p>}
           {updater.phase === 'opened' && <p>{t('updates.openedDownload')}</p>}
           {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
         </div>
@@ -77,7 +81,7 @@ export function UpdateDialog({ updater }: { updater: Updater }) {
         {updater.phase === 'error' ? <button type="button" className="btn-primary" onClick={() => void updater.check()}>{t('updates.checkAgain')}</button>
           : updater.phase === 'opened' ? <button type="button" className="btn-primary" onClick={updater.close}>{t('updates.closeUpdate')}</button>
           : <button type="button" className="btn-primary" disabled={updater.busy || updater.phase === 'checking'} onClick={() => void updater.install()}>
-            {updater.busy ? t('updates.updating') : t('updates.downloadUpdate')}
+            {updater.busy ? t('updates.updating') : t('updates.updateAndRestart')}
           </button>}
       </div>
     </Modal>

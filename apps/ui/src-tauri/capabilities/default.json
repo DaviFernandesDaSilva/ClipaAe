@@ -2,7 +2,9 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for ClipaAe desktop window",
-  "windows": ["main"],
+  "windows": [
+    "main"
+  ],
   "permissions": [
     "core:default",
     "core:window:allow-set-theme",
@@ -10,9 +12,15 @@
     {
       "identifier": "opener:allow-open-url",
       "allow": [
-        { "url": "https://wa.me/*" },
-        { "url": "https://github.com/DaviFernandesDaSilva/ClipaAe/*" }
+        {
+          "url": "https://wa.me/*"
+        },
+        {
+          "url": "https://github.com/DaviFernandesDaSilva/ClipaAe/*"
+        }
       ]
-    }
+    },
+    "updater:default",
+    "process:allow-restart"
   ]
 }

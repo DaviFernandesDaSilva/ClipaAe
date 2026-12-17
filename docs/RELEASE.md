@@ -29,6 +29,24 @@ Ninguém edita esses arquivos na mão — o script de bump cuida de todos:
 O CI roda `scripts/check-version.mjs` e reprova se qualquer fonte
 divergir — inclusive se a tag não bater com os arquivos.
 
+## Chave de assinatura do updater (uma vez só)
+
+O auto-update usa assinatura minisign: o app só instala atualização
+assinada com a chave privada correspondente à pública do
+`tauri.conf.json` (`plugins.updater.pubkey`). Gere o par uma única
+vez, na tua máquina:
+
+```powershell
+cd apps/ui
+npx tauri signer generate -w $env:USERPROFILE\.tauri\clipaae.key
+```
+
+Ele pede uma senha e imprime a chave pública. Cole a pública em
+`plugins.updater.pubkey` no `apps/ui/src-tauri/tauri.conf.json` e
+commite. **Guarde a privada e a senha fora do repo** (gerenciador de
+senhas + backup): se perder, nenhuma instalação existente aceita
+auto-update de novo — só instalando na mão. Nunca commite a privada.
+
 ## Passo a passo
 
 1. **Termina a mudança** e confirma que os testes passam
@@ -41,13 +59,21 @@ divergir — inclusive se a tag não bater com os arquivos.
 4. **Confere e commita**:
    - `node scripts/check-version.mjs`
    - `git diff` pra revisar, depois commit + push. Espera o CI ficar verde.
-5. **Gera o instalador**:
+5. **Gera o instalador** (com a chave de assinatura do updater, pra
+   release sair atualizável pelo próprio app):
    - `Stop-Process -Name clipaae-recorder -Force` (se o ClipaAe estiver aberto)
+   - `$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $env:USERPROFILE\.tauri\clipaae.key -Raw`
+   - `$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha da chave>"`
    - `node apps/ui/scripts/build-installer.mjs`
-   - O `.exe` sai em `target/release/bundle/nsis/ClipaAe_X.Y.Z_x64-setup.exe`
+   - O `.exe` sai em `target/release/bundle/nsis/ClipaAe_X.Y.Z_x64-setup.exe`,
+     junto com o `.sig` e o `latest.json` (manifesto do updater)
 6. **Teste de instalação limpa** (o portão — só publica se passar):
    - Renomeia `%APPDATA%\ClipaAe` pra `ClipaAe-backup`
    - Instala pelo `.exe` novo: arte do instalador, tela da licença, boas-vindas
+   - Sobe o `.exe` **e o `latest.json`** na release do GitHub — é o
+     `latest.json` que o botão "Atualizar e reiniciar" do app lê
+     (a assinatura dentro dele é conferida contra a chave pública do
+     `tauri.conf.json`; sem ele o app cai pro download manual)
    - Clipa num jogo (Alt+S): aviso na tela, som, selo "Novo"
    - Fecha pra bandeja e clipa de novo
    - Restaura: apaga a pasta nova e renomeia o backup de volta

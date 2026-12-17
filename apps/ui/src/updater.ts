@@ -63,10 +63,11 @@ export function useUpdater() {
         setPhase(event.phase);
         if (event.phase === 'downloading') setProgress(event);
       };
-      await invoke<void>('install_update', { onProgress });
-      // Manual channel: the download opened in the browser; the user
-      // runs the installer themselves, so the UI unlocks again.
-      setPhase('opened');
+      const autoInstalled = await invoke<boolean>('install_update', { onProgress });
+      // Signed channel: the app restarts into the new build on its
+      // own. Manual fallback: the download opened in the browser and
+      // the user runs the installer themselves, so the UI unlocks.
+      if (!autoInstalled) setPhase('opened');
     } catch (e) {
       setError(String(e));
       setPhase('error');

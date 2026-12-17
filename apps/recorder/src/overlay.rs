@@ -361,6 +361,14 @@ fn load_thumbnail(clip: &std::path::Path) -> Option<ThumbImage> {
     let ffmpeg = crate::clip::ffmpeg_path();
     let run = |seek_args: &[&str]| -> bool {
         let mut cmd = std::process::Command::new(&ffmpeg);
+        // The recorder runs without a console, so a console child
+        // without CREATE_NO_WINDOW pops a CMD window over the game on
+        // every clip (reported by a tester playing CS).
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000);
+        }
         cmd.args(["-y"]).args(seek_args).arg("-i").arg(clip)
             .args(["-vframes", "1", "-vf", "scale=256:-2", "-q:v", "4"])
             .arg(&out)
