@@ -1095,6 +1095,25 @@ export function SettingsModal({
                 tabIndex={0}
               >
                 {panelHead('recording')}
+                <section className="settings-section">
+                  <div className="field-group">
+                    <label htmlFor="stretch-mode">{t('settings.stretchMode')}</label>
+                    <select
+                      id="stretch-mode"
+                      value={draft.stretch_mode}
+                      onChange={(e) =>
+                        updateDraft((d) => ({ ...d, stretch_mode: e.target.value as Config['stretch_mode'] }))
+                      }
+                    >
+                      <option value="auto">{t('settings.stretchMode.auto')}</option>
+                      <option value="always">{t('settings.stretchMode.always')}</option>
+                      <option value="never">{t('settings.stretchMode.never')}</option>
+                    </select>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      {t('settings.stretchMode.help')}
+                    </div>
+                  </div>
+                </section>
                 {platform.os === 'windows' && (
                   <section className="settings-section">
                     <h3>{t('settings.recordingShortcut')}</h3>

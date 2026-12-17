@@ -23,6 +23,7 @@ export const config: Config = {
   overlay_position: 'top_right',
   overlay_duration_secs: 3,
   overlay_show_thumbnail: true,
+  stretch_mode: 'auto',
   share_target_mb: 19,
   clip_filename_pattern: 'ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}',
   language: 'en',

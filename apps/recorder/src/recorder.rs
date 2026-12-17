@@ -308,10 +308,64 @@ fn target_is_available(target: CaptureTarget, owner_pid: Option<u32>) -> bool {
 
 fn open_replay_encoder(
     gpu: &MfGpu, replay: Arc<Mutex<RingBuffer>>, input: (u32, u32), height: u32, fps: u32,
-    quality: encore_common::RecordingQuality,
+    quality: encore_common::RecordingQuality, display: Option<(u32, u32)>, stretch: bool,
 ) -> Result<ReplayEncoder, Err> {
-    let output = encore_common::scale_dimensions(input.0, input.1, height);
+    let output = encore_common::output_dimensions(input.0, input.1, height, display, stretch);
+    if output != encore_common::scale_dimensions(input.0, input.1, height) {
+        eprintln!(
+            "stretched resolution: frame {}x{} on display {:?} -> encoding {}x{}",
+            input.0, input.1, display, output.0, output.1
+        );
+    }
     ReplayEncoder::open(gpu, replay, input, output, fps, encore_common::target_bitrate(output.0, output.1, fps, quality))
+}
+
+/// Display size + whether the target window fills it, for stretched
+/// resolution detection. A fullscreen game at 1280x960 on a
+/// 1920x1080 monitor is stretched by the GPU; the capture frame is
+/// 4:3 while the player sees 16:9.
+fn display_stretch_info(target: CaptureTarget) -> (Option<(u32, u32)>, bool) {
+    unsafe {
+        let monitor = match target {
+            CaptureTarget::Monitor(handle) => HMONITOR(handle as *mut _),
+            CaptureTarget::Window(handle) => {
+                windows::Win32::Graphics::Gdi::MonitorFromWindow(
+                    HWND(handle as *mut _),
+                    windows::Win32::Graphics::Gdi::MONITOR_DEFAULTTONEAREST,
+                )
+            }
+        };
+        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return (None, false);
+        }
+        let rect = info.rcMonitor;
+        let display = ((rect.right - rect.left).max(0) as u32, (rect.bottom - rect.top).max(0) as u32);
+        let fills = match target {
+            CaptureTarget::Monitor(_) => true,
+            CaptureTarget::Window(handle) => {
+                let mut wr = windows::Win32::Foundation::RECT::default();
+                windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(handle as *mut _), &mut wr).is_ok()
+                    && wr.left <= rect.left + 2
+                    && wr.top <= rect.top + 2
+                    && wr.right >= rect.right - 2
+                    && wr.bottom >= rect.bottom - 2
+            }
+        };
+        (Some(display), fills)
+    }
+}
+
+/// Whether this capture should stretch to the display aspect under
+/// the configured mode.
+fn stretch_active(cfg: &Config, target: CaptureTarget) -> (Option<(u32, u32)>, bool) {
+    let (display, fills) = display_stretch_info(target);
+    let stretch = match cfg.stretch_mode {
+        encore_common::StretchMode::Always => display.is_some(),
+        encore_common::StretchMode::Auto => fills,
+        encore_common::StretchMode::Never => false,
+    };
+    (display, stretch)
 }
 
 fn application_game_audio(target: CaptureTarget, owner_pid: Option<u32>, enabled: bool) -> Option<audio::AudioSource> {
@@ -687,7 +741,7 @@ fn run_session(
     let (screen, replay, writer) = match purpose {
         CapturePurpose::Replay { game, save } => {
             let buffer = Arc::new(Mutex::new(RingBuffer::new(Duration::from_secs(cfg.buffer_secs.max(1) as u64), REPLAY_MAX_BYTES)));
-            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps, cfg.quality)
+            let writer = open_replay_encoder(&gpu, buffer.clone(), init_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1)
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
             let saver = SaveWorker::new(gpu.clone(), game.clone(), status.clone(), notifier);
             (None, Some(ReplaySession { buffer, saver, save, game }), CaptureWriter::Replay(writer))
@@ -901,7 +955,7 @@ fn run_session(
                     }
                     replay.buffer.lock().unwrap().clear();
                     local_idx = 0;
-                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality) {
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1) {
                         Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after stall: {e}"));
@@ -935,7 +989,7 @@ fn run_session(
                     replay.buffer.lock().unwrap().clear();
                     active_dims = cur_dims;
                     local_idx = 0;
-                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality) {
+                    match open_replay_encoder(&gpu, replay.buffer.clone(), active_dims, cfg.height, fps, cfg.quality, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1) {
                         Ok(writer) => active = Some(CaptureWriter::Replay(writer)),
                         Err(e) => {
                             interruption = Some(format!("Replay encoder restart failed after resize: {e}"));

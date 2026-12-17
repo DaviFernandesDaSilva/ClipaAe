@@ -275,6 +275,9 @@ pub struct Config {
     /// Include the saved clip's thumbnail in the overlay notice.
     #[serde(default = "default_true")]
     pub overlay_show_thumbnail: bool,
+    /// Stretched-resolution handling for replay clips.
+    #[serde(default)]
+    pub stretch_mode: StretchMode,
     /// Size budget for the Ctrl+V share copy, in MB (19 = Discord,
     /// 15 = WhatsApp, 0 = no limit / quality-first).
     #[serde(default = "default_share_target_mb")]
@@ -327,6 +330,7 @@ impl Default for Config {
             overlay_position: OverlayPosition::TopRight,
             overlay_duration_secs: 3,
             overlay_show_thumbnail: true,
+            stretch_mode: StretchMode::Auto,
             share_target_mb: default_share_target_mb(),
             clip_filename_pattern: default_clip_filename_pattern(),
             language: Language::PtBr,
@@ -541,6 +545,48 @@ fn move_dir_contents(from: &Path, to: &Path) {
 }
 
 /// Compute even encoded dimensions from source size and `target_height` (`0` or `>= src_h` = native).
+/// How the recorder treats games running a stretched resolution
+/// (e.g. CS2/Valorant at 1280x960 stretched to a 16:9 monitor): the
+/// captured frame is 4:3 but the player sees it stretched full-screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StretchMode {
+    /// Stretch when the game window fills the monitor and the frame
+    /// aspect differs from the monitor aspect (fullscreen stretched).
+    #[default]
+    Auto,
+    /// Always stretch to the monitor aspect when aspects differ.
+    Always,
+    /// Never stretch; keep the captured aspect.
+    Never,
+}
+
+/// Output dimensions for a capture. Without stretch this is
+/// `scale_dimensions`. With stretch, the output takes the display's
+/// aspect (scaled to the target height, never above the display
+/// size), so a 1280x960 frame on a 1920x1080 monitor encodes as
+/// 1920x1080 — what the player actually sees.
+pub fn output_dimensions(
+    src_w: u32,
+    src_h: u32,
+    target_height: u32,
+    display: Option<(u32, u32)>,
+    stretch: bool,
+) -> (u32, u32) {
+    if stretch {
+        if let Some((dw, dh)) = display {
+            if dw > 0 && dh > 0 {
+                let src_aspect = src_w as f64 / src_h.max(1) as f64;
+                let display_aspect = dw as f64 / dh as f64;
+                if (src_aspect - display_aspect).abs() / display_aspect > 0.01 {
+                    return scale_dimensions(dw, dh, target_height);
+                }
+            }
+        }
+    }
+    scale_dimensions(src_w, src_h, target_height)
+}
+
 pub fn scale_dimensions(src_w: u32, src_h: u32, target_height: u32) -> (u32, u32) {
     let sw = (src_w & !1).max(2);
     let sh = (src_h & !1).max(2);
@@ -812,6 +858,20 @@ mod tests {
         let saved = serde_json::to_value(&config).unwrap();
         assert_eq!(saved["mode"], "ScreenCapture");
         assert_eq!(serde_json::from_value::<Config>(saved).unwrap().mode, CaptureMode::ScreenCapture);
+    }
+
+    #[test]
+    fn output_dimensions_stretches_to_display_aspect() {
+        // 1280x960 on a 1920x1080 monitor, stretch on -> 1920x1080.
+        assert_eq!(output_dimensions(1280, 960, 1080, Some((1920, 1080)), true), (1920, 1080));
+        // Same, stretch off -> keeps 4:3.
+        assert_eq!(output_dimensions(1280, 960, 1080, Some((1920, 1080)), false), (1280, 960));
+        // Matching aspects are untouched even with stretch on.
+        assert_eq!(output_dimensions(1920, 1080, 720, Some((1920, 1080)), true), (1280, 720));
+        // Target height applies to the stretched output.
+        assert_eq!(output_dimensions(1280, 960, 720, Some((1920, 1080)), true), (1280, 720));
+        // No display info -> plain scaling.
+        assert_eq!(output_dimensions(1280, 960, 1080, None, true), (1280, 960));
     }
 
     #[test]

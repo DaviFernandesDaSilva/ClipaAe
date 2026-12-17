@@ -36,6 +36,7 @@ export interface Config {
   overlay_position: OverlayPosition;
   overlay_duration_secs: number;
   overlay_show_thumbnail: boolean;
+  stretch_mode: 'auto' | 'always' | 'never';
   share_target_mb: number;
   clip_filename_pattern: string;
   language: Language;
