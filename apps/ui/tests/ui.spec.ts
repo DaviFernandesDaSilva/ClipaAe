@@ -231,7 +231,7 @@ test('settings trap focus, record shortcuts, autosave changes and restore focus'
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('settings.png') });
-  await dialog.getByRole('radio', { name: '120 FPS', exact: true }).check();
+  await dialog.getByRole('radio', { name: '45 FPS', exact: true }).check();
   await dialog.getByLabel('Save shortcut', { exact: true }).click();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();
@@ -243,7 +243,7 @@ test('settings trap focus, record shortcuts, autosave changes and restore focus'
   await expect(dialog.getByText('✓ Saved', { exact: true })).toBeVisible();
   await expect(dialog).toBeVisible();
   const saved = (await calls(page, 'save_config')).at(-1)!.args.cfg;
-  expect(saved.fps).toBe(120);
+  expect(saved.fps).toBe(45);
   expect(saved.hotkey).toBe('Ctrl+Shift+K');
   await dialog.getByRole('button', { name: 'Close settings', exact: true }).focus();
   await page.keyboard.press('Shift+Tab');

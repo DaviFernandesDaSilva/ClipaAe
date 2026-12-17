@@ -122,6 +122,8 @@ export async function mockDesktop(
         invoke: async (command, args = {}) => {
           window.__uiCalls.push({ command, args });
           switch (command) {
+            case 'plugin:opener|open_url':
+              return;
             case 'check_for_updates':
               if (options.updateCheckError) throw new Error('Network unavailable');
               return options.update ? { version: options.update, notes: 'Better capture and a smoother library.' } : null;

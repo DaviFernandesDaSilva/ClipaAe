@@ -15,7 +15,10 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { exportDiagnostics, listAudioApplications, listAudioDevices, pickClipsFolder, previewClipSound, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { exportDiagnostics, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { version as APP_VERSION } from '../../package.json';
+
+const FEEDBACK_WHATSAPP = '5588992597379';
 import type {
   ApplicationAudioOptions,
   AudioDeviceInfo,
@@ -57,7 +60,7 @@ interface AudioProfileValues {
 }
 
 export const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
-export const FPS_OPTIONS = [30, 60, 120, 144, 240];
+export const FPS_OPTIONS = [30, 45, 60, 120];
 export const HEIGHT_OPTIONS: { label: string; value: number }[] = [
   { label: 'Native', value: 0 },
   { label: '1440p', value: 1440 },
@@ -460,6 +463,16 @@ export function SettingsModal({
   const [diagnosticsState, setDiagnosticsState] = useState<'idle' | 'exporting'>('idle');
   const [diagnosticsPath, setDiagnosticsPath] = useState<string | null>(null);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+  const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const openWhatsAppFeedback = async (kind: 'suggestion' | 'bug') => {
+    setFeedbackError(null);
+    const text = t(kind === 'suggestion' ? 'settings.feedback.suggestionText' : 'settings.feedback.bugText', { version: APP_VERSION });
+    try {
+      await openExternalUrl(`https://wa.me/${FEEDBACK_WHATSAPP}?text=${encodeURIComponent(text)}`);
+    } catch {
+      setFeedbackError(t('settings.feedback.error'));
+    }
+  };
 
   const onExportDiagnostics = async () => {
     setDiagnosticsState('exporting');
@@ -1448,6 +1461,32 @@ export function SettingsModal({
             tabIndex={0}
           >
             {panelHead('support')}
+            <section className="settings-section">
+              <h3>{t('settings.feedback.title')}</h3>
+              <div style={{ fontSize: 12, color: 'var(--ink-engraved)' }}>
+                {t('settings.feedback.help')}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => void openWhatsAppFeedback('suggestion')}
+                >
+                  {t('settings.feedback.suggest')}
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void openWhatsAppFeedback('bug')}
+                >
+                  {t('settings.feedback.report')}
+                </button>
+              </div>
+              {feedbackError && (
+                <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{feedbackError}</div>
+              )}
+            </section>
+
             <section className="settings-section">
               <h3>{t('settings.diagnostics')}</h3>
               <div style={{ fontSize: 12, color: 'var(--ink-engraved)' }}>

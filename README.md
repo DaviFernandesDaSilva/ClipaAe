@@ -58,12 +58,13 @@ npm --prefix apps/ui run tauri dev
 
 ## Feedback
 
-Bugs e ideias são bem-vindos nas
-[issues](https://github.com/DaviFernandesDaSilva/ClipaAe/issues). Pra
-bug, conta o que você fez, o jogo e a versão do Windows — e anexa o
-diagnóstico: em **Configurações → Diagnóstico → Exportar logs de
-diagnóstico**, o app gera um `.zip` com versão, configurações e logs
-(sem os seus clips), pronto pra enviar.
+Sugestões e bugs: no app, em **Configurações → Suporte**, os botões
+**Enviar sugestão** e **Reportar problema** abrem o WhatsApp do
+desenvolvedor com a mensagem pronta. Pra bug, conta o que você fez, o
+jogo e a versão do Windows — e anexa o diagnóstico: em
+**Configurações → Suporte → Exportar logs de diagnóstico**, o app gera
+um `.zip` com versão, configurações e logs (sem os seus clips), pronto
+pra enviar.
 
 ## Créditos e licença
 

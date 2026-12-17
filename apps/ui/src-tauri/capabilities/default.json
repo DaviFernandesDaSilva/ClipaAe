@@ -6,6 +6,10 @@
   "permissions": [
     "core:default",
     "core:window:allow-set-theme",
-    "core:window:allow-set-background-color"
+    "core:window:allow-set-background-color",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [{ "url": "https://wa.me/*" }]
+    }
   ]
 }

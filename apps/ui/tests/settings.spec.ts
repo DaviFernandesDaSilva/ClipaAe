@@ -1,5 +1,9 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { mockDesktop } from './fixtures';
+
+const calls = (page: Page, command: string) => page.evaluate(
+  (name) => window.__uiCalls.filter((call) => call.command === name), command,
+);
 
 test('toolbar keeps folder, refresh, current clip properties and Settings in order', async ({ page }) => {
   await mockDesktop(page, { config: { buffer_secs: 90, height: 0, fps: 144, hotkey: 'Ctrl+K' } });
@@ -49,9 +53,9 @@ test('tab navigation and radio keys preserve drafts across categories and autosa
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page.getByRole('radio', { name: '75s (custom)', exact: true })).toBeChecked();
   await page.getByRole('radio', { name: 'Native', exact: true }).check();
-  await page.getByRole('radio', { name: '60 FPS', exact: true }).focus();
+  await page.getByRole('radio', { name: '30 FPS', exact: true }).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(page.getByRole('radio', { name: '120 FPS', exact: true })).toBeChecked();
+  await expect(page.getByRole('radio', { name: '45 FPS', exact: true })).toBeChecked();
   await page.locator('#clip-mic-audio').selectOption('off');
   const clippingTab = page.getByRole('tab', { name: 'Clip', exact: true });
   await clippingTab.focus();
@@ -71,8 +75,8 @@ test('tab navigation and radio keys preserve drafts across categories and autosa
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const savedCalls = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config'));
-  expect(savedCalls.at(-1)?.args.cfg).toMatchObject({ buffer_secs: 75, height: 0, fps: 120, mic_device: 'off', start_with_windows: true });
-  await expect(page.locator('.top-right .meta-chip')).toHaveText('75s·Native·120fps');
+  expect(savedCalls.at(-1)?.args.cfg).toMatchObject({ buffer_secs: 75, height: 0, fps: 45, mic_device: 'off', start_with_windows: true });
+  await expect(page.locator('.top-right .meta-chip')).toHaveText('75s·Native·45fps');
   expect(errors).toEqual([]);
 });
 
@@ -97,26 +101,26 @@ test('clipping and video recording profiles save independently and support Same 
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog');
 
-  await dialog.getByRole('radio', { name: '120 FPS', exact: true }).check();
+  await dialog.getByRole('radio', { name: '45 FPS', exact: true }).check();
   await expect(dialog.getByText('✓ Saved', { exact: true })).toBeVisible();
   const afterClip = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config').at(-1)?.args.cfg);
-  expect(afterClip.fps).toBe(120);
+  expect(afterClip.fps).toBe(45);
   expect(afterClip.recording?.fps).toBeUndefined();
 
   await dialog.getByRole('tab', { name: 'Recording', exact: true }).click();
   const recPanel = dialog.locator('#settings-panel-recording');
-  await expect(recPanel.getByRole('radio', { name: '120 FPS', exact: true })).toBeChecked();
+  await expect(recPanel.getByRole('radio', { name: '45 FPS', exact: true })).toBeChecked();
   await recPanel.getByRole('radio', { name: '30 FPS', exact: true }).check();
   await expect(dialog.getByText('✓ Saved', { exact: true })).toBeVisible();
   const afterRecording = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config').at(-1)?.args.cfg);
-  expect(afterRecording.fps).toBe(120);
+  expect(afterRecording.fps).toBe(45);
   expect(afterRecording.recording?.fps).toBe(30);
 
   await recPanel.getByRole('button', { name: 'Same as clips', exact: true }).first().click();
-  await expect(recPanel.getByRole('radio', { name: '120 FPS', exact: true })).toBeChecked();
+  await expect(recPanel.getByRole('radio', { name: '45 FPS', exact: true })).toBeChecked();
   await expect(dialog.getByText('✓ Saved', { exact: true })).toBeVisible();
   const afterReset = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config').at(-1)?.args.cfg);
-  expect(afterReset.fps).toBe(120);
+  expect(afterReset.fps).toBe(45);
   expect(afterReset.recording?.fps).toBeUndefined();
   expect(errors).toEqual([]);
 });
@@ -201,4 +205,19 @@ test('onboarding does not close on backdrop click or Escape', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
   await page.getByRole('button', { name: 'Skip' }).click();
   await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeHidden();
+});
+
+test('support tab opens WhatsApp feedback with a prefilled message', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
+  await page.getByRole('button', { name: 'Send a suggestion' }).click();
+  await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(1);
+  const first = (await calls(page, 'plugin:opener|open_url'))[0];
+  expect(first.args.url).toContain('https://wa.me/5588992597379?text=');
+  expect(decodeURIComponent(first.args.url)).toContain('suggestion for ClipaAe (v0.1.0)');
+  await page.getByRole('button', { name: 'Report a problem' }).click();
+  await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(2);
+  const second = (await calls(page, 'plugin:opener|open_url'))[1];
+  expect(decodeURIComponent(second.args.url)).toContain('diagnostics zip');
 });

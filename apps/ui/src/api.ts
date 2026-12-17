@@ -139,6 +139,11 @@ export const copyClipToClipboard = (
 export const revealInExplorer = (path: string): Promise<void> =>
   invoke<void>('reveal_in_explorer', { path });
 
+export const openExternalUrl = async (url: string): Promise<void> => {
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(url);
+};
+
 export const exportDiagnostics = (): Promise<string | null> =>
   invoke<string | null>('export_diagnostics');
 

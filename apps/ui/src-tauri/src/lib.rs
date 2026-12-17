@@ -1002,6 +1002,7 @@ pub fn run() {
     let state = AppState::open().expect("failed to open ClipaAe clip database");
     let builder = tauri::Builder::default();
     builder
+        .plugin(tauri_plugin_opener::init())
         .manage(updater::UpdateState::default())
         .manage(state)
         .setup(move |app| {
