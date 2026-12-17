@@ -497,6 +497,12 @@ impl Config {
             cfg.games = default_games();
             let _ = cfg.save();
         }
+        // The WhatsApp share preset grew from 15 MB to 49 MB; move anyone
+        // who had picked the old preset to the new one.
+        if cfg.share_target_mb == 15 {
+            cfg.share_target_mb = 49;
+            let _ = cfg.save();
+        }
         if cfg.clip_filename_pattern == LEGACY_FILENAME_PATTERN {
             cfg.clip_filename_pattern = default_clip_filename_pattern();
             let _ = cfg.save();

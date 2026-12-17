@@ -1362,7 +1362,7 @@ export function SettingsModal({
                   }
                 >
                   <option value={19}>{t('settings.shareTarget.discord')}</option>
-                  <option value={15}>{t('settings.shareTarget.whatsapp')}</option>
+                  <option value={49}>{t('settings.shareTarget.whatsapp')}</option>
                   <option value={0}>{t('settings.shareTarget.unlimited')}</option>
                 </select>
                 <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
