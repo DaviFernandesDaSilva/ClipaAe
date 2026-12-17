@@ -63,7 +63,7 @@
         const rect = el.getBoundingClientRect();
         const x = (event.clientX - rect.left) / rect.width - 0.5;
         const y = (event.clientY - rect.top) / rect.height - 0.5;
-        el.style.transform = `perspective(900px) rotateX(${(-y * 6).toFixed(2)}deg) rotateY(${(x * 8).toFixed(2)}deg) scale(1.015) translateY(-2px)`;
+        el.style.transform = `perspective(900px) rotateX(${(-y * 6).toFixed(2)}deg) rotateY(${(x * 8).toFixed(2)}deg) translateY(-2px)`;
         el.style.setProperty('--gx', `${(x + 0.5) * 100}%`);
         el.style.setProperty('--gy', `${(y + 0.5) * 100}%`);
       });
@@ -169,7 +169,6 @@
   if (heroShot) {
     heroShot.addEventListener('animationend', () => heroShot.classList.remove('hero-anim'), { once: true });
   }
-  const parallaxImgs = [...document.querySelectorAll('.feature .shot img')];
   let ticking = false;
   const onScrollFx = () => {
     if (ticking) return;
@@ -183,12 +182,6 @@
         const p = Math.min(scrollY / 700, 1);
         heroShot.style.transform = `scale(${1 - p * 0.04}) translateY(${p * 26}px)`;
         heroShot.style.opacity = `${1 - p * 0.25}`;
-      }
-      for (const img of parallaxImgs) {
-        const rect = img.parentElement.getBoundingClientRect();
-        if (rect.bottom < 0 || rect.top > innerHeight) continue;
-        const p = (rect.top + rect.height / 2 - innerHeight / 2) / innerHeight;
-        img.style.transform = `scale(1.07) translateY(${(-p * 14).toFixed(1)}px)`;
       }
     });
   };
