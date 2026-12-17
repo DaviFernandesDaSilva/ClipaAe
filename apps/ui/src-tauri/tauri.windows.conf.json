@@ -15,10 +15,11 @@
           "PortugueseBR",
           "English"
         ],
-        "displayLanguageSelector": true,
-        "licenseFile": "LICENSE.txt"
+        "displayLanguageSelector": true
       }
     },
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": false,
+    "license": "GPL-3.0-only",
+    "licenseFile": "LICENSE.txt"
   }
 }
