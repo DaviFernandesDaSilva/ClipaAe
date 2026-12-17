@@ -33,7 +33,7 @@ e ter certeza de que funcionou.
 
 Baixe o instalador mais recente em
 [Releases](https://github.com/DaviFernandesDaSilva/ClipaAe/releases) e
-execute `ClipaAe_0.1.0_x64-setup.exe`. Como o instalador ainda não tem
+execute `ClipaAe_0.1.1_x64-setup.exe`. Como o instalador ainda não tem
 assinatura digital, o Windows pode mostrar o aviso do SmartScreen
 ("O Windows protegeu seu PC") — clique em **Mais informações** →
 **Executar assim mesmo**. A instalação é só pro seu usuário, sem pedir
@@ -56,7 +56,7 @@ npm --prefix apps/ui ci
 npm --prefix apps/ui run build:installer
 ```
 
-O instalador NSIS sai em `target/release/bundle/nsis/ClipaAe_0.1.0_x64-setup.exe`.
+O instalador NSIS sai em `target/release/bundle/nsis/ClipaAe_0.1.1_x64-setup.exe`.
 
 Para desenvolver:
 
