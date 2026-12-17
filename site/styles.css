@@ -856,3 +856,6 @@ html.js .feature.visible .shot.tilt { transition: transform 0.45s cubic-bezier(0
 .comparacao td{line-height:1.45}
 .th-brand{display:inline-flex;align-items:center;gap:8px}
 .compare-logo{height:22px;width:auto;max-width:34px;object-fit:contain;flex:none}
+
+.comparacao h2{text-align:center}
+.comparacao h2::after{margin-left:auto;margin-right:auto}
