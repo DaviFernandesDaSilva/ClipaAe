@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { ClipRecord, Config, RecorderStatus } from '../src/types';
+import type { ClipRecord, Config, PerfStats, RecorderStatus } from '../src/types';
 
 export const config: Config = {
   mode: 'GameDetection',
@@ -79,7 +79,7 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: { exe: string; title: string }[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config> } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -116,6 +116,7 @@ export async function mockDesktop(
             hotkey: cfg.hotkey,
             last_clip: null,
             error: null,
+            perf: options.perf ?? null,
           };
       let permissions: Record<string, unknown> = {
         running: true, bundle_id: 'com.encore.recorder', app_name: 'Encore Recorder', screen: 'granted',

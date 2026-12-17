@@ -67,6 +67,18 @@ export interface ScreenRecordingStatus {
   shortcut_error?: string | null;
 }
 
+export interface PerfStats {
+  buffer_bytes: number;
+  buffer_max_bytes: number;
+  buffer_secs_held: number;
+  encoder_name: string;
+  measured_bitrate_bps: number | null;
+  dropped_frames: number;
+  process_memory_bytes: number | null;
+  out_width: number;
+  out_height: number;
+}
+
 export interface RecorderStatus {
   state: RecorderState;
   clipper_enabled?: boolean;
@@ -80,6 +92,7 @@ export interface RecorderStatus {
   error: string | null;
   audio_warnings?: (string | null)[];
   screen_recording?: ScreenRecordingStatus;
+  perf?: PerfStats | null;
 }
 
 export interface ApplicationAudioOptions {
