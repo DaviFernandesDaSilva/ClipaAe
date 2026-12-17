@@ -1,5 +1,8 @@
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { mockDesktop } from './fixtures';
+
+const APP_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
 
 const calls = (page: Page, command: string) => page.evaluate(
   (name) => window.__uiCalls.filter((call) => call.command === name), command,
@@ -215,7 +218,7 @@ test('support tab opens WhatsApp feedback with a prefilled message', async ({ pa
   await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(1);
   const first = (await calls(page, 'plugin:opener|open_url'))[0];
   expect(first.args.url).toContain('https://wa.me/5588992597379?text=');
-  expect(decodeURIComponent(first.args.url)).toContain('suggestion for ClipaAe (v0.1.0)');
+  expect(decodeURIComponent(first.args.url)).toContain(`suggestion for ClipaAe (v${APP_VERSION})`);
   await page.getByRole('button', { name: 'Report a problem' }).click();
   await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(2);
   const second = (await calls(page, 'plugin:opener|open_url'))[1];
