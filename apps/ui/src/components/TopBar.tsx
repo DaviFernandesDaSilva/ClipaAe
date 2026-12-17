@@ -16,6 +16,7 @@ import {
 import clipaaeIcon from '../assets/clipaae-mark.svg';
 import type { RecordingTelemetry } from '../recordingTelemetry';
 import type { CaptureMode, Config, RecorderStatus } from '../types';
+import { useT } from '../i18n';
 
 interface TopBarProps {
   recordingTelemetry: RecordingTelemetry;
@@ -33,13 +34,14 @@ interface TopBarProps {
   onOpenSettings: () => void;
 }
 
-function prettyTarget(target: string | null): string {
-  if (!target) return 'Capturing';
+function prettyTarget(target: string | null, t: ReturnType<typeof useT>): string {
+  if (!target) return t('topbar.capturing');
   const cleaned = target.replace(/\.exe$/i, '').replace(/-Win\d+-Shipping$/i, '');
   return cleaned;
 }
 
 function RecordingTimer({ elapsedMs, observedAt, running }: { elapsedMs: number; observedAt: number; running: boolean }) {
+  const t = useT();
   const [seconds, setSeconds] = useState(() => Math.floor(elapsedMs / 1000));
   useEffect(() => {
     let timer: number;
@@ -53,7 +55,7 @@ function RecordingTimer({ elapsedMs, observedAt, running }: { elapsedMs: number;
     return () => window.clearTimeout(timer);
   }, [elapsedMs, observedAt, running]);
   const clock = [Math.floor(seconds / 60), seconds % 60].map(value => String(value).padStart(2, '0')).join(':');
-  return <span className="mono" aria-label="Recorded time">{clock}</span>;
+  return <span className="mono" aria-label={t('topbar.recordedTime')}>{clock}</span>;
 }
 
 function RecordingMonitor({ telemetry, paused, busy, primaryLabel, audioWarnings, onPause }: {
@@ -64,14 +66,15 @@ function RecordingMonitor({ telemetry, paused, busy, primaryLabel, audioWarnings
   audioWarnings?: (string | null)[];
   onPause: (paused: boolean) => void;
 }) {
+  const t = useT();
   const { elapsedMs, audioPeaks, observedAt } = useSyncExternalStore(telemetry.subscribe, telemetry.getSnapshot);
-  return <div className="recording-monitor" aria-label="Recording controls">
+  return <div className="recording-monitor" aria-label={t('topbar.recordingControls')}>
     <RecordingTimer elapsedMs={elapsedMs} observedAt={observedAt} running={!paused} />
     <button className="btn-secondary" disabled={busy} onClick={() => onPause(!paused)}>
       {paused ? <Play size={13} /> : <Pause size={13} />}
-      {paused ? 'Resume Recording' : 'Pause Recording'}
+      {paused ? t('topbar.resumeRecording') : t('topbar.pauseRecording')}
     </button>
-    {[primaryLabel, 'Chat', 'Mic'].map((label, index) => {
+    {[primaryLabel, t('topbar.chat'), t('topbar.mic')].map((label, index) => {
       const peak = paused ? 0 : audioPeaks[index] ?? 0;
       const level = peak > 0 ? Math.max(0, 1 + Math.log10(peak / 32768) / 3) : 0;
       return <label className="recording-level" key={label} title={audioWarnings?.[index] ?? undefined}>
@@ -97,6 +100,7 @@ export function TopBar({
   onOpenSettings,
 }: TopBarProps) {
   const platform = usePlatform();
+  const t = useT();
   const mode = status?.mode ?? config?.mode ?? 'GameDetection';
   const desktopMode = platform.os === 'windows' ? 'ScreenCapture' : 'ActiveWindow';
   const fps = status?.fps ?? config?.fps ?? 60;
@@ -116,27 +120,27 @@ export function TopBar({
   const audioWarnings = [...(status?.audio_warnings ?? []), ...(status?.screen_recording?.audio_warnings ?? [])].filter(Boolean);
 
   let dotClass = 'offline';
-  let statusText = platform.recording ? 'Clipper off' : 'Library & editor preview';
+  let statusText = platform.recording ? t('topbar.clipperOff') : t('topbar.previewOnly');
   if (screenActive) {
     dotClass = screenSaving ? 'saving' : 'recording';
     const target = status?.screen_recording?.target;
-    const label = paused ? 'Recording paused' : 'Recording';
-    statusText = screenSaving ? 'Saving recording...' : screenState === 'Starting' ? 'Starting recording...' : target ? `${label} · ${target}` : label;
+    const label = paused ? t('topbar.recordingPaused') : t('topbar.recording');
+    statusText = screenSaving ? t('topbar.savingRecording') : screenState === 'Starting' ? t('topbar.startingRecording') : target ? t('topbar.recordingTarget', { label, target }) : label;
   } else if (clipperOn && status) {
     if (status.state === 'Recording') {
       dotClass = 'recording';
-      statusText = `Buffering · ${prettyTarget(status.target)}`;
+      statusText = t('topbar.buffering', { target: prettyTarget(status.target, t) });
     } else if (status.state === 'Saving') {
       dotClass = 'saving';
-      statusText = 'Saving clip...';
+      statusText = t('topbar.savingClip');
     } else {
       dotClass = 'ready';
-      statusText = mode === 'GameDetection' ? 'Ready to capture' : platform.os === 'windows' ? 'Waiting for primary display' : 'Watching active window';
+      statusText = mode === 'GameDetection' ? t('topbar.readyToCapture') : platform.os === 'windows' ? t('topbar.waitingDisplay') : t('topbar.watchingWindow');
     }
   }
 
-  const recordButtonText = screenSaving ? 'Saving Recording...' : busyAction === 'screen-start' ? 'Starting Recording...'
-    : screenActive ? 'Stop Recording' : mode === 'GameDetection' ? 'Record Game' : 'Record Screen';
+  const recordButtonText = screenSaving ? t('topbar.savingRecordingBtn') : busyAction === 'screen-start' ? t('topbar.startingRecordingBtn')
+    : screenActive ? t('topbar.stopRecording') : mode === 'GameDetection' ? t('topbar.recordGame') : t('topbar.recordScreen');
   const modeLocked = screenActive || screenAction || busyAction === 'mode' || busyAction === 'settings';
 
   return (
@@ -144,30 +148,30 @@ export function TopBar({
     <header className="top-bar">
       <div className="brand" aria-label="ClipaAe">
         <img className="brand-mark-img" src={clipaaeIcon} alt="" />
-        <span className="brand-title">clipaae<span className="brand-period">.</span></span>
+        <span className="brand-title">ClipaAe<span className="brand-period">!</span></span>
       </div>
 
       <div className="top-center">
-        {platform.recording && <div className="mode-switch" role="group" aria-label="Capture Mode">
+        {platform.recording && <div className="mode-switch" role="group" aria-label={t('topbar.captureMode')}>
           <button
             className={mode === 'GameDetection' ? 'active' : ''}
             aria-pressed={mode === 'GameDetection'}
             onClick={() => mode !== 'GameDetection' && onChangeMode('GameDetection')}
             disabled={modeLocked}
-            title={platform.portal_capture ? 'Capture the window selected in the system sharing dialog' : 'Capture the detected game window'}
+            title={platform.portal_capture ? t('topbar.captureSelectedTitle') : t('topbar.captureGameTitle')}
           >
             <Gamepad2 size={13} />
-            {platform.portal_capture ? 'Selected window' : 'Games'}
+            {platform.portal_capture ? t('topbar.selectedWindow') : t('topbar.games')}
           </button>
           {!platform.portal_capture && <button
             className={mode === desktopMode ? 'active' : ''}
             aria-pressed={mode === desktopMode}
             onClick={() => mode !== desktopMode && onChangeMode(desktopMode)}
             disabled={modeLocked}
-            title={platform.os === 'windows' ? 'Capture the entire primary display' : 'Capture whichever window is currently focused'}
+            title={platform.os === 'windows' ? t('topbar.captureDisplayTitle') : t('topbar.captureWindowTitle')}
           >
             <Monitor size={13} />
-            {platform.os === 'windows' ? 'Screen' : 'Window'}
+            {platform.os === 'windows' ? t('topbar.screen') : t('topbar.window')}
           </button>}
         </div>}
 
@@ -186,10 +190,10 @@ export function TopBar({
             className="btn-primary recorder-toggle"
             onClick={onStartRecorder}
             disabled={busyAction === 'start' || screenAction}
-            title={`Start buffering the last ${bufferSecs}s for instant clips`}
+            title={t('topbar.startBufferingTitle', { seconds: bufferSecs })}
           >
             <Play size={13} fill="currentColor" />
-            {busyAction === 'start' ? 'Starting...' : 'Start Clipper'}
+            {busyAction === 'start' ? t('topbar.starting') : t('topbar.startClipper')}
           </button>
         ) : (
           <>
@@ -197,21 +201,21 @@ export function TopBar({
               className="btn-secondary recorder-toggle"
               onClick={onStopRecorder}
               disabled={busyAction === 'stop' || screenAction}
-              title="Stop buffering replay clips"
-              aria-label="Stop Clipper"
+              title={t('topbar.stopBufferingTitle')}
+              aria-label={t('topbar.stopClipper')}
             >
               <Square size={12} fill="currentColor" />
-              {busyAction === 'stop' ? 'Stopping...' : 'Stop Clipper'}
+              {busyAction === 'stop' ? t('topbar.stopping') : t('topbar.stopClipper')}
             </button>
             {status?.state === 'Recording' && (
               <button
                 className="btn-primary"
                 onClick={onSaveClipNow}
                 disabled={busyAction === 'save'}
-                title={`Save last ${bufferSecs}s clip (${hotkey})`}
+                title={t('topbar.saveLastClipTitle', { seconds: bufferSecs, hotkey })}
               >
                 <Camera size={14} />
-                Save Clip
+                {t('topbar.saveClip')}
               </button>
             )}
           </>
@@ -224,26 +228,26 @@ export function TopBar({
       </div>
 
       <div className="top-right">
-        <button className="btn-icon" onClick={onOpenFolder} title="Open clips folder" aria-label="Open clips folder">
+        <button className="btn-icon" onClick={onOpenFolder} title={t('topbar.openClipsFolder')} aria-label={t('topbar.openClipsFolder')}>
           <FolderOpen size={15} />
         </button>
 
-        <button className="btn-icon" onClick={onRefreshClips} title="Rescan clips folder" aria-label="Rescan clips folder">
+        <button className="btn-icon" onClick={onRefreshClips} title={t('topbar.rescanFolder')} aria-label={t('topbar.rescanFolder')}>
           <RefreshCw size={15} />
         </button>
 
-        {platform.recording && <div className="meta-chip mono" title="Clip Buffer · Resolution · Framerate">
+        {platform.recording && <div className="meta-chip mono" title={t('topbar.metaTitle')}>
           <span>{bufferSecs}s</span>
           <span>·</span>
-          <span>{height === 0 ? 'Native' : `${height}p`}</span>
+          <span>{height === 0 ? t('topbar.native') : `${height}p`}</span>
           <span>·</span>
           <span>{fps}fps</span>
         </div>}
 
-        <button className="btn-secondary" onClick={onOpenSettings} aria-label="Settings"
-          title={audioWarnings.length ? `Audio needs attention: ${audioWarnings.join('\n')}` : 'Settings'}>
+        <button className="btn-secondary" onClick={onOpenSettings} aria-label={t('settings.title')}
+          title={audioWarnings.length ? t('topbar.audioNeedsAttention', { warnings: audioWarnings.join('\n') }) : t('settings.title')}>
           <Settings size={14} />
-          Settings
+          {t('settings.title')}
           {audioWarnings.length > 0 && <Volume2 size={14} aria-hidden="true" />}
         </button>
       </div>
@@ -252,7 +256,7 @@ export function TopBar({
       telemetry={recordingTelemetry}
       paused={paused}
       busy={screenAction}
-      primaryLabel={mode === 'GameDetection' ? 'Game' : 'System'}
+      primaryLabel={mode === 'GameDetection' ? t('topbar.game') : t('topbar.system')}
       audioWarnings={recording?.audio_warnings}
       onPause={onPauseRecording}
     />}

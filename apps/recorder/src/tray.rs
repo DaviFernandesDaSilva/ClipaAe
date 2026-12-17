@@ -43,7 +43,7 @@ fn encode_fixed<const N: usize>(text: &str) -> [u16; N] {
     buf
 }
 
-fn create_encore_icon(badge: TrayBadge) -> Option<HICON> {
+fn create_clipaae_icon(badge: TrayBadge) -> Option<HICON> {
     const W: i32 = ICON_DIM as i32;
     let bgra = render_tray_bgra_premul(badge);
     let mask = vec![0u8; (W * W / 8) as usize];
@@ -115,7 +115,7 @@ impl TrayIcon {
         if self.added || !self.visible {
             return;
         }
-        let Some(icon) = create_encore_icon(badge) else {
+        let Some(icon) = create_clipaae_icon(badge) else {
             self.update_retry_timer();
             return;
         };
@@ -183,7 +183,7 @@ impl TrayIcon {
         let mut flags = NIF_TIP;
         let mut new_icon = None;
         if badge != self.badge || self.icon.is_none() {
-            new_icon = create_encore_icon(badge);
+            new_icon = create_clipaae_icon(badge);
             if new_icon.is_some() {
                 flags |= NIF_ICON;
             }
@@ -233,7 +233,7 @@ impl TrayIcon {
         }
     }
 
-    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str) -> Option<usize> {
+    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str, language: encore_common::Language) -> Option<usize> {
         let msg = (lparam.0 as u32) & 0xffff;
         if msg == WM_LBUTTONDBLCLK {
             return Some(CMD_OPEN_UI);
@@ -248,20 +248,26 @@ impl TrayIcon {
         unsafe {
             let Ok(menu) = CreatePopupMenu() else { return None };
             let status_h = HSTRING::from(status_line);
-            let save_h = HSTRING::from(format!("Save Clip ({hotkey})"));
+            let pt = language.is_pt_br();
+            let save_h = HSTRING::from(format!("{} ({hotkey})", if pt { "Salvar clip" } else { "Save Clip" }));
             let _ = AppendMenuW(menu, MF_STRING | MF_GRAYED, CMD_STATUS, PCWSTR(status_h.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             if clipper_enabled {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE_CLIP, PCWSTR(save_h.as_ptr()));
             }
-            let recording = if screen == ScreenRecordingState::Idle { "Start Recording" } else { "Stop Recording" };
+            let recording = if screen == ScreenRecordingState::Idle {
+                if pt { "Iniciar gravação" } else { "Start Recording" }
+            } else if pt { "Parar gravação" } else { "Stop Recording" };
             let shortcut = HSTRING::from(format!("{recording} ({recording_key})"));
             let flags = if screen == ScreenRecordingState::Saving { MF_STRING | MF_GRAYED } else { MF_STRING };
             let _ = AppendMenuW(menu, flags, CMD_TOGGLE_RECORDING, PCWSTR(shortcut.as_ptr()));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, w!("Open ClipaAe"));
-            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_FOLDER, w!("Open Clips Folder"));
+            let open_h = HSTRING::from(if pt { "Abrir o ClipaAe" } else { "Open ClipaAe" });
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_UI, PCWSTR(open_h.as_ptr()));
+            let folder_h = HSTRING::from(if pt { "Abrir pasta de clips" } else { "Open Clips Folder" });
+            let _ = AppendMenuW(menu, MF_STRING, CMD_OPEN_FOLDER, PCWSTR(folder_h.as_ptr()));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit ClipaAe"));
+            let quit_h = HSTRING::from(if pt { "Sair do ClipaAe" } else { "Quit ClipaAe" });
+            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, PCWSTR(quit_h.as_ptr()));
 
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
@@ -445,6 +451,7 @@ mod tests {
             ScreenRecordingState::Idle,
             true,
             "Ctrl+Alt+R",
+            encore_common::Language::PtBr,
         );
         assert_eq!(click, Some(CMD_OPEN_FOLDER));
         drop(tray);
@@ -454,7 +461,7 @@ mod tests {
     #[test]
     fn procedural_tray_icon_builds_cleanly() {
         for badge in [TrayBadge::Offline, TrayBadge::Ready, TrayBadge::Recording] {
-            let ic = create_encore_icon(badge).expect("icon");
+            let ic = create_clipaae_icon(badge).expect("icon");
             unsafe {
                 let _ = DestroyIcon(ic);
             }

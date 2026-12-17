@@ -1,9 +1,9 @@
-//! Shared red Encore mark with Ready (pale slate) and REC (red pill) status badges.
+//! Shared ClipaAe mark (white C, red play) with Ready (pale slate) and REC (red pill) status badges.
 
 const BASE_BGRA_PREMUL: &[u8] = include_bytes!("tray_icon.bgra");
 pub const ICON_DIM: usize = 32;
 
-/// Visual status overlay drawn on top of the Encore system tray icon.
+/// Visual status overlay drawn on top of the ClipaAe system tray icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayBadge {
     Offline,
