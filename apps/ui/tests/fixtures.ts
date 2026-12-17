@@ -79,7 +79,7 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: { exe: string; title: string }[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -153,8 +153,12 @@ export async function mockDesktop(
             }
             case 'get_config':
               return cfg;
-            case 'get_recorder_status':
+            case 'get_recorder_status': {
+              if (options.flipStatusError && status) {
+                status = { ...status, error: status.error ? null : options.flipStatusError };
+              }
               return status;
+            }
             case 'sync_and_list_clips': {
               const q = args.query;
               const result = records.filter(

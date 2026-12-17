@@ -97,7 +97,14 @@ export function App() {
     waiters: { resolve: () => void; reject: (err: unknown) => void }[];
   } | null>(null);
 
+  const toastShownAtRef = useRef<Map<string, number>>(new Map());
   const pushToast = useCallback((kind: ToastMessage['kind'], text: string) => {
+    // Identical errors that toggle on/off in the status poll must not stack:
+    // show each distinct text at most once per 15 s window.
+    const now = Date.now();
+    const last = toastShownAtRef.current.get(text) ?? 0;
+    if (now - last < 15_000) return;
+    toastShownAtRef.current.set(text, now);
     const id = toastSeq.current++;
     setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
     window.setTimeout(() => {

@@ -163,14 +163,29 @@ unsafe extern "system" fn msg_wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPA
     }
 }
 
-fn try_register_hotkey(manager: &GlobalHotKeyManager, hotkey_str: &str) -> Result<HotKey, String> {
+fn try_register_hotkey(
+    manager: &GlobalHotKeyManager,
+    role: &str,
+    hotkey_str: &str,
+    failures: &mut encore_common::HotkeyFailureCache,
+) -> Result<HotKey, String> {
+    if let Some(error) = failures.cached_error(hotkey_str) {
+        return Err(error);
+    }
     let hk = parse_hotkey(hotkey_str)?;
-    manager.register(hk).map_err(|e| {
-        format!(
-            "Could not register hotkey {hotkey_str}: {e}. Another app probably uses it; change the hotkey in Settings."
-        )
-    })?;
-    Ok(hk)
+    match manager.register(hk) {
+        Ok(()) => {
+            failures.record_success(hotkey_str);
+            Ok(hk)
+        }
+        Err(e) => {
+            let error = format!(
+                "Could not register the {role} hotkey {hotkey_str}: {e}. Another app probably uses it; change the hotkey in Settings."
+            );
+            failures.record_failure(hotkey_str, error.clone());
+            Err(error)
+        }
+    }
 }
 
 fn create_message_window() -> HWND {
@@ -263,15 +278,16 @@ pub fn main() {
     );
 
     let manager = GlobalHotKeyManager::new().expect("hotkey manager");
+    let mut hotkey_failures = encore_common::HotkeyFailureCache::new();
     let (mut recording_hotkey, recording_hotkey_error) = match initial_cfg.validate_recording_shortcut()
-        .and_then(|()| try_register_hotkey(&manager, &initial_cfg.recording_hotkey))
+        .and_then(|()| try_register_hotkey(&manager, "Start / Stop Recording", &initial_cfg.recording_hotkey, &mut hotkey_failures))
     {
         Ok(hotkey) => (Some(hotkey), None),
         Err(error) => (None, Some(error)),
     };
     let mut clipper_enabled = !args.iter().any(|a| a == "--no-clipper");
     let (mut current_hotkey, initial_hotkey_err) = if clipper_enabled {
-        match try_register_hotkey(&manager, &initial_cfg.hotkey) {
+        match try_register_hotkey(&manager, "Save Clip", &initial_cfg.hotkey, &mut hotkey_failures) {
             Ok(hk) => (Some(hk), None),
             Err(e) => (None, Some(e)),
         }
@@ -472,7 +488,8 @@ pub fn main() {
                     if enabled != clipper_enabled {
                         let error = if enabled {
                             let config = cfg_shared.lock().unwrap();
-                            match try_register_hotkey(&manager, &config.hotkey) {
+                            hotkey_failures.forget(&config.hotkey);
+                            match try_register_hotkey(&manager, "Save Clip", &config.hotkey, &mut hotkey_failures) {
                                 Ok(hotkey) => { current_hotkey = Some(hotkey); None }
                                 Err(error) => Some(error),
                             }
@@ -509,7 +526,7 @@ pub fn main() {
                         new_cfg.validate_recording_shortcut()?;
                         let key = parse_hotkey(&new_cfg.recording_hotkey)?;
                         if !recording_hotkey.is_some_and(|current| current.id() == key.id()) {
-                            new_recording_hotkey = Some(try_register_hotkey(&manager, &new_cfg.recording_hotkey)?);
+                            new_recording_hotkey = Some(try_register_hotkey(&manager, "Start / Stop Recording", &new_cfg.recording_hotkey, &mut hotkey_failures)?);
                         }
                         Ok(clip_key)
                     });
@@ -520,7 +537,7 @@ pub fn main() {
                             if let Some(prev) = current_hotkey {
                                 let _ = manager.unregister(prev);
                             }
-                            match try_register_hotkey(&manager, &new_cfg.hotkey) {
+                            match try_register_hotkey(&manager, "Save Clip", &new_cfg.hotkey, &mut hotkey_failures) {
                                 Ok(new_hk) => {
                                     current_hotkey = Some(new_hk);
                                     *hotkey_error.lock().unwrap() = None;

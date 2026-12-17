@@ -793,6 +793,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hotkey_failure_cache_remembers_and_clears() {
+        let mut cache = HotkeyFailureCache::new();
+        assert_eq!(cache.cached_error("Shift+F10"), None);
+        cache.record_failure("Shift+F10", "already registered".into());
+        assert_eq!(cache.cached_error("Shift+F10").as_deref(), Some("already registered"));
+        assert_eq!(cache.cached_error("Alt+S"), None);
+        cache.record_success("Shift+F10");
+        assert_eq!(cache.cached_error("Shift+F10"), None);
+    }
+
+    #[test]
     fn recording_profile_inherits_empty_and_applies_individual_overrides() {
         let mut base = Config {
             fps: 60,
@@ -1079,5 +1090,38 @@ mod tests {
         assert!(validate_hotkey("Alt+\"").is_err());
         assert!(validate_hotkey("").is_err());
         assert!(validate_hotkey("Alt+F25").is_err());
+    }
+}
+
+/// Remembers hotkey strings whose global registration already failed, so
+/// config saves do not hammer `RegisterHotKey` (and re-toast the same
+/// error) on every save while another app holds the combination.
+#[derive(Debug, Default)]
+pub struct HotkeyFailureCache {
+    failed: std::collections::HashMap<String, String>,
+}
+
+impl HotkeyFailureCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The cached error for `hotkey`, if registration already failed for it.
+    pub fn cached_error(&self, hotkey: &str) -> Option<String> {
+        self.failed.get(hotkey).cloned()
+    }
+
+    pub fn record_failure(&mut self, hotkey: &str, error: String) {
+        self.failed.insert(hotkey.to_string(), error);
+    }
+
+    pub fn record_success(&mut self, hotkey: &str) {
+        self.failed.remove(hotkey);
+    }
+
+    /// Forget a cached failure so the next attempt really retries
+    /// (explicit user action, e.g. toggling the clipper back on).
+    pub fn forget(&mut self, hotkey: &str) {
+        self.failed.remove(hotkey);
     }
 }
