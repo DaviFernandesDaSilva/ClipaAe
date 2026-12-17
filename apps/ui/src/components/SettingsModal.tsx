@@ -8,12 +8,13 @@ import {
   Sun,
   X,
 } from 'lucide-react';
-import { listAudioApplications, listAudioDevices, pickClipsFolder, selectCaptureSource } from '../api';
+import { listAudioApplications, listAudioDevices, pickClipsFolder, previewClipSound, selectCaptureSource } from '../api';
 import type {
   ApplicationAudioOptions,
   AudioDeviceInfo,
   AudioMode,
   CaptureMode,
+  ClipSound,
   Config,
   RecordingProfile,
 } from '../types';
@@ -1237,6 +1238,37 @@ export function SettingsModal({
                   >
                     <span className="switch-thumb" />
                   </button>
+                </div>
+                <div className="field-group">
+                  <label htmlFor="clip-sound">Clip sound</label>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <select
+                      id="clip-sound"
+                      value={draft.clip_sound}
+                      onChange={(e) => {
+                        const sound = e.target.value as ClipSound;
+                        updateDraft((d) => ({ ...d, clip_sound: sound }));
+                        void previewClipSound(sound).catch(() => {});
+                      }}
+                    >
+                      <option value="default">Default</option>
+                      <option value="button">Button click</option>
+                      <option value="confirmation">Confirmation tone</option>
+                      <option value="tone11">Sound 11</option>
+                      <option value="tone33">Sound 33</option>
+                      <option value="none">None</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => void previewClipSound(draft.clip_sound).catch(() => {})}
+                    >
+                      Preview
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                    Played when a clip or recording finishes saving
+                  </div>
                 </div>
               </section>
             )}

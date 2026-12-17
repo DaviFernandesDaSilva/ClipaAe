@@ -80,6 +80,9 @@ pub enum IpcRequest {
     StopScreenRecording,
     #[cfg(windows)]
     PauseScreenRecording(bool),
+    /// Play a clip confirmation sound once so Settings can preview it.
+    #[cfg(windows)]
+    PreviewClipSound(crate::ClipSound),
     SetTrayVisible(bool),
     Shutdown,
     #[cfg(unix)]

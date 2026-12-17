@@ -1,22 +1,42 @@
-//! Short confirmation sounds for finished saves.
+//! Confirmation sounds for finished saves.
 //!
 //! The tray balloon can be suppressed by Windows (quiet time, notification
 //! settings, exclusive-fullscreen games), so a finished save also plays a
-//! brief synthesized sound: a two-click camera shutter for success, a low
-//! blip for failure. The WAV is built in memory once and played with
-//! PlaySound; no audio assets ship with the recorder.
+//! short sound the user picks in Settings. The choices ship as small WAVs
+//! embedded in the recorder and play with PlaySound; a failed save always
+//! gets the same low blip, synthesized in memory.
 
 use std::sync::OnceLock;
+use encore_common::ClipSound;
 use windows::core::PCWSTR;
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 const SAMPLE_RATE: u32 = 22_050;
 
 /// Play the confirmation sound for a finished save. Fire-and-forget: the
-/// cached WAV stays alive for the async playback, and a new sound simply
-/// replaces one still playing.
-pub fn play_save_sound(success: bool) {
-    let wav = if success { shutter_wav() } else { failure_wav() };
+/// WAV bytes are static, and a new sound simply replaces one still playing.
+pub fn play_save_sound(success: bool, choice: ClipSound) {
+    if success {
+        play_clip_sound(choice);
+    } else {
+        play_wav(failure_wav());
+    }
+}
+
+/// Play one of the selectable clip sounds (also used for Settings previews).
+pub fn play_clip_sound(choice: ClipSound) {
+    let wav: &[u8] = match choice {
+        ClipSound::Default => include_bytes!("../assets/sounds/default.wav"),
+        ClipSound::Button => include_bytes!("../assets/sounds/button.wav"),
+        ClipSound::Confirmation => include_bytes!("../assets/sounds/confirmation.wav"),
+        ClipSound::Tone11 => include_bytes!("../assets/sounds/tone11.wav"),
+        ClipSound::Tone33 => include_bytes!("../assets/sounds/tone33.wav"),
+        ClipSound::None => return,
+    };
+    play_wav(wav);
+}
+
+fn play_wav(wav: &[u8]) {
     unsafe {
         let _ = PlaySoundW(
             PCWSTR(wav.as_ptr().cast::<u16>()),
@@ -24,16 +44,6 @@ pub fn play_save_sound(success: bool) {
             SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
         );
     }
-}
-
-fn shutter_wav() -> &'static [u8] {
-    static WAV: OnceLock<Vec<u8>> = OnceLock::new();
-    WAV.get_or_init(|| {
-        let mut samples = vec![0.0f32; ms(170)];
-        click(&mut samples, 0, 1.4, 0x9E37_79B9);
-        click(&mut samples, ms(65), 1.15, 0x85EB_CA6B);
-        wav_bytes(&samples)
-    })
 }
 
 fn failure_wav() -> &'static [u8] {
@@ -47,22 +57,6 @@ fn failure_wav() -> &'static [u8] {
         }
         wav_bytes(&samples)
     })
-}
-
-/// One shutter click: a short smoothed-noise burst with a fast decay.
-fn click(samples: &mut [f32], start: usize, gain: f32, seed: u32) {
-    let mut state = seed;
-    let mut smoothed = 0.0f32;
-    for i in 0..ms(28) {
-        let Some(sample) = samples.get_mut(start + i) else { break };
-        state ^= state << 13;
-        state ^= state >> 17;
-        state ^= state << 5;
-        let noise = (state as i32 as f32) / i32::MAX as f32;
-        smoothed += 0.35 * (noise - smoothed);
-        let decay = (-(i as f32) / ms(7) as f32).exp();
-        *sample += gain * smoothed * decay;
-    }
 }
 
 fn ms(millis: usize) -> usize {
@@ -96,23 +90,19 @@ fn wav_bytes(samples: &[f32]) -> Vec<u8> {
 mod tests {
     use super::*;
 
-    fn peak(samples: &[f32]) -> f32 {
-        samples.iter().fold(0.0f32, |acc, s| acc.max(s.abs()))
-    }
-
     #[test]
-    fn shutter_wav_is_a_valid_pcm_image_with_two_clicks() {
-        let wav = shutter_wav();
-        assert_eq!(&wav[0..4], b"RIFF");
-        assert_eq!(&wav[8..12], b"WAVE");
-        assert_eq!(wav.len(), 44 + ms(170) * 2);
-        let samples: Vec<f32> = wav[44..]
-            .chunks_exact(2)
-            .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / i16::MAX as f32)
-            .collect();
-        assert!(peak(&samples[..ms(40)]) > 0.2, "first click audible");
-        assert!(peak(&samples[ms(60)..ms(110)]) > 0.2, "second click audible");
-        assert!(peak(&samples[ms(130)..]) < 0.05, "tail is quiet");
+    fn embedded_sounds_are_valid_wav_images() {
+        for wav in [
+            include_bytes!("../assets/sounds/default.wav").as_slice(),
+            include_bytes!("../assets/sounds/button.wav").as_slice(),
+            include_bytes!("../assets/sounds/confirmation.wav").as_slice(),
+            include_bytes!("../assets/sounds/tone11.wav").as_slice(),
+            include_bytes!("../assets/sounds/tone33.wav").as_slice(),
+        ] {
+            assert_eq!(&wav[0..4], b"RIFF");
+            assert_eq!(&wav[8..12], b"WAVE");
+            assert!(wav.len() > 44, "sound carries samples");
+        }
     }
 
     #[test]

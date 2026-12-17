@@ -255,6 +255,25 @@ async fn trigger_save_clip() -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn preview_clip_sound(sound: encore_common::ClipSound) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        run_blocking(|| match ipc::send_request(&IpcRequest::PreviewClipSound(sound)) {
+            Ok(IpcResponse::Ok) => Ok(()),
+            Ok(IpcResponse::Err(e)) => Err(e),
+            Err(e) => Err(format!("Recorder is offline: {e}")),
+            _ => Err("unexpected response".into()),
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = sound;
+        Err("Clip sounds are only available on Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn set_screen_recording(app: AppHandle, enabled: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -866,6 +885,7 @@ pub fn run() {
             start_recorder,
             stop_recorder,
             trigger_save_clip,
+            preview_clip_sound,
             set_screen_recording,
             pause_screen_recording,
             list_audio_devices,

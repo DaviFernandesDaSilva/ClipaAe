@@ -46,6 +46,20 @@ pub enum AudioMode {
     Applications,
 }
 
+/// Confirmation sound played when a clip or recording finishes saving.
+/// `None` keeps the visual notification but stays silent.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipSound {
+    #[default]
+    Default,
+    Button,
+    Confirmation,
+    Tone11,
+    Tone33,
+    None,
+}
+
 /// Per-recording overrides applied on top of clip settings (`None` inherits the clip value).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -90,6 +104,8 @@ pub struct Config {
     pub start_with_windows: bool,
     /// Show a system notification when a clip or recording finishes saving.
     pub notify_on_clip_saved: bool,
+    /// Confirmation sound played when a clip or recording finishes saving.
+    pub clip_sound: ClipSound,
     /// Where finished clips are stored.
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
@@ -117,6 +133,7 @@ impl Default for Config {
             mic_device: Some("default".into()),
             start_with_windows: false,
             notify_on_clip_saved: true,
+            clip_sound: ClipSound::Default,
             clips_dir: videos.join("Encore"),
             games: default_games(),
             recording: RecordingProfile::default(),
@@ -559,6 +576,10 @@ mod tests {
         // Settings files written before the toggle existed must keep notifying.
         let c: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
         assert!(c.notify_on_clip_saved);
+        assert_eq!(c.clip_sound, ClipSound::Default);
+        let silent: Config =
+            serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"none"}"#).unwrap();
+        assert_eq!(silent.clip_sound, ClipSound::None);
         let off: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","notify_on_clip_saved":false}"#).unwrap();
         assert!(!off.notify_on_clip_saved);

@@ -29,10 +29,13 @@ export interface Config {
   mic_device: string | null;
   start_with_windows: boolean;
   notify_on_clip_saved: boolean;
+  clip_sound: ClipSound;
   clips_dir: string;
   games: string[];
   recording?: RecordingProfile;
 }
+
+export type ClipSound = 'default' | 'button' | 'confirmation' | 'tone11' | 'tone33' | 'none';
 
 export type RecorderState = 'Idle' | 'Recording' | 'Saving';
 

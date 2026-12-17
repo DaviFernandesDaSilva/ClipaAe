@@ -48,6 +48,8 @@ __pycache__/
 *.mkv
 *.m4a
 *.wav
+# Bundled clip confirmation sounds are source assets, not test output
+!apps/recorder/assets/sounds/*.wav
 /*.mp3
 /brag-output/
 /brag-output-*/

@@ -6,6 +6,7 @@ import type {
   CaptureApplication,
   ClipQuery,
   ClipRecord,
+  ClipSound,
   Config,
   MacosPermissions,
   PermissionKind,
@@ -29,6 +30,9 @@ export const stopRecorder = (): Promise<void> =>
 
 export const triggerSaveClip = (): Promise<void> =>
   invoke<void>('trigger_save_clip');
+
+export const previewClipSound = (sound: ClipSound): Promise<void> =>
+  invoke<void>('preview_clip_sound', { sound });
 
 export const setScreenRecording = (enabled: boolean): Promise<void> =>
   invoke<void>('set_screen_recording', { enabled });

@@ -400,11 +400,15 @@ pub fn main() {
                 WM_SAVE_OUTCOME => {
                     let outcomes: Vec<_> =
                         save_outcomes.lock().unwrap().drain(..).collect();
-                    if cfg_shared.lock().unwrap().notify_on_clip_saved {
+                    let (notify, clip_sound) = {
+                        let cfg = cfg_shared.lock().unwrap();
+                        (cfg.notify_on_clip_saved, cfg.clip_sound)
+                    };
+                    if notify {
                         for outcome in &outcomes {
                             let (title, body) = notify::notification_text(outcome);
                             tray_icon.show_notification(&title, &body);
-                            sound::play_save_sound(outcome.is_success());
+                            sound::play_save_sound(outcome.is_success(), clip_sound);
                         }
                     }
                     let (tip, badge) = {

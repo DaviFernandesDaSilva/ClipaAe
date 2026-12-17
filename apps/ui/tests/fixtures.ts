@@ -17,6 +17,7 @@ export const config: Config = {
   mic_device: 'default',
   start_with_windows: false,
   notify_on_clip_saved: true,
+  clip_sound: 'default',
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
 };

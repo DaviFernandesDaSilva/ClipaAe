@@ -149,6 +149,10 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                     Ok(IpcRequest::ReloadConfig) => window_control(hwnd_raw, WM_IPC_RELOAD, 0, &shared.control_ack),
                     Ok(IpcRequest::SetClipperEnabled(enabled)) =>
                         window_control(hwnd_raw, WM_IPC_SET_CLIPPER, usize::from(enabled), &shared.control_ack),
+                    Ok(IpcRequest::PreviewClipSound(sound)) => {
+                        crate::sound::play_clip_sound(sound);
+                        IpcResponse::Ok
+                    }
                     Ok(IpcRequest::SetTrayVisible(visible)) => {
                         if hwnd_raw != 0 {
                             unsafe {
