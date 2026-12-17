@@ -1,0 +1,358 @@
+//! A user-controlled screen recording writes directly to disk for its entire session.
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use encore_common::ipc::{RecorderStatus, ScreenRecordingState};
+use encore_common::Config;
+
+use crate::clock;
+use crate::encoder::{Err, MfGpu, SampleWriter};
+use crate::recorder::{self, CaptureControl, CaptureTarget};
+use crate::target;
+
+const METER_REQUEST_WINDOW_100NS: i64 = 3_500_000;
+
+#[derive(Default)]
+struct RecordingClock {
+    elapsed: Duration,
+    running_since: Option<Instant>,
+}
+
+impl RecordingClock {
+    fn elapsed_at(&self, now: Instant) -> Duration {
+        self.elapsed
+            + self.running_since.map_or(Duration::ZERO, |started| {
+                now.saturating_duration_since(started)
+            })
+    }
+
+    fn resume(&mut self, now: Instant) {
+        self.running_since.get_or_insert(now);
+    }
+
+    fn pause(&mut self, now: Instant) {
+        self.elapsed = self.elapsed_at(now);
+        self.running_since = None;
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ScreenSession {
+    status: Arc<Mutex<RecorderStatus>>,
+    clock: Arc<Mutex<RecordingClock>>,
+    meter_until: Arc<AtomicI64>,
+    on_change: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl ScreenSession {
+    pub(crate) fn new(
+        status: Arc<Mutex<RecorderStatus>>,
+        on_change: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            status,
+            clock: Arc::new(Mutex::new(RecordingClock::default())),
+            meter_until: Arc::new(AtomicI64::new(0)),
+            on_change,
+        }
+    }
+
+    pub(crate) fn meters_requested(&self, now_qpc: i64) -> bool {
+        now_qpc < self.meter_until.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn recording(&self) {
+        let mut status = self.status.lock().unwrap();
+        if status.screen_recording.state == ScreenRecordingState::Starting {
+            self.clock.lock().unwrap().resume(Instant::now());
+            status.screen_recording.state = ScreenRecordingState::Recording;
+            drop(status);
+            (self.on_change)();
+        }
+    }
+
+    pub(crate) fn saving(&self) {
+        let mut status = self.status.lock().unwrap();
+        self.clock.lock().unwrap().pause(Instant::now());
+        status.screen_recording.state = ScreenRecordingState::Saving;
+        drop(status);
+        (self.on_change)();
+    }
+
+    pub(crate) fn finished(&self, result: Result<Option<SavedRecording>, Err>) {
+        let mut status = self.status.lock().unwrap();
+        self.clock.lock().unwrap().pause(Instant::now());
+        let recording = &mut status.screen_recording;
+        recording.state = ScreenRecordingState::Idle;
+        recording.target = None;
+        recording.capture_method = None;
+        match result {
+            Ok(Some(saved)) => {
+                println!("Saved screen recording: {}", saved.path.display());
+                recording.last_file = Some(saved.path.to_string_lossy().into_owned());
+                recording.error = saved
+                    .interruption
+                    .map(|error| format!("{error}. The recording was saved up to that point."));
+            }
+            Ok(None) => {}
+            Err(error) => {
+                eprintln!("Screen recording: {error}");
+                recording.error = Some(error.to_string());
+            }
+        }
+        drop(status);
+        (self.on_change)();
+    }
+}
+
+pub(crate) struct ScreenRecorder {
+    session: ScreenSession,
+    capture: Option<CaptureControl>,
+}
+
+impl ScreenRecorder {
+    pub(crate) fn new(session: ScreenSession) -> Self {
+        Self {
+            session,
+            capture: None,
+        }
+    }
+
+    pub(crate) fn start(&mut self, config: &Config) -> Result<(), String> {
+        let config = config.for_recording();
+        let (target, name) = target::recording_target(&config)?;
+        self.start_target(target, name, &config)
+    }
+
+    pub(crate) fn status_snapshot(&self) -> RecorderStatus {
+        let status = self.session.status.lock().unwrap();
+        if status.screen_recording.state == ScreenRecordingState::Recording {
+            // A visible recording bar polls every 100 ms. Stop measuring peaks
+            // shortly after its last request, keeping PCM capture independent of the UI.
+            self.session
+                .meter_until
+                .store(clock::qpc_100ns() + METER_REQUEST_WINDOW_100NS, Ordering::Relaxed);
+        }
+        let elapsed = self
+            .session
+            .clock
+            .lock()
+            .unwrap()
+            .elapsed_at(Instant::now());
+        let mut snapshot = status.clone();
+        snapshot.screen_recording.elapsed_ms = elapsed.as_millis() as u64;
+        snapshot
+    }
+
+    pub(crate) fn start_target(
+        &mut self,
+        target: CaptureTarget,
+        name: String,
+        config: &Config,
+    ) -> Result<(), String> {
+        {
+            let mut status = self.session.status.lock().unwrap();
+            let recording = &mut status.screen_recording;
+            if recording.state != ScreenRecordingState::Idle {
+                return Err("A screen recording is already in progress".into());
+            }
+            recording.state = ScreenRecordingState::Starting;
+            recording.target = Some(name);
+            recording.capture_method = None;
+            recording.error = None;
+            recording.audio_warnings = Default::default();
+            recording.audio_peaks = Default::default();
+            recording.elapsed_ms = 0;
+            self.session.meter_until.store(0, Ordering::Relaxed);
+            *self.session.clock.lock().unwrap() = RecordingClock::default();
+        }
+        (self.session.on_change)();
+        drop(self.capture.take());
+        match recorder::start_screen(
+            target,
+            config,
+            self.session.status.clone(),
+            self.session.clone(),
+        ) {
+            Ok(capture) => self.capture = Some(capture),
+            Err(error) => {
+                let mut status = self.session.status.lock().unwrap();
+                status.screen_recording.state = ScreenRecordingState::Idle;
+                status.screen_recording.target = None;
+                drop(status);
+                (self.session.on_change)();
+                return Err(format!("Could not start screen recording: {error}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop(&self) {
+        let mut status = self.session.status.lock().unwrap();
+        if let (
+            Some(capture),
+            ScreenRecordingState::Starting
+            | ScreenRecordingState::Recording
+            | ScreenRecordingState::Paused,
+        ) = (&self.capture, status.screen_recording.state)
+        {
+            self.session.clock.lock().unwrap().pause(Instant::now());
+            status.screen_recording.state = ScreenRecordingState::Saving;
+            drop(status);
+            capture.request_stop();
+            (self.session.on_change)();
+        }
+    }
+
+    pub(crate) fn toggle(&mut self, config: &Config) {
+        let state = self.session.status.lock().unwrap().screen_recording.state;
+        if state == ScreenRecordingState::Idle {
+            if let Err(error) = self.start(config) {
+                self.session.status.lock().unwrap().screen_recording.error = Some(error);
+                (self.session.on_change)();
+            }
+        } else {
+            self.stop();
+        }
+    }
+
+    pub(crate) fn pause(&self, paused: bool) -> Result<(), String> {
+        let mut status = self.session.status.lock().unwrap();
+        let wanted = if paused {
+            ScreenRecordingState::Paused
+        } else {
+            ScreenRecordingState::Recording
+        };
+        let state = &mut status.screen_recording.state;
+        if !matches!(
+            *state,
+            ScreenRecordingState::Recording | ScreenRecordingState::Paused
+        ) {
+            return Err("The recording is not active".into());
+        }
+        *state = wanted;
+        let now = Instant::now();
+        {
+            let mut clock = self.session.clock.lock().unwrap();
+            if paused {
+                clock.pause(now);
+            } else {
+                clock.resume(now);
+            }
+        }
+        status.screen_recording.audio_peaks = Default::default();
+        drop(status);
+        (self.session.on_change)();
+        Ok(())
+    }
+
+    pub(crate) fn shutdown(&mut self) {
+        self.stop();
+        drop(self.capture.take());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_clock_runs_independently_of_frames_and_excludes_pauses() {
+        let start = Instant::now();
+        let mut clock = RecordingClock::default();
+        clock.resume(start);
+        assert_eq!(
+            clock.elapsed_at(start + Duration::from_secs(7)),
+            Duration::from_secs(7)
+        );
+        clock.pause(start + Duration::from_secs(8));
+        assert_eq!(
+            clock.elapsed_at(start + Duration::from_secs(18)),
+            Duration::from_secs(8)
+        );
+        clock.resume(start + Duration::from_secs(20));
+        clock.resume(start + Duration::from_secs(21));
+        assert_eq!(
+            clock.elapsed_at(start + Duration::from_secs(22)),
+            Duration::from_secs(10)
+        );
+    }
+}
+
+pub(crate) struct SavedRecording {
+    pub(crate) path: PathBuf,
+    interruption: Option<String>,
+}
+
+pub(crate) struct RecordingFile {
+    output: PathBuf,
+    temporary: PathBuf,
+    keep_temporary: bool,
+}
+
+impl RecordingFile {
+    pub(crate) fn new(folder: &Path, target: CaptureTarget) -> Result<Self, Err> {
+        fs::create_dir_all(folder)
+            .map_err(|error| format!("Could not create the clips folder: {error}"))?;
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let label = match target {
+            CaptureTarget::Monitor(_) => "Screen Recording",
+            CaptureTarget::Window(_) => "Game Recording",
+        };
+        let output = folder.join(format!("{label} {stamp}.mp4"));
+        let temporary = folder.join(format!(".tmp_screen_recording_{stamp}.mp4"));
+        Ok(Self {
+            output,
+            temporary,
+            keep_temporary: false,
+        })
+    }
+
+    pub(crate) fn open(
+        &self,
+        gpu: &MfGpu,
+        input: (u32, u32),
+        height: u32,
+        fps: u32,
+    ) -> Result<SampleWriter, Err> {
+        let output = encore_common::scale_dimensions(input.0, input.1, height);
+        let bitrate = encore_common::target_bitrate(output.0, output.1, fps);
+        SampleWriter::open(gpu, &self.temporary, input, output, fps, bitrate, 3)
+            .map_err(|error| format!("Could not open the screen recording file: {error}").into())
+    }
+
+    pub(crate) fn finalize(
+        mut self,
+        writer: SampleWriter,
+        interruption: Option<String>,
+    ) -> Result<SavedRecording, Err> {
+        self.keep_temporary = true;
+        writer.finalize().map_err(|error| {
+            format!(
+                "Could not finalize the screen recording: {error}. The partial file is at {}",
+                self.temporary.display()
+            )
+        })?;
+        fs::rename(&self.temporary, &self.output).map_err(|error| {
+            format!(
+                "Could not move the screen recording into the library: {error}. The MP4 is at {}",
+                self.temporary.display()
+            )
+        })?;
+        Ok(SavedRecording {
+            path: self.output.clone(),
+            interruption,
+        })
+    }
+}
+
+impl Drop for RecordingFile {
+    fn drop(&mut self) {
+        if !self.keep_temporary {
+            let _ = fs::remove_file(&self.temporary);
+        }
+    }
+}

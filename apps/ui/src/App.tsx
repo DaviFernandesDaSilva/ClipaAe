@@ -1,0 +1,551 @@
+import { usePlatform } from './platform';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import {
+  buildMontage,
+  copyClipToClipboard,
+  deleteClip,
+  exportVertical,
+  getConfig,
+  getRecorderStatus,
+  pauseScreenRecording,
+  revealInExplorer,
+  saveConfig,
+  setScreenRecording,
+  startRecorder,
+  stopRecorder,
+  syncAndListClips,
+  toggleFavorite,
+  triggerSaveClip,
+  trimClip,
+  updateClipDetails,
+} from './api';
+import { EditorView } from './components/EditorView';
+import { LibraryView } from './components/LibraryView';
+import { MontageModal } from './components/MontageModal';
+import { SettingsModal } from './components/SettingsModal';
+import { TopBar } from './components/TopBar';
+import { useTheme } from './theme';
+import { createRecordingTelemetry } from './recordingTelemetry';
+import { useUpdater } from './updater';
+import { UpdateDialog, UpdateNotice } from './components/Updates';
+import type { CropRect } from './components/CropControls';
+import type {
+  CaptureMode,
+  ClipRecord,
+  Config,
+  RecorderStatus,
+  SortOrder,
+  ToastMessage,
+} from './types';
+
+export function App() {
+  const platform = usePlatform();
+  const theme = useTheme();
+  const updater = useUpdater();
+  const [status, setStatusSnapshot] = useState<RecorderStatus | null>(null);
+  const [recordingTelemetry] = useState(createRecordingTelemetry);
+  const statusKey = useRef('null');
+  const setStatus = useCallback((latest: RecorderStatus | null) => {
+    recordingTelemetry.update(latest?.screen_recording);
+    let next = latest;
+    if (latest?.screen_recording) {
+      const { elapsed_ms, audio_peaks, ...screenRecording } = latest.screen_recording;
+      next = { ...latest, screen_recording: screenRecording };
+    }
+    // Keep telemetry updates inside the recording monitor while the editor plays.
+    const key = JSON.stringify(next);
+    if (key === statusKey.current) return;
+    statusKey.current = key;
+    setStatusSnapshot(next);
+  }, [recordingTelemetry]);
+  const [config, setConfig] = useState<Config | null>(null);
+  const [clips, setClips] = useState<ClipRecord[]>([]);
+  const [allGames, setAllGames] = useState<string[]>([]);
+  const [loadingClips, setLoadingClips] = useState<boolean>(true);
+  const [activeClipId, setActiveClipId] = useState<string | null>(null);
+
+  const [search, setSearch] = useState<string>('');
+  const [gameFilter, setGameFilter] = useState<string | null>(null);
+  const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [sortOrder, setSortOrder] = useState<SortOrder>('Newest');
+
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [montageClips, setMontageClips] = useState<ClipRecord[] | null>(null);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const toastSeq = useRef(1);
+  const lastSavedClipRef = useRef<string | null | undefined>(undefined);
+  const lastStatusErrorRef = useRef<string | null>(null);
+  const lastScreenFileRef = useRef<string | null | undefined>(undefined);
+  const lastScreenErrorRef = useRef<string | null>(null);
+  const recordingCommandRevision = useRef(0);
+  const configRef = useRef<Config | null>(config);
+  configRef.current = config;
+  const statusRef = useRef<RecorderStatus | null>(status);
+  statusRef.current = status;
+  const saveInFlightRef = useRef<Promise<void> | null>(null);
+  const queuedConfigRef = useRef<{
+    cfg: Config;
+    waiters: { resolve: () => void; reject: (err: unknown) => void }[];
+  } | null>(null);
+
+  const pushToast = useCallback((kind: ToastMessage['kind'], text: string) => {
+    const id = toastSeq.current++;
+    setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const refreshClips = useCallback(async () => {
+    try {
+      const list = await syncAndListClips({
+        search,
+        game: gameFilter,
+        favorites_only: favoritesOnly,
+        sort: sortOrder,
+      });
+      setClips(list);
+      // Keep navigation stable while a search or collection narrows the results.
+      setAllGames(previous => {
+        const games = list.map(clip => clip.game);
+        return Array.from(new Set(search || gameFilter || favoritesOnly ? [...previous, ...games] : games)).sort((a, b) => a.localeCompare(b));
+      });
+    } catch (e) {
+      pushToast('error', `Failed loading clips: ${String(e)}`);
+    } finally {
+      setLoadingClips(false);
+    }
+  }, [search, gameFilter, favoritesOnly, sortOrder, pushToast]);
+
+  useEffect(() => {
+    getConfig().then(setConfig).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    refreshClips();
+  }, [refreshClips]);
+
+  const refreshSavedClips = useEffectEvent(refreshClips);
+  const [pageVisible, setPageVisible] = useState(() => !document.hidden);
+  useEffect(() => {
+    const updateVisibility = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', updateVisibility);
+    return () => document.removeEventListener('visibilitychange', updateVisibility);
+  }, []);
+  const recordingState = status?.screen_recording?.state ?? 'Idle';
+  const recordingActive = recordingState !== 'Idle';
+  const pollInterval = !pageVisible ? 1600
+    : recordingState === 'Recording' || recordingState === 'Starting' ? 100
+    : recordingState === 'Saving' ? 350 : 1600;
+  useEffect(() => {
+    if (!platform.recording) return;
+    let active = true;
+    let timer: number;
+    let missedPolls = 0;
+    const poll = async () => {
+      const revision = recordingCommandRevision.current;
+      try {
+        const st = await getRecorderStatus().catch(() => null);
+        if (!active || revision !== recordingCommandRevision.current) return;
+        missedPolls = st ? 0 : missedPolls + 1;
+        if (recordingActive && !st && missedPolls < 3) return;
+        setStatus(st);
+        const err = st?.error ?? null;
+        if (err && err !== lastStatusErrorRef.current) {
+          pushToast('error', err);
+        }
+        lastStatusErrorRef.current = err;
+        const screenError = st?.screen_recording?.error ?? st?.screen_recording?.shortcut_error ?? null;
+        if (screenError && screenError !== lastScreenErrorRef.current) {
+          pushToast('error', screenError);
+        }
+        lastScreenErrorRef.current = screenError;
+        if (st) {
+          let saved = false;
+          const prev = lastSavedClipRef.current;
+          lastSavedClipRef.current = st.last_clip;
+          if (st.last_clip && st.last_clip !== prev) {
+            if (prev !== undefined) pushToast('success', 'New clip captured!');
+            saved = true;
+          }
+          const previousScreenFile = lastScreenFileRef.current;
+          const screenFile = st.screen_recording?.last_file ?? null;
+          lastScreenFileRef.current = screenFile;
+          if (screenFile && screenFile !== previousScreenFile) {
+            if (previousScreenFile !== undefined) pushToast('success', 'Recording saved');
+            saved = true;
+          }
+          if (saved) refreshSavedClips();
+        }
+      } finally {
+        if (active) timer = window.setTimeout(poll, pollInterval);
+      }
+    };
+    poll();
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [pushToast, setStatus, platform.recording, recordingActive, pollInterval]);
+
+  const activeClip = useMemo(
+    () => clips.find((c) => c.id === activeClipId) ?? null,
+    [clips, activeClipId],
+  );
+
+  const handleStartRecorder = async () => {
+    setBusyAction('start');
+    try {
+      await startRecorder();
+      const st = await getRecorderStatus();
+      setStatus(st);
+      if (st?.error) {
+        lastStatusErrorRef.current = st.error;
+        pushToast('error', st.error);
+      } else {
+        lastStatusErrorRef.current = null;
+        pushToast('success', 'Clipper started');
+      }
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleStopRecorder = async () => {
+    setBusyAction('stop');
+    try {
+      await stopRecorder();
+      setStatus(platform.os === 'windows' ? await getRecorderStatus() : null);
+      pushToast('info', 'Clipper stopped');
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveClipNow = async () => {
+    setBusyAction('save');
+    try {
+      await triggerSaveClip();
+      pushToast('info', 'Saving replay clip...');
+      window.setTimeout(refreshClips, 900);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleScreenRecording = async (enabled: boolean) => {
+    recordingCommandRevision.current++;
+    setBusyAction(enabled ? 'screen-start' : 'screen-stop');
+    try {
+      await setScreenRecording(enabled);
+      const latest = await getRecorderStatus();
+      recordingCommandRevision.current++;
+      setStatus(latest);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handlePauseRecording = async (paused: boolean) => {
+    recordingCommandRevision.current++;
+    setBusyAction('recording-pause');
+    try {
+      await pauseScreenRecording(paused);
+      const latest = await getRecorderStatus();
+      recordingCommandRevision.current++;
+      setStatus(latest);
+    } catch (error) {
+      pushToast('error', String(error));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleChangeMode = async (mode: CaptureMode) => {
+    setBusyAction('mode');
+    try {
+      const base = config ?? (await getConfig());
+      const next: Config = { ...base, mode };
+      await saveConfig(next);
+      setConfig(next);
+      setStatus(await getRecorderStatus());
+      const modeLabel = mode === 'GameDetection'
+        ? (platform.portal_capture ? 'Selected Window' : 'Games')
+        : mode === 'ScreenCapture' ? 'Screen' : 'Active Window';
+      pushToast('success', `Capture mode: ${modeLabel}`);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const performSaveConfig = useCallback(async (next: Config) => {
+    if ((statusRef.current?.screen_recording?.state ?? 'Idle') !== 'Idle' && next.mode !== configRef.current?.mode) {
+      throw new Error('Stop the recording before changing its source.');
+    }
+    await saveConfig(next);
+    configRef.current = next;
+    setConfig(next);
+    if (platform.recording) {
+      setStatus(await getRecorderStatus());
+    }
+    refreshClips();
+  }, [platform.recording, refreshClips, setStatus]);
+
+  const handleSaveConfig = useCallback((next: Config): Promise<void> => {
+    return new Promise<void>((resolve, reject) => {
+      queuedConfigRef.current = {
+        cfg: next,
+        waiters: [...(queuedConfigRef.current?.waiters ?? []), { resolve, reject }],
+      };
+      if (saveInFlightRef.current) return;
+      saveInFlightRef.current = (async () => {
+        while (queuedConfigRef.current) {
+          const batch = queuedConfigRef.current;
+          queuedConfigRef.current = null;
+          try {
+            await performSaveConfig(batch.cfg);
+            batch.waiters.forEach((waiter) => waiter.resolve());
+          } catch (error) {
+            batch.waiters.forEach((waiter) => waiter.reject(error));
+          }
+        }
+      })().finally(() => {
+        saveInFlightRef.current = null;
+      });
+    });
+  }, [performSaveConfig]);
+
+  const handleToggleFavorite = async (clip: ClipRecord) => {
+    const next = !clip.favorite;
+    setClips((prev) => prev.map((c) => (c.id === clip.id ? { ...c, favorite: next } : c)));
+    try {
+      await toggleFavorite(clip.id, next);
+    } catch (e) {
+      pushToast('error', String(e));
+      refreshClips();
+    }
+  };
+
+  const handleCopyClip = async (
+    id: string,
+    startSecs?: number,
+    endSecs?: number,
+    mutedTracks?: boolean[],
+    trackVolumes?: number[],
+  ): Promise<boolean> => {
+    if (busyAction) return false;
+    setBusyAction('share');
+    try {
+      await copyClipToClipboard(id, startSecs, endSecs, mutedTracks, trackVolumes);
+      pushToast('success', 'Clip file copied to clipboard. Paste it into another app to share.');
+      return true;
+    } catch (e) {
+      pushToast('error', String(e));
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleReveal = async (path: string) => {
+    try {
+      await revealInExplorer(path);
+    } catch (e) {
+      pushToast('error', String(e));
+    }
+  };
+
+  const handleDeleteClip = async (clip: ClipRecord) => {
+    try {
+      await deleteClip(clip.id);
+      if (activeClipId === clip.id) setActiveClipId(null);
+      setClips((prev) => prev.filter((c) => c.id !== clip.id));
+      pushToast('info', `Deleted "${clip.title}"`);
+    } catch (e) {
+      pushToast('error', String(e));
+    }
+  };
+
+  const handleSaveDetails = async (
+    id: string,
+    title: string,
+    tag: string,
+    description: string,
+  ) => {
+    try {
+      await updateClipDetails(id, title, tag, description);
+      setClips((prev) =>
+        prev.map((c) => (c.id === id ? { ...c, title, tag, description } : c)),
+      );
+    } catch (e) {
+      pushToast('error', String(e));
+    }
+  };
+
+  const handleTrimClip = async (
+    id: string,
+    startSecs: number,
+    endSecs: number,
+    mutedTracks: boolean[],
+    trackVolumes: number[],
+  ) => {
+    setBusyAction('trim');
+    try {
+      const created = await trimClip(id, startSecs, endSecs, mutedTracks, trackVolumes);
+      await refreshClips();
+      setActiveClipId(created.id);
+      pushToast('success', `Saved trim "${created.title}"`);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleExportVertical = async (
+    id: string,
+    blurBg: boolean,
+    startSecs: number | null,
+    endSecs: number | null,
+    mutedTracks: boolean[],
+    trackVolumes: number[],
+    crop?: CropRect,
+  ) => {
+    setBusyAction('export916');
+    try {
+      const created = await exportVertical(
+        id,
+        blurBg,
+        startSecs,
+        endSecs,
+        mutedTracks,
+        trackVolumes,
+        crop,
+      );
+      await refreshClips();
+      setActiveClipId(created.id);
+      pushToast('success', `Exported ${crop ? 'cropped' : '9:16 vertical'} clip "${created.title}"`);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleBuildMontage = async (ids: string[], title: string) => {
+    setBusyAction('montage');
+    try {
+      const created = await buildMontage(ids, title);
+      setMontageClips(null);
+      await refreshClips();
+      setActiveClipId(created.id);
+      pushToast('success', `Montage "${created.title}" ready!`);
+    } catch (e) {
+      pushToast('error', String(e));
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className="app-shell" onDragStart={(event) => event.preventDefault()}>
+      <TopBar
+        status={status}
+        recordingTelemetry={recordingTelemetry}
+        config={config}
+        busyAction={busyAction}
+        onStartRecorder={handleStartRecorder}
+        onStopRecorder={handleStopRecorder}
+        onSaveClipNow={handleSaveClipNow}
+        onScreenRecording={handleScreenRecording}
+        onPauseRecording={handlePauseRecording}
+        onChangeMode={handleChangeMode}
+        onOpenFolder={() => config?.clips_dir && handleReveal(config.clips_dir)}
+        onRefreshClips={refreshClips}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
+
+      <UpdateNotice updater={updater} />
+
+      {activeClip ? (
+        <EditorView
+          theme={theme.resolved}
+          clip={activeClip}
+          busyAction={busyAction}
+          onBack={() => setActiveClipId(null)}
+          onSaveDetails={handleSaveDetails}
+          onTrimClip={handleTrimClip}
+          onExportVertical={handleExportVertical}
+          onCopyClip={handleCopyClip}
+          onRevealClip={handleReveal}
+          onDeleteClip={handleDeleteClip}
+        />
+      ) : (
+        <LibraryView
+          clips={clips}
+          allGames={allGames}
+          loading={loadingClips}
+          search={search}
+          gameFilter={gameFilter}
+          favoritesOnly={favoritesOnly}
+          sortOrder={sortOrder}
+          hotkey={status?.hotkey ?? config?.hotkey ?? 'Alt+S'}
+          clipsDir={config?.clips_dir ?? ''}
+          onSearchChange={setSearch}
+          onGameFilterChange={setGameFilter}
+          onFavoritesOnlyChange={setFavoritesOnly}
+          onSortOrderChange={setSortOrder}
+          onOpenClip={(c) => setActiveClipId(c.id)}
+          onToggleFavorite={handleToggleFavorite}
+          onCopyClip={(c) => handleCopyClip(c.id)}
+          onRevealClip={(c) => handleReveal(c.path)}
+          onDeleteClip={handleDeleteClip}
+          onCreateMontage={(picked) => setMontageClips(picked)}
+        />
+      )}
+
+      {settingsOpen && config && (
+        <SettingsModal
+          updater={updater}
+          themePreference={theme.preference}
+          onThemeChange={theme.changePreference}
+          config={config}
+          audioWarnings={status?.audio_warnings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={handleSaveConfig}
+        />
+      )}
+
+      {montageClips && (
+        <MontageModal
+          initialClips={montageClips}
+          busy={busyAction === 'montage'}
+          onClose={() => setMontageClips(null)}
+          onBuild={handleBuildMontage}
+        />
+      )}
+
+      <div className="toast-stack" aria-live="polite">
+        {toasts.map((t) => (
+          <div key={t.id} className={`toast ${t.kind}`}>
+            {t.text}
+          </div>
+        ))}
+      </div>
+      <UpdateDialog updater={updater} />
+    </div>
+  );
+}
+export default App;

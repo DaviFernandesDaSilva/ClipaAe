@@ -1,0 +1,11 @@
+[workspace]
+resolver = "2"
+members = ["crates/common", "crates/encode", "crates/clipstore", "crates/editor", "apps/recorder", "apps/ui/src-tauri"]
+
+[workspace.package]
+edition = "2021"
+version = "0.8.0"
+authors = ["Encore Contributors"]
+license = "GPL-3.0-only"
+homepage = "https://github.com/yancelic/Encore"
+repository = "https://github.com/yancelic/Encore"

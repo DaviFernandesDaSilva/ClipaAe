@@ -1,0 +1,130 @@
+export type CaptureMode = 'GameDetection' | 'ScreenCapture' | 'ActiveWindow';
+export type AudioMode = 'Devices' | 'Applications';
+
+export interface RecordingProfile {
+  fps?: number | null;
+  height?: number | null;
+  audio_mode?: AudioMode | null;
+  game_audio_enabled?: boolean | null;
+  game_application?: string | null;
+  chat_application?: string | null;
+  audio_device?: string | null;
+  chat_device?: string | null;
+  mic_device?: string | null;
+}
+
+export interface Config {
+  mode: CaptureMode;
+  fps: number;
+  height: number;
+  recording_hotkey?: string;
+  buffer_secs: number;
+  hotkey: string;
+  audio_mode: AudioMode;
+  game_audio_enabled: boolean;
+  game_application?: string | null;
+  chat_application: string | null;
+  audio_device: string | null;
+  chat_device: string | null;
+  mic_device: string | null;
+  start_with_windows: boolean;
+  clips_dir: string;
+  games: string[];
+  recording?: RecordingProfile;
+}
+
+export type RecorderState = 'Idle' | 'Recording' | 'Saving';
+
+export interface ScreenRecordingStatus {
+  state: 'Idle' | 'Starting' | 'Recording' | 'Paused' | 'Saving';
+  target?: string | null;
+  capture_method?: string | null;
+  last_file: string | null;
+  error: string | null;
+  audio_warnings: (string | null)[];
+  audio_peaks?: number[];
+  elapsed_ms?: number;
+  shortcut_error?: string | null;
+}
+
+export interface RecorderStatus {
+  state: RecorderState;
+  clipper_enabled?: boolean;
+  target: string | null;
+  mode: CaptureMode;
+  fps: number;
+  height: number;
+  buffer_secs: number;
+  hotkey: string;
+  last_clip: string | null;
+  error: string | null;
+  audio_warnings?: (string | null)[];
+  screen_recording?: ScreenRecordingStatus;
+}
+
+export interface ApplicationAudioOptions {
+  supported: boolean;
+  executables: string[];
+}
+
+export interface CaptureApplication {
+  exe: string;
+  title: string;
+}
+
+export interface AudioDeviceInfo {
+  name: string;
+  kind: 'Output' | 'Input';
+  is_default: boolean;
+}
+
+export interface ClipRecord {
+  id: string;
+  path: string;
+  title: string;
+  game: string;
+  tag: string;
+  description: string;
+  favorite: boolean;
+  duration_ms: number;
+  width: number;
+  height: number;
+  fps: number;
+  audio_tracks: number;
+  size_bytes: number;
+  created_at: number;
+  thumb_path: string;
+}
+
+export type SortOrder = 'Newest' | 'Oldest' | 'Longest' | 'FavoritesFirst';
+
+export interface ClipQuery {
+  search: string;
+  game: string | null;
+  favorites_only: boolean;
+  sort: SortOrder | null;
+}
+
+export interface ToastMessage {
+  id: number;
+  kind: 'success' | 'error' | 'info';
+  text: string;
+}
+
+export type PermissionKind = 'screen' | 'microphone' | 'input_monitoring';
+export type PermissionState = 'granted' | 'denied' | 'not_determined' | 'restricted';
+
+/** Privacy permissions held by the macOS recorder bundle (Encore Recorder). */
+export interface MacosPermissions {
+  running: boolean;
+  bundle_id?: string;
+  app_name?: string;
+  screen?: PermissionState;
+  microphone?: PermissionState;
+  input_monitoring?: PermissionState;
+  /** False when the library spawned the recorder directly, so macOS may attribute requests to "Encore". */
+  independent?: boolean;
+  /** Ad-hoc builds get a new identity on every rebuild, so macOS asks again. */
+  adhoc_signature?: boolean;
+  signed_by?: string;
+}

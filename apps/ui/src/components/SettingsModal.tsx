@@ -1,0 +1,1263 @@
+import { usePlatform } from '../platform';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  FolderOpen,
+  Keyboard,
+  Monitor,
+  Moon,
+  Sun,
+  X,
+} from 'lucide-react';
+import { listAudioApplications, listAudioDevices, pickClipsFolder, selectCaptureSource } from '../api';
+import type {
+  ApplicationAudioOptions,
+  AudioDeviceInfo,
+  AudioMode,
+  CaptureMode,
+  Config,
+  RecordingProfile,
+} from '../types';
+import { Modal } from './Modal';
+import type { ThemePreference } from '../theme';
+import type { Updater } from '../updater';
+import { UpdateSettings } from './Updates';
+import { GamePicker } from './GamePicker';
+import { PermissionSettings } from './Permissions';
+import { SettingChoices } from './SettingChoices';
+
+interface SettingsModalProps {
+  updater: Updater;
+  themePreference: ThemePreference;
+  onThemeChange: (preference: ThemePreference) => void;
+  config: Config;
+  audioWarnings?: (string | null)[];
+  onClose: () => void;
+  onSave: (cfg: Config) => Promise<void>;
+}
+
+interface AudioProfileValues {
+  audio_mode: AudioMode;
+  game_audio_enabled: boolean;
+  game_application: string | null;
+  chat_application: string | null;
+  audio_device: string | null;
+  chat_device: string | null;
+  mic_device: string | null;
+}
+
+const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
+const FPS_OPTIONS = [30, 60, 120, 144, 240];
+const HEIGHT_OPTIONS: { label: string; value: number }[] = [
+  { label: 'Native', value: 0 },
+  { label: '1440p', value: 1440 },
+  { label: '1080p', value: 1080 },
+  { label: '720p', value: 720 },
+];
+
+const SUPPORTED_KEY_CODES = new Set([
+  'Backquote',
+  'Minus',
+  'Equal',
+  'BracketLeft',
+  'BracketRight',
+  'Backslash',
+  'Semicolon',
+  'Quote',
+  'Comma',
+  'Period',
+  'Slash',
+  'IntlBackslash',
+  'Space',
+  'Tab',
+  'Enter',
+  'Backspace',
+  'Delete',
+  'Insert',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'PrintScreen',
+  'Pause',
+  'ScrollLock',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Numpad0',
+  'Numpad1',
+  'Numpad2',
+  'Numpad3',
+  'Numpad4',
+  'Numpad5',
+  'Numpad6',
+  'Numpad7',
+  'Numpad8',
+  'Numpad9',
+  'NumpadAdd',
+  'NumpadSubtract',
+  'NumpadMultiply',
+  'NumpadDivide',
+  'NumpadDecimal',
+  'NumpadEnter',
+  'NumpadEqual',
+  'NumpadComma',
+  'AudioVolumeDown',
+  'AudioVolumeUp',
+  'AudioVolumeMute',
+  'MediaPlayPause',
+  'MediaStop',
+  'MediaTrackNext',
+  'MediaTrackPrevious',
+]);
+
+function mapCodeToHotkeyToken(e: KeyboardEvent): string | null {
+  const code = e.code;
+  if (code) {
+    const letter = /^Key([A-Z])$/.exec(code);
+    if (letter) return letter[1];
+    const digit = /^Digit(\d)$/.exec(code);
+    if (digit) return digit[1];
+    if (/^F([1-9]|1\d|2[0-4])$/.test(code)) return code;
+    if (SUPPORTED_KEY_CODES.has(code)) return code;
+    return null;
+  }
+  const key = e.key;
+  if (key === ' ') return 'Space';
+  if (/^[a-zA-Z0-9]$/.test(key)) return key.toUpperCase();
+  if (/^F([1-9]|1\d|2[0-4])$/i.test(key)) return key.toUpperCase();
+  return null;
+}
+
+function formatKeyCombo(e: KeyboardEvent): string | null {
+  const ignoreKeys = [
+    'Control',
+    'Alt',
+    'Shift',
+    'Meta',
+    'OS',
+    'CapsLock',
+    'NumLock',
+    'ScrollLock',
+  ];
+  const ignoreCodes = [
+    'ControlLeft',
+    'ControlRight',
+    'AltLeft',
+    'AltRight',
+    'ShiftLeft',
+    'ShiftRight',
+    'MetaLeft',
+    'MetaRight',
+    'CapsLock',
+    'NumLock',
+    'ScrollLock',
+    'OSLeft',
+    'OSRight',
+  ];
+  if (ignoreKeys.includes(e.key) || ignoreCodes.includes(e.code)) return null;
+
+  const key = mapCodeToHotkeyToken(e);
+  if (!key) return null;
+
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push('Ctrl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  if (e.metaKey) parts.push('Super');
+  parts.push(key);
+  return parts.join('+');
+}
+
+function normalizeInitialDraft(config: Config): Config {
+  return {
+    ...config,
+    audio_mode: config.audio_mode ?? 'Devices',
+    game_audio_enabled: config.game_audio_enabled ?? true,
+    chat_application: config.chat_application ?? null,
+    games: [...config.games],
+    recording: config.recording ? { ...config.recording } : undefined,
+  };
+}
+
+function extractClipAudio(cfg: Config): AudioProfileValues {
+  return {
+    audio_mode: cfg.audio_mode,
+    game_audio_enabled: cfg.game_audio_enabled,
+    game_application: cfg.game_application ?? null,
+    chat_application: cfg.chat_application ?? null,
+    audio_device: cfg.audio_device ?? null,
+    chat_device: cfg.chat_device ?? null,
+    mic_device: cfg.mic_device ?? null,
+  };
+}
+
+function extractRecordingAudio(cfg: Config): AudioProfileValues {
+  const r = cfg.recording;
+  return {
+    audio_mode: r?.audio_mode ?? cfg.audio_mode,
+    game_audio_enabled: r?.game_audio_enabled ?? cfg.game_audio_enabled,
+    game_application: r?.game_application !== undefined && r.game_application !== null
+      ? r.game_application
+      : (cfg.game_application ?? null),
+    chat_application: r?.chat_application !== undefined && r.chat_application !== null
+      ? r.chat_application
+      : (cfg.chat_application ?? null),
+    audio_device: r?.audio_device !== undefined && r.audio_device !== null
+      ? r.audio_device
+      : (cfg.audio_device ?? null),
+    chat_device: r?.chat_device !== undefined && r.chat_device !== null
+      ? r.chat_device
+      : (cfg.chat_device ?? null),
+    mic_device: r?.mic_device !== undefined && r.mic_device !== null
+      ? r.mic_device
+      : (cfg.mic_device ?? null),
+  };
+}
+
+function clearRecordingKeys(
+  recording: RecordingProfile | undefined,
+  keys: (keyof RecordingProfile)[],
+): RecordingProfile | undefined {
+  if (!recording) return undefined;
+  const next: RecordingProfile = { ...recording };
+  for (const key of keys) {
+    delete next[key];
+  }
+  const hasAny = Object.values(next).some((value) => value !== undefined && value !== null);
+  return hasAny ? next : undefined;
+}
+
+function validateAudioProfile(
+  values: AudioProfileValues,
+  outputs: AudioDeviceInfo[],
+  os: string,
+  recordingSupported: boolean,
+  applicationsSupported: boolean | undefined,
+) {
+  const outputName = (value: string | null) => {
+    if (value === 'sonar') return undefined;
+    if (!value || value.toLowerCase() === 'default') return outputs.find((d) => d.is_default)?.name;
+    return outputs.find((d) => d.name.toLowerCase().includes(value.toLowerCase()))?.name;
+  };
+  const sameOutput = values.audio_mode === 'Devices' && !!values.chat_device && values.chat_device !== 'off'
+    && values.audio_device !== 'off' && !!outputName(values.audio_device)
+    && outputName(values.audio_device) === outputName(values.chat_device);
+  const chatInvalid = values.audio_mode === 'Applications' && !!values.chat_application
+    && (/[\\/\x00-\x1f]/.test(values.chat_application) || (os === 'windows'
+      && (!/\.exe$/i.test(values.chat_application) || /[:*?"<>|]/.test(values.chat_application))));
+  const audioNeedsReview = recordingSupported
+    && (chatInvalid || (values.audio_mode === 'Applications' && !applicationsSupported));
+  return { sameOutput, chatInvalid, audioNeedsReview };
+}
+
+interface AudioRoutingSectionProps {
+  idPrefix: string;
+  values: AudioProfileValues;
+  mode: CaptureMode;
+  os: string;
+  portalCapture?: boolean;
+  outputs: AudioDeviceInfo[];
+  inputs: AudioDeviceInfo[];
+  applications: ApplicationAudioOptions | null;
+  applicationsError: boolean;
+  sameOutput: boolean;
+  chatInvalid: boolean;
+  audioWarnings?: (string | null)[];
+  headerAction?: ReactNode;
+  onRefreshApplications: () => void;
+  onChange: (patch: Partial<AudioProfileValues>) => void;
+  onBlurApplication: (field: 'chat_application' | 'game_application', trimmed: string | null) => void;
+}
+
+function AudioRoutingSection({
+  idPrefix,
+  values,
+  mode,
+  os,
+  portalCapture,
+  outputs,
+  inputs,
+  applications,
+  applicationsError,
+  sameOutput,
+  chatInvalid,
+  audioWarnings,
+  headerAction,
+  onRefreshApplications,
+  onChange,
+  onBlurApplication,
+}: AudioRoutingSectionProps) {
+  const systemAudio = os === 'windows' && mode === 'ScreenCapture';
+  const sonarAvailable = os === 'windows' && (values.audio_device === 'sonar'
+    || outputs.some((device) => /^steelseries sonar - (gaming|game|media|aux|auxiliary)( \(|$)/i.test(device.name)));
+
+  return (
+    <section className="settings-section">
+      <div className="settings-section-header">
+        <h3>Audio</h3>
+        {headerAction}
+      </div>
+      <p className="settings-description">Keep {systemAudio ? 'system' : 'game'}, chat and microphone audio on their own tracks.</p>
+      <SettingChoices<AudioMode>
+        id={`${idPrefix}-audio-mode`}
+        label="Separate audio by"
+        value={values.audio_mode}
+        options={[{ value: 'Devices', label: 'Audio devices' }, { value: 'Applications', label: 'Applications', disabled: !applications?.supported }]}
+        onChange={(audio_mode) => onChange({ audio_mode })}
+      />
+      {!applications?.supported && <p className="audio-routing-note">
+        {applicationsError ? 'Could not check application audio support. Reopen Settings to retry.'
+          : applications ? os === 'windows' ? 'Application audio requires Windows build 20348 or later. Use audio devices on this system.' : 'Application audio is unavailable in the current audio session. Use audio devices or check the native capture runtime.'
+            : 'Checking application audio support…'}
+      </p>}
+      {values.audio_mode === 'Applications' ? <>
+        <p className="audio-routing-note">{os === 'windows'
+          ? mode === 'ScreenCapture'
+            ? 'The Game track records all audio from the default playback device during screen capture. Chat is also captured separately and may be present in both tracks.'
+            : 'Game audio follows the recorded application and its child processes. Chat uses an executable name, so title changes and restarts are handled automatically. No separate playback devices are needed.'
+          : 'Game and chat audio are captured separately by application. Choose chat from the list of running applications.'}</p>
+        <div className="settings-grid audio-routing">
+          <div className="field-group">
+            <SettingChoices
+              id={`${idPrefix}-game-application-audio`}
+              label="Game audio"
+              value={values.game_audio_enabled ? 'game' : 'off'}
+              options={[{ value: 'game', label: os === 'windows' && mode === 'ScreenCapture' ? 'System audio (Default Playback Device)' : 'Recorded application' }, { value: 'off', label: 'Off' }]}
+              onChange={(value) => onChange({ game_audio_enabled: value === 'game' })}
+            />
+            {portalCapture && values.game_audio_enabled && <>
+              <label htmlFor={`${idPrefix}-game-audio-application`}>Game audio application</label>
+              <input
+                id={`${idPrefix}-game-audio-application`}
+                list={`${idPrefix}-audio-applications`}
+                placeholder="Choose the game's audio application"
+                value={values.game_application ?? ''}
+                onChange={(event) => onChange({ game_application: event.target.value || null })}
+                onBlur={() => onBlurApplication('game_application', values.game_application?.trim() || null)}
+              />
+              <p className="audio-routing-note">Play audio in your game, then refresh applications. The system window dialog does not identify its audio stream.</p>
+            </>}
+          </div>
+          <div className="field-group">
+            <label htmlFor={`${idPrefix}-chat-application`}>Chat application</label>
+            <input
+              id={`${idPrefix}-chat-application`}
+              list={`${idPrefix}-audio-applications`}
+              placeholder={os === 'windows' ? 'Off — enter an app.exe' : 'Off — choose an application identifier'}
+              value={values.chat_application ?? ''}
+              aria-invalid={chatInvalid}
+              onChange={(e) => onChange({ chat_application: e.target.value || null })}
+              onBlur={() => onBlurApplication('chat_application', values.chat_application?.trim() || null)}
+            />
+            <datalist id={`${idPrefix}-audio-applications`}>{applications?.executables.map((exe) => <option key={exe} value={exe} />)}</datalist>
+            <button type="button" className="btn-ghost" onClick={onRefreshApplications}>Refresh applications</button>
+          </div>
+        </div>
+        {chatInvalid && <p className="audio-routing-note" role="alert">{os === 'windows' ? 'Enter an executable filename such as Chat.exe, without a file path or window title.' : 'Choose an application identifier, without a file path.'}</p>}
+        {values.chat_application && !applications?.executables.some((exe) => exe.toLowerCase() === values.chat_application?.toLowerCase())
+          && <p className="audio-routing-note">{values.chat_application} is not running. Chat audio will connect when it opens.</p>}
+      </> : <>
+        <p className="audio-routing-note">{os === 'macos' ? 'System audio includes all applications. Choose Applications above to separate game and chat audio.' : 'Route the game and chat app to different playback devices in your sound settings. Apps sharing an output cannot be separated in this mode.'}</p>
+        {sameOutput && <p className="audio-routing-note" role="status">Game and chat use the same playback device. Both tracks may contain the same audio.</p>}
+        <div className="settings-grid audio-routing">
+          <div className="field-group">
+            <label htmlFor={`${idPrefix}-game-audio`}>{systemAudio ? 'System audio' : 'Game audio'}</label>
+            <select
+              id={`${idPrefix}-game-audio`}
+              value={values.audio_device?.toLowerCase() === 'default' ? '' : (values.audio_device ?? '')}
+              onChange={(e) => onChange({ audio_device: e.target.value || null })}
+            >
+              <option value="">Default Playback Device</option>
+              {sonarAvailable && <option value="sonar">Sonar Gaming + Media + Aux</option>}
+              <option value="off">Off (Disabled)</option>
+              {outputs.map((dev) => (
+                <option key={dev.name} value={dev.name}>
+                  {dev.name}
+                  {dev.is_default ? ' (Default)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field-group">
+            <label htmlFor={`${idPrefix}-chat-audio`}>Chat audio</label>
+            <select
+              id={`${idPrefix}-chat-audio`}
+              value={values.chat_device ?? 'off'}
+              onChange={(e) => onChange({ chat_device: e.target.value || 'off' })}
+            >
+              <option value="off">Off (Disabled)</option>
+              <option value="default">Default Playback Device</option>
+              {outputs.map((dev) => (
+                <option key={dev.name} value={dev.name}>
+                  {dev.name}
+                  {dev.is_default ? ' (Default)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </>}
+      <div className="field-group">
+        <label htmlFor={`${idPrefix}-mic-audio`}>Microphone</label>
+        <select
+          id={`${idPrefix}-mic-audio`}
+          value={values.mic_device ?? 'off'}
+          onChange={(e) => onChange({ mic_device: e.target.value || 'off' })}
+        >
+          <option value="off">Off (Disabled)</option>
+          <option value="default">Default Microphone</option>
+          {inputs.map((dev) => (
+            <option key={dev.name} value={dev.name}>
+              {dev.name}
+              {dev.is_default ? ' (Default)' : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+      {audioWarnings?.filter(Boolean).map((message, i) => <p key={i} className="audio-routing-note" role="status">Current recorder: {message}</p>)}
+    </section>
+  );
+}
+
+export function SettingsModal({
+  updater,
+  themePreference,
+  onThemeChange,
+  config,
+  audioWarnings,
+  onClose,
+  onSave,
+}: SettingsModalProps) {
+  const platform = usePlatform();
+  const [draft, setDraft] = useState<Config>(() => normalizeInitialDraft(config));
+  const draftRef = useRef<Config>(draft);
+  const initialJson = JSON.stringify(draft);
+  const lastSavedJsonRef = useRef<string>(initialJson);
+  const lastDispatchedJsonRef = useRef<string>(initialJson);
+  const debounceRef = useRef<number | null>(null);
+  const fadeTimerRef = useRef<number | null>(null);
+  const saveSeqRef = useRef(0);
+
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [savedFading, setSavedFading] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState('clipping');
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const tabs = platform.recording
+    ? [
+        { id: 'clipping', label: 'Clipping' },
+        { id: 'recording', label: 'Video recording' },
+        { id: 'general', label: 'General' },
+      ]
+    : [
+        { id: 'library', label: 'Library' },
+        { id: 'general', label: 'General' },
+      ];
+  const currentTab = tabs.some((tab) => tab.id === activeTab) ? activeTab : tabs[0].id;
+
+  const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
+  const [applications, setApplications] = useState<ApplicationAudioOptions | null>(null);
+  const [applicationsError, setApplicationsError] = useState(false);
+  const [recordingKey, setRecordingKey] = useState<'hotkey' | 'recording_hotkey' | null>(null);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [captureError, setCaptureError] = useState<string | null>(null);
+
+  const updateDraft = useCallback((updaterFn: (prev: Config) => Config) => {
+    setDraft((prev) => {
+      const next = updaterFn(prev);
+      draftRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const clearFadeTimer = useCallback(() => {
+    if (fadeTimerRef.current !== null) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = null;
+    }
+  }, []);
+
+  const clearDebounce = useCallback(() => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => {
+    clearDebounce();
+    clearFadeTimer();
+  }, [clearDebounce, clearFadeTimer]);
+
+  const changeTab = (tab: string) => {
+    setRecordingKey(null);
+    setHotkeyError(null);
+    setActiveTab(tab);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
+  };
+
+  useEffect(() => {
+    if (!platform.recording) return;
+    listAudioDevices()
+      .then(setDevices)
+      .catch(() => setDevices([]));
+  }, [platform.recording]);
+
+  const refreshApplications = useCallback(() => {
+    if (!platform.recording) return;
+    setApplicationsError(false);
+    listAudioApplications().then(setApplications).catch(() => setApplicationsError(true));
+  }, [platform.recording]);
+  useEffect(refreshApplications, [refreshApplications]);
+
+  useEffect(() => {
+    if (!recordingKey) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape' || e.key === 'Escape') {
+        setRecordingKey(null);
+        setHotkeyError(null);
+        return;
+      }
+      const ignoreCodes = [
+        'ControlLeft',
+        'ControlRight',
+        'AltLeft',
+        'AltRight',
+        'ShiftLeft',
+        'ShiftRight',
+        'MetaLeft',
+        'MetaRight',
+      ];
+      if (
+        ignoreCodes.includes(e.code) ||
+        ['Control', 'Alt', 'Shift', 'Meta', 'OS'].includes(e.key)
+      ) {
+        return;
+      }
+      const combo = formatKeyCombo(e);
+      if (combo) {
+        updateDraft((d) => ({ ...d, [recordingKey]: combo }));
+        setHotkeyError(null);
+        setRecordingKey(null);
+      } else {
+        setHotkeyError(
+          'Unsupported key — try A-Z, 0-9, F1-F12, or standard punctuation keys.',
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [recordingKey, updateDraft]);
+
+  const outputs = devices.filter((d) => d.kind === 'Output');
+  const inputs = devices.filter((d) => d.kind === 'Input');
+  const clipAudio = extractClipAudio(draft);
+  const recordingAudio = extractRecordingAudio(draft);
+  const clipValidation = validateAudioProfile(
+    clipAudio,
+    outputs,
+    platform.os,
+    platform.recording,
+    applications?.supported,
+  );
+  const recordingValidation = validateAudioProfile(
+    recordingAudio,
+    outputs,
+    platform.os,
+    platform.recording,
+    applications?.supported,
+  );
+  const anyAudioNeedsReview = clipValidation.audioNeedsReview || recordingValidation.audioNeedsReview;
+  const reviewTab = clipValidation.audioNeedsReview ? 'clipping' : 'recording';
+
+  const runSave = useCallback(async (next: Config, force = false) => {
+    const snapshot = JSON.stringify(next);
+    if (!force && snapshot === lastDispatchedJsonRef.current) return;
+    lastDispatchedJsonRef.current = snapshot;
+    const seq = ++saveSeqRef.current;
+    clearFadeTimer();
+    setSavedFading(false);
+    setSaveError(null);
+    setSaveStatus('saving');
+    try {
+      await onSave(next);
+      lastSavedJsonRef.current = snapshot;
+      if (saveSeqRef.current === seq) {
+        setSaveStatus('saved');
+        fadeTimerRef.current = window.setTimeout(() => {
+          setSavedFading(true);
+          fadeTimerRef.current = window.setTimeout(() => {
+            setSaveStatus((current) => (current === 'saved' ? 'idle' : current));
+            setSavedFading(false);
+          }, 300);
+        }, 2000);
+      }
+    } catch (error) {
+      lastDispatchedJsonRef.current = lastSavedJsonRef.current;
+      if (saveSeqRef.current === seq) {
+        setSaveError(error instanceof Error ? error.message : String(error));
+        setSaveStatus('error');
+      }
+    }
+  }, [clearFadeTimer, onSave]);
+
+  useEffect(() => {
+    draftRef.current = draft;
+    clearDebounce();
+    const snapshot = JSON.stringify(draft);
+    if (snapshot === lastDispatchedJsonRef.current) return;
+    clearFadeTimer();
+    setSavedFading(false);
+    setSaveStatus((current) => (current === 'saved' || current === 'error' ? 'idle' : current));
+    if (recordingKey !== null || anyAudioNeedsReview) return;
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
+      void runSave(draftRef.current);
+    }, 600);
+    return clearDebounce;
+  }, [draft, recordingKey, anyAudioNeedsReview, clearDebounce, clearFadeTimer, runSave]);
+
+  const flushImmediate = useCallback((next: Config) => {
+    clearDebounce();
+    const audioValues = extractClipAudio(next);
+    const recAudioValues = extractRecordingAudio(next);
+    const invalid =
+      validateAudioProfile(audioValues, outputs, platform.os, platform.recording, applications?.supported).audioNeedsReview ||
+      validateAudioProfile(recAudioValues, outputs, platform.os, platform.recording, applications?.supported).audioNeedsReview;
+    if (recordingKey !== null || invalid) return;
+    if (JSON.stringify(next) === lastDispatchedJsonRef.current) return;
+    void runSave(next);
+  }, [clearDebounce, outputs, platform.os, platform.recording, applications?.supported, recordingKey, runSave]);
+
+  const handleClose = useCallback(() => {
+    if (debounceRef.current !== null) {
+      clearDebounce();
+      const pending = draftRef.current;
+      if (
+        recordingKey === null &&
+        !anyAudioNeedsReview &&
+        JSON.stringify(pending) !== lastDispatchedJsonRef.current
+      ) {
+        lastDispatchedJsonRef.current = JSON.stringify(pending);
+        void onSave(pending).catch(() => {});
+      }
+    }
+    onClose();
+  }, [anyAudioNeedsReview, clearDebounce, onClose, onSave, recordingKey]);
+
+  const handleBrowseFolder = async () => {
+    const picked = await pickClipsFolder(draft.clips_dir);
+    if (picked) {
+      updateDraft((d) => ({ ...d, clips_dir: picked }));
+    }
+  };
+
+  const effectiveRecordingHeight = draft.recording?.height ?? draft.height;
+  const effectiveRecordingFps = draft.recording?.fps ?? draft.fps;
+  const hasRecordingVideoOverrides = draft.recording?.height != null || draft.recording?.fps != null;
+  const hasRecordingAudioOverrides = Boolean(
+    draft.recording &&
+    (draft.recording.audio_mode != null ||
+      draft.recording.game_audio_enabled != null ||
+      draft.recording.game_application !== undefined ||
+      draft.recording.chat_application !== undefined ||
+      draft.recording.audio_device !== undefined ||
+      draft.recording.chat_device !== undefined ||
+      draft.recording.mic_device !== undefined),
+  );
+
+  const updateRecordingAudio = (patch: Partial<AudioProfileValues>) => {
+    updateDraft((d) => {
+      const nextRec: RecordingProfile = { ...(d.recording ?? {}) };
+      if ('audio_mode' in patch) nextRec.audio_mode = patch.audio_mode;
+      if ('game_audio_enabled' in patch) nextRec.game_audio_enabled = patch.game_audio_enabled;
+      if ('audio_device' in patch) {
+        if (patch.audio_device === null) {
+          if (d.audio_device && d.audio_device.toLowerCase() !== 'default') {
+            nextRec.audio_device = 'default';
+          } else {
+            delete nextRec.audio_device;
+          }
+        } else {
+          nextRec.audio_device = patch.audio_device;
+        }
+      }
+      if ('chat_device' in patch) nextRec.chat_device = patch.chat_device;
+      if ('mic_device' in patch) nextRec.mic_device = patch.mic_device;
+      if ('chat_application' in patch) {
+        if (patch.chat_application === null) {
+          if (d.chat_application) nextRec.chat_application = '';
+          else delete nextRec.chat_application;
+        } else {
+          nextRec.chat_application = patch.chat_application;
+        }
+      }
+      if ('game_application' in patch) {
+        if (patch.game_application === null) {
+          if (d.game_application) nextRec.game_application = '';
+          else delete nextRec.game_application;
+        } else {
+          nextRec.game_application = patch.game_application;
+        }
+      }
+      const hasAny = Object.values(nextRec).some((v) => v !== undefined && v !== null);
+      return { ...d, recording: hasAny ? nextRec : undefined };
+    });
+  };
+
+  const clipsFolderSection = (
+    <section className="settings-section">
+      <h3>
+        <label htmlFor="clips-folder">Clips folder</label>
+      </h3>
+      <div className="field-row">
+        <input
+          type="text"
+          id="clips-folder"
+          className="mono"
+          value={draft.clips_dir}
+          onChange={(e) => updateDraft((d) => ({ ...d, clips_dir: e.target.value }))}
+          onBlur={() => flushImmediate(draftRef.current)}
+        />
+        <button type="button" className="btn-secondary" onClick={handleBrowseFolder}>
+          <FolderOpen size={14} />
+          Browse...
+        </button>
+      </div>
+    </section>
+  );
+
+  return (
+    <Modal titleId="settings-title" busy={false} onClose={handleClose} wide>
+      <div className="modal-header">
+        <div className="modal-title-group">
+          <div>
+            <h2 id="settings-title">Settings</h2>
+            <p className="modal-subtitle">
+              Recording, audio and app preferences.
+            </p>
+          </div>
+        </div>
+        <div className="modal-title-group">
+          <button
+            className="btn-icon"
+            onClick={handleClose}
+            aria-label="Close settings"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      </div>
+
+      <div className="settings-tabs" role="tablist" aria-label="Settings categories">
+        {tabs.map((tab, index) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            id={`settings-tab-${tab.id}`}
+            aria-selected={currentTab === tab.id}
+            aria-controls={`settings-panel-${tab.id}`}
+            tabIndex={currentTab === tab.id ? 0 : -1}
+            onClick={() => changeTab(tab.id)}
+            onKeyDown={(event) => {
+              const offset = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+              if (!offset && event.key !== 'Home' && event.key !== 'End') return;
+              event.preventDefault();
+              const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+                : (index + offset + tabs.length) % tabs.length;
+              changeTab(tabs[next].id);
+              document.getElementById(`settings-tab-${tabs[next].id}`)?.focus();
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="modal-body settings-body" ref={bodyRef}>
+        <fieldset className="modal-fields">
+          {platform.recording ? (
+            <>
+              <div
+                id="settings-panel-clipping"
+                className="settings-panel"
+                role="tabpanel"
+                aria-labelledby="settings-tab-clipping"
+                hidden={currentTab !== 'clipping'}
+                tabIndex={0}
+              >
+                <section className="settings-section">
+                  <h3>Replay &amp; shortcut</h3>
+                  <p className="settings-description">Choose how much of the last play to keep and how to save it.</p>
+                  <SettingChoices
+                    id="capture-buffer"
+                    label="Replay length"
+                    value={draft.buffer_secs}
+                    describedBy="capture-buffer-help"
+                    options={[
+                      ...PRESET_BUFFER_SECS.map((value) => ({ value, label: `${value}s` })),
+                      ...(!PRESET_BUFFER_SECS.includes(draft.buffer_secs) ? [{ value: draft.buffer_secs, label: `${draft.buffer_secs}s (custom)` }] : []),
+                    ]}
+                    onChange={(buffer_secs) => updateDraft((d) => ({ ...d, buffer_secs }))}
+                  />
+                  <p id="capture-buffer-help" className="capture-mode-help">
+                    Replay memory limit: 512 MiB. High quality settings or clips being saved may reduce the available replay length.
+                  </p>
+                  <div className="field-group">
+                    <label htmlFor="capture-hotkey">Save shortcut</label>
+                    <button
+                      type="button"
+                      id="capture-hotkey"
+                      className={`hotkey-recorder mono ${recordingKey === 'hotkey' ? 'listening' : ''}`}
+                      onClick={() => {
+                        setHotkeyError(null);
+                        setRecordingKey('hotkey');
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 7,
+                        }}
+                      >
+                        <Keyboard size={14} />
+                        {recordingKey === 'hotkey'
+                          ? 'Press key combination... (Esc cancels)'
+                          : draft.hotkey}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                        {recordingKey === 'hotkey' ? 'Listening' : 'Change'}
+                      </span>
+                    </button>
+                    {recordingKey === 'hotkey' && hotkeyError && (
+                      <div
+                        style={{
+                          fontSize: 11,
+                          color: 'var(--danger-text)',
+                          marginTop: 4,
+                        }}
+                      >
+                        {hotkeyError}
+                      </div>
+                    )}
+                  </div>
+                </section>
+
+                <section className="settings-section">
+                  <h3>Video quality</h3>
+                  <div className="settings-grid">
+                    <SettingChoices
+                      id="capture-resolution"
+                      label="Output resolution"
+                      value={draft.height}
+                      options={[
+                        ...HEIGHT_OPTIONS,
+                        ...(!HEIGHT_OPTIONS.some((option) => option.value === draft.height)
+                          ? [{ value: draft.height, label: `${draft.height}p` }]
+                          : []),
+                      ]}
+                      onChange={(height) => updateDraft((d) => ({ ...d, height }))}
+                    />
+                    <SettingChoices
+                      id="capture-fps"
+                      label="Frame rate"
+                      value={draft.fps}
+                      options={[
+                        ...FPS_OPTIONS.map((value) => ({ value, label: `${value} FPS` })),
+                        ...(!FPS_OPTIONS.includes(draft.fps) ? [{ value: draft.fps, label: `${draft.fps} FPS` }] : []),
+                      ]}
+                      onChange={(fps) => updateDraft((d) => ({ ...d, fps }))}
+                    />
+                  </div>
+                </section>
+
+                <AudioRoutingSection
+                  idPrefix="clip"
+                  values={clipAudio}
+                  mode={draft.mode}
+                  os={platform.os}
+                  portalCapture={platform.portal_capture}
+                  outputs={outputs}
+                  inputs={inputs}
+                  applications={applications}
+                  applicationsError={applicationsError}
+                  sameOutput={clipValidation.sameOutput}
+                  chatInvalid={clipValidation.chatInvalid}
+                  audioWarnings={audioWarnings}
+                  onRefreshApplications={refreshApplications}
+                  onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
+                  onBlurApplication={(field, trimmed) => {
+                    let nextDraft = draftRef.current;
+                    updateDraft((d) => {
+                      nextDraft = { ...d, [field]: trimmed };
+                      return nextDraft;
+                    });
+                    flushImmediate(nextDraft);
+                  }}
+                />
+              </div>
+
+              <div
+                id="settings-panel-recording"
+                className="settings-panel"
+                role="tabpanel"
+                aria-labelledby="settings-tab-recording"
+                hidden={currentTab !== 'recording'}
+                tabIndex={0}
+              >
+                {platform.os === 'windows' && (
+                  <section className="settings-section">
+                    <h3>Recording shortcut</h3>
+                    <button
+                      type="button"
+                      className={`hotkey-recorder mono ${recordingKey === 'recording_hotkey' ? 'listening' : ''}`}
+                      aria-label="Change Start / Stop Recording shortcut"
+                      onClick={() => {
+                        setRecordingKey('recording_hotkey');
+                        setHotkeyError(null);
+                      }}
+                    >
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 7,
+                        }}
+                      >
+                        <Keyboard size={14} />
+                        {recordingKey === 'recording_hotkey'
+                          ? 'Press a shortcut…'
+                          : (draft.recording_hotkey ?? 'Ctrl+Alt+R')}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                        {recordingKey === 'recording_hotkey' ? 'Listening' : 'Change'}
+                      </span>
+                    </button>
+                    {recordingKey === 'recording_hotkey' && hotkeyError && <p role="alert">{hotkeyError}</p>}
+                  </section>
+                )}
+
+                <section className="settings-section">
+                  <div className="settings-section-header">
+                    <h3>Video quality</h3>
+                    <button
+                      type="button"
+                      className="settings-reset-link"
+                      disabled={!hasRecordingVideoOverrides}
+                      onClick={() => updateDraft((d) => ({
+                        ...d,
+                        recording: clearRecordingKeys(d.recording, ['height', 'fps']),
+                      }))}
+                    >
+                      Same as clips
+                    </button>
+                  </div>
+                  <div className="settings-grid">
+                    <SettingChoices
+                      id="recording-resolution"
+                      label="Output resolution"
+                      value={effectiveRecordingHeight}
+                      options={[
+                        ...HEIGHT_OPTIONS,
+                        ...(!HEIGHT_OPTIONS.some((option) => option.value === effectiveRecordingHeight)
+                          ? [{ value: effectiveRecordingHeight, label: `${effectiveRecordingHeight}p` }]
+                          : []),
+                      ]}
+                      onChange={(height) => updateDraft((d) => ({
+                        ...d,
+                        recording: { ...(d.recording ?? {}), height },
+                      }))}
+                    />
+                    <SettingChoices
+                      id="recording-fps"
+                      label="Frame rate"
+                      value={effectiveRecordingFps}
+                      options={[
+                        ...FPS_OPTIONS.map((value) => ({ value, label: `${value} FPS` })),
+                        ...(!FPS_OPTIONS.includes(effectiveRecordingFps)
+                          ? [{ value: effectiveRecordingFps, label: `${effectiveRecordingFps} FPS` }]
+                          : []),
+                      ]}
+                      onChange={(fps) => updateDraft((d) => ({
+                        ...d,
+                        recording: { ...(d.recording ?? {}), fps },
+                      }))}
+                    />
+                  </div>
+                </section>
+
+                <AudioRoutingSection
+                  idPrefix="recording"
+                  values={recordingAudio}
+                  mode={draft.mode}
+                  os={platform.os}
+                  portalCapture={platform.portal_capture}
+                  outputs={outputs}
+                  inputs={inputs}
+                  applications={applications}
+                  applicationsError={applicationsError}
+                  sameOutput={recordingValidation.sameOutput}
+                  chatInvalid={recordingValidation.chatInvalid}
+                  audioWarnings={audioWarnings}
+                  headerAction={
+                    <button
+                      type="button"
+                      className="settings-reset-link"
+                      disabled={!hasRecordingAudioOverrides}
+                      onClick={() => updateDraft((d) => ({
+                        ...d,
+                        recording: clearRecordingKeys(d.recording, [
+                          'audio_mode',
+                          'game_audio_enabled',
+                          'game_application',
+                          'chat_application',
+                          'audio_device',
+                          'chat_device',
+                          'mic_device',
+                        ]),
+                      }))}
+                    >
+                      Same as clips
+                    </button>
+                  }
+                  onRefreshApplications={refreshApplications}
+                  onChange={updateRecordingAudio}
+                  onBlurApplication={(field, trimmed) => {
+                    let nextDraft = draftRef.current;
+                    updateDraft((d) => {
+                      const nextRec: RecordingProfile = { ...(d.recording ?? {}) };
+                      if (trimmed === null) {
+                        if (d[field]) nextRec[field] = '';
+                        else delete nextRec[field];
+                      } else {
+                        nextRec[field] = trimmed;
+                      }
+                      const hasAny = Object.values(nextRec).some((v) => v !== undefined && v !== null);
+                      nextDraft = { ...d, recording: hasAny ? nextRec : undefined };
+                      return nextDraft;
+                    });
+                    flushImmediate(nextDraft);
+                  }}
+                />
+              </div>
+            </>
+          ) : (
+            <div
+              id="settings-panel-library"
+              className="settings-panel"
+              role="tabpanel"
+              aria-labelledby="settings-tab-library"
+              hidden={currentTab !== 'library'}
+              tabIndex={0}
+            >
+              <p className="capture-mode-help" role="status">
+                Recording is not available in this preview yet. Choose a clips folder to browse, edit and export existing MP4 files.
+              </p>
+              {clipsFolderSection}
+            </div>
+          )}
+
+          <div
+            id="settings-panel-general"
+            className="settings-panel"
+            role="tabpanel"
+            aria-labelledby="settings-tab-general"
+            hidden={currentTab !== 'general'}
+            tabIndex={0}
+          >
+            {platform.recording && (
+              <>
+                <section className="settings-section">
+                  <h3>Capture source</h3>
+                  <SettingChoices<CaptureMode>
+                    id="capture-mode"
+                    label="Capture mode"
+                    value={draft.mode}
+                    describedBy="capture-mode-help"
+                    options={[
+                      { value: 'GameDetection', label: platform.portal_capture ? 'Selected window' : 'Games' },
+                      {
+                        value: platform.os === 'windows' ? 'ScreenCapture' : 'ActiveWindow',
+                        label: platform.os === 'windows' ? 'Screen' : 'Active window',
+                        disabled: platform.portal_capture,
+                      },
+                    ]}
+                    onChange={(mode) => updateDraft((d) => ({ ...d, mode }))}
+                  />
+                  <p id="capture-mode-help" className="capture-mode-help">
+                    {platform.portal_capture ? 'Choose a window in the system sharing dialog. Encore keeps recording that window when you switch apps. Your desktop controls which windows can be shared.' : draft.mode === 'GameDetection'
+                      ? 'Captures only the game window when you switch apps. Minimizing pauses the clipper. Restore the game to start a new replay history.'
+                      : platform.os === 'windows'
+                        ? 'Records everything visible on your primary display, including other apps and notifications. Switching apps keeps the replay history.'
+                        : 'Records the focused window. Switching apps changes the recording target.'}
+                  </p>
+                  {platform.portal_capture && <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => {
+                      setCaptureError(null);
+                      void selectCaptureSource().catch((error: unknown) => setCaptureError(String(error)));
+                    }}
+                  >
+                    Choose recording window…
+                  </button>}
+                  {captureError && <p className="audio-routing-note" role="alert">{captureError}</p>}
+                </section>
+
+                {clipsFolderSection}
+
+                {!platform.portal_capture && (
+                  <section className="settings-section">
+                    <h3>Games to capture ({draft.games.length})</h3>
+                    <div className="games-chips">
+                      {draft.games.map((g) => (
+                        <span key={g} className="game-chip mono">
+                          {g}
+                          <button
+                            type="button"
+                            title={`Remove ${g}`}
+                            aria-label={`Remove ${g}`}
+                            onClick={() =>
+                              updateDraft((d) => ({
+                                ...d,
+                                games: d.games.filter((x) => x !== g),
+                              }))
+                            }
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <GamePicker
+                      games={draft.games}
+                      onAdd={(exe) => updateDraft((d) =>
+                        d.games.some((game) => game.toLowerCase() === exe.toLowerCase())
+                          ? d
+                          : { ...d, games: [...d.games, exe] })}
+                    />
+                  </section>
+                )}
+              </>
+            )}
+
+            <section className="settings-section appearance-section">
+              <h3>Appearance</h3>
+              <fieldset className="theme-picker">
+                <legend>Theme</legend>
+                <div className="theme-options">
+                  {(
+                    [
+                      { value: 'system', label: 'System', icon: Monitor },
+                      { value: 'light', label: 'Light', icon: Sun },
+                      { value: 'dark', label: 'Dark', icon: Moon },
+                    ] as const
+                  ).map(({ value, label, icon: Icon }) => (
+                    <label
+                      className={`theme-option ${themePreference === value ? 'selected' : ''}`}
+                      key={value}
+                    >
+                      <input
+                        type="radio"
+                        name="theme"
+                        value={value}
+                        checked={themePreference === value}
+                        onChange={() => onThemeChange(value)}
+                      />
+                      <Icon size={17} aria-hidden="true" />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <p className="appearance-help">
+                System follows your device appearance. Theme changes apply
+                immediately.
+              </p>
+            </section>
+
+            {platform.recording && platform.autostart && (
+              <section className="settings-section">
+                <h3>Startup</h3>
+                <div className="toggle-row">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>
+                      {platform.os === 'windows' ? 'Start Clipper with Windows' : 'Start Clipper at login'}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      Runs quietly in system tray on login
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-btn ${draft.start_with_windows ? 'on' : ''}`}
+                    onClick={() =>
+                      updateDraft((d) => ({
+                        ...d,
+                        start_with_windows: !d.start_with_windows,
+                      }))
+                    }
+                    aria-pressed={draft.start_with_windows}
+                    aria-label={platform.os === 'windows' ? 'Start recorder with Windows' : 'Start recorder at login'}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+              </section>
+            )}
+
+            {platform.os === 'macos' && platform.recording && currentTab === 'general' && <PermissionSettings />}
+            <UpdateSettings updater={updater} />
+          </div>
+        </fieldset>
+      </div>
+
+      <div className="modal-footer">
+        {anyAudioNeedsReview && currentTab !== reviewTab && (
+          <button
+            type="button"
+            className="btn-ghost settings-review"
+            onClick={() => {
+              changeTab(reviewTab);
+              document.getElementById(`settings-tab-${reviewTab}`)?.focus();
+            }}
+          >
+            Review audio settings
+          </button>
+        )}
+        <div className="settings-save-status" aria-live="polite">
+          {anyAudioNeedsReview ? (
+            <span className="settings-save-indicator error">Fix audio settings to save</span>
+          ) : saveStatus === 'saving' ? (
+            <span className="settings-save-indicator saving">
+              <span className="settings-spinner" aria-hidden="true" />
+              Saving…
+            </span>
+          ) : saveStatus === 'saved' && JSON.stringify(draft) === lastSavedJsonRef.current ? (
+            <span className={`settings-save-indicator saved${savedFading ? ' fading' : ''}`}>
+              ✓ Saved
+            </span>
+          ) : saveStatus === 'error' ? (
+            <span className="settings-save-indicator error" title={saveError ?? undefined}>
+              Couldn&apos;t save ·{' '}
+              <button
+                type="button"
+                className="settings-retry-btn"
+                onClick={() => void runSave(draftRef.current, true)}
+              >
+                Retry
+              </button>
+            </span>
+          ) : null}
+        </div>
+      </div>
+    </Modal>
+  );
+}
