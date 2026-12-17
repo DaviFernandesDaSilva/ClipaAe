@@ -288,6 +288,44 @@
   }
 })();
 
+// Mobile sticky download bar appears after the hero.
+(() => {
+  const bar = document.querySelector('#mobile-download');
+  if (!bar) return;
+  const onScroll = () => bar.classList.toggle('show', window.scrollY > 520);
+  window.addEventListener('scroll', onScroll, { passive: true });
+  onScroll();
+})();
+
+// Live social proof from the GitHub API (stars + total downloads).
+(async () => {
+  const el = document.querySelector('#social-proof');
+  if (!el) return;
+  try {
+    const [repoRes, releasesRes] = await Promise.all([
+      fetch('https://api.github.com/repos/DaviFernandesDaSilva/ClipaAe'),
+      fetch('https://api.github.com/repos/DaviFernandesDaSilva/ClipaAe/releases'),
+    ]);
+    if (!repoRes.ok || !releasesRes.ok) return;
+    const repo = await repoRes.json();
+    const releases = await releasesRes.json();
+    const stars = repo.stargazers_count || 0;
+    const downloads = releases.reduce(
+      (sum, release) => sum + release.assets.reduce((s, asset) => s + (asset.download_count || 0), 0),
+      0,
+    );
+    const parts = [];
+    if (downloads >= 5) parts.push(`<strong>${downloads.toLocaleString('pt-BR')}</strong> downloads`);
+    if (stars >= 5) parts.push(`<span class="star">★</span> <strong>${stars.toLocaleString('pt-BR')}</strong> no GitHub`);
+    el.innerHTML = parts.length
+      ? `${parts.join(' · ')} · <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">código aberto</a>`
+      : `Grátis e <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">código aberto no GitHub</a>`;
+    el.hidden = false;
+  } catch {
+    // Social proof is decorative; stay hidden when the API is unreachable.
+  }
+})();
+
 // Resolve the download buttons to the latest GitHub release installer.
 // Falls back to the releases page (the href already in the HTML) on any failure.
 (async () => {

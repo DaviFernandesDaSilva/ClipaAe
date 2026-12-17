@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ClipaAe — seus clips, do seu jeito</title>
+  <link rel="canonical" href="https://clipaae.vercel.app/" />
   <meta name="description" content="ClipaAe é o gravador de clips em Rust que usa só ~7 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem." />
   <link rel="canonical" href="https://clipaae.vercel.app/" />
   <meta property="og:type" content="website" />
@@ -17,6 +18,35 @@
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="stylesheet" href="styles.css?v=4" />
   <script>document.documentElement.classList.add('js');</script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "ClipaAe",
+    "operatingSystem": "Windows 10, Windows 11",
+    "applicationCategory": "MultimediaApplication",
+    "description": "Gravador de clips em Rust que usa só ~7 MB de RAM: codificação na GPU, aviso na tela, áudio em faixas separadas e editor com Ctrl+V. Grátis pra Windows, sem conta e sem nuvem.",
+    "url": "https://clipaae.vercel.app/",
+    "downloadUrl": "https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest",
+    "softwareVersion": "0.1.0",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "BRL" },
+    "author": { "@type": "Person", "name": "Davi Fernandes da Silva" },
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html"
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      { "@type": "Question", "name": "O Windows avisou que o instalador é desconhecido. É seguro?", "acceptedAnswer": { "@type": "Answer", "text": "O ClipaAe ainda não tem certificado de assinatura, então o SmartScreen mostra esse aviso pra qualquer programa novo. Clica em Mais informações e depois em Executar assim mesmo. O código é aberto: dá pra conferir tudo no GitHub." } },
+      { "@type": "Question", "name": "Quais são os requisitos?", "acceptedAnswer": { "@type": "Answer", "text": "Windows 10 (2004 ou mais novo) ou Windows 11, 64 bits. A codificação usa o encoder de hardware da GPU (AMD, NVIDIA ou Intel); sem GPU compatível, ele usa a CPU." } },
+      { "@type": "Question", "name": "Onde os clips ficam salvos?", "acceptedAnswer": { "@type": "Answer", "text": "Na pasta Vídeos/ClipaAe do teu PC, organizados por jogo. Dá pra mudar a pasta nas configurações. Nada sai do teu computador." } },
+      { "@type": "Question", "name": "Como atualizo?", "acceptedAnswer": { "@type": "Answer", "text": "O próprio ClipaAe avisa quando sai versão nova, em Configurações > Suporte. Baixa o instalador novo e roda por cima: teus clips e configurações ficam." } },
+      { "@type": "Question", "name": "Achei um bug. Como aviso?", "acceptedAnswer": { "@type": "Answer", "text": "Em Configurações > Suporte tem um botão que abre o WhatsApp do desenvolvedor e outro que exporta um diagnóstico pra anexar na mensagem. Isso ajuda a achar o problema rapidinho." } }
+    ]
+  }
+  </script>
 </head>
 <body>
   <header class="nav">
@@ -55,8 +85,9 @@
         <a class="btn btn-ghost btn-big" href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">Ver no GitHub</a>
       </div>
       <p class="release-info" id="release-info" hidden></p>
+      <p class="social-proof hero-anim" style="--d:.3s" id="social-proof" hidden></p>
       <figure class="shot shot-hero hero-anim tilt" style="--d:.34s">
-        <img src="assets/biblioteca.png" alt="Biblioteca do ClipaAe com replays organizados por jogo, selo Novo e botão Salvar clip" width="1340" height="840" />
+        <img src="assets/biblioteca.webp" alt="Biblioteca do ClipaAe com replays organizados por jogo, selo Novo e botão Salvar clip" width="1340" height="840" />
       </figure>
       <div class="scroll-cue" aria-hidden="true"><span></span></div>
     </section>
@@ -121,7 +152,7 @@
           <h3>Leve a ponto de esquecer que tá rodando</h3>
           <p>O gravador em Rust guarda os últimos segundos num buffer em memória com teto de <strong>512 MiB</strong> e codifica direto na GPU. Nada de processo pesado disputando CPU com o jogo: tu clipa a jogada sem sentir o gravador existir.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/config-clip.png" alt="Configurações de clip do ClipaAe com duração do replay, atalho Alt+S e limite de memória do buffer" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/config-clip.webp" alt="Configurações de clip do ClipaAe com duração do replay, atalho Alt+S e limite de memória do buffer" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
       <article class="feature reverse reveal">
@@ -129,7 +160,7 @@
           <h3>Alt+S e pronto — com confirmação na tela</h3>
           <p>Apertou o atalho, o clip salva e um aviso aparece por cima do jogo com a miniatura do clip e um som de confirmação. Tu sabe na hora que funcionou, sem alt-tab. O aviso nunca entra na gravação, e posição, duração e som são configuráveis.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/notificacoes.png" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/notificacoes.webp" alt="Configurações de notificações do ClipaAe com aviso na tela, posição e som do clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
       <article class="feature reveal">
@@ -137,7 +168,7 @@
           <h3>Biblioteca que se organiza sozinha</h3>
           <p>Clips agrupados por jogo, selo <strong>Novo</strong> nos que tu ainda não viu, busca, tags e favoritos. O nome do arquivo segue o teu padrão — <code>ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}</code> — pra achar qualquer jogada depois.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/clips-novos.png" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/clips-novos.webp" alt="Biblioteca do ClipaAe com selo Novo nos clips recentes" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
       <article class="feature reverse reveal">
@@ -145,7 +176,7 @@
           <h3>Qualidade do teu tamanho</h3>
           <p>Presets de qualidade com o tamanho estimado na tela (Economia ~45 MB, Equilibrada ~75 MB, Alta ~113 MB por clip de 30s em 1080p60), resolução até Nativa e 30–120 FPS. O bitrate escala de forma inteligente com resolução e FPS, então clip em 1440p ou 120 FPS não explode de tamanho.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/qualidade.png" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/qualidade.webp" alt="Configurações de qualidade de vídeo com presets Economia, Equilibrada e Alta" width="1020" height="660" loading="lazy" /></figure>
       </article>
 
       <article class="feature reveal">
@@ -153,7 +184,7 @@
           <h3>Editor e Ctrl+V direto pro Discord</h3>
           <p>Corta o pedaço que importa, ajusta o volume de cada faixa de áudio, monta highlights e clica em compartilhar: o clip vai pro teu Ctrl+V já comprimido pra compartilhar. É só colar no Discord ou no WhatsApp.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/editor.png" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/editor.webp" alt="Editor do ClipaAe com linha do tempo, faixas de áudio separadas e botão Compartilhar clip" width="1340" height="840" loading="lazy" /></figure>
       </article>
 
       <article class="feature reverse reveal">
@@ -161,7 +192,7 @@
           <h3>Do teu jeito, em português</h3>
           <p>Interface em PT-BR (com inglês incluso), cor de destaque personalizável, sons de confirmação à escolha e um onboarding rápido na primeira abertura. Feito em Rust + Tauri pra ser leve de verdade.</p>
         </div>
-        <figure class="shot tilt"><img src="assets/onboarding.png" alt="Tela de boas-vindas do ClipaAe na primeira abertura" width="1340" height="840" loading="lazy" /></figure>
+        <figure class="shot tilt"><img src="assets/onboarding.webp" alt="Tela de boas-vindas do ClipaAe na primeira abertura" width="1340" height="840" loading="lazy" /></figure>
       </article>
     </section>
 
@@ -170,13 +201,13 @@
       <h2 id="galeria-titulo">Veja por dentro</h2>
       <div class="carousel" id="carousel">
         <div class="carousel-stage">
-          <figure class="carousel-slide"><img src="assets/biblioteca.png" alt="Biblioteca de replays do ClipaAe" width="1340" height="840" loading="lazy" /><figcaption>Biblioteca — teus replays organizados por jogo</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/editor.png" alt="Editor do ClipaAe com faixas de áudio" width="1340" height="840" loading="lazy" /><figcaption>Editor — corta, ajusta o áudio e compartilha no Ctrl+V</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/qualidade.png" alt="Presets de qualidade de gravação" width="1340" height="840" loading="lazy" /><figcaption>Qualidade — presets com tamanho estimado na tela</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/notificacoes.png" alt="Configurações do aviso na tela" width="1340" height="840" loading="lazy" /><figcaption>Aviso na tela — confirmação sem alt-tab</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/clips-novos.png" alt="Clips novos com selo Novo" width="1340" height="840" loading="lazy" /><figcaption>Selo Novo — sabe o que tu ainda não viu</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/onboarding.png" alt="Boas-vindas do ClipaAe" width="1340" height="840" loading="lazy" /><figcaption>Primeira abertura — pronto em segundos</figcaption></figure>
-          <figure class="carousel-slide"><img src="assets/instalador.png" alt="Instalador do ClipaAe" width="1006" height="772" loading="lazy" /><figcaption>Instalador — um minuto e tá clipando</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/biblioteca.webp" alt="Biblioteca de replays do ClipaAe" width="1340" height="840" /><figcaption>Biblioteca — teus replays organizados por jogo</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/editor.webp" alt="Editor do ClipaAe com faixas de áudio" width="1340" height="840" /><figcaption>Editor — corta, ajusta o áudio e compartilha no Ctrl+V</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/qualidade.webp" alt="Presets de qualidade de gravação" width="1340" height="840" /><figcaption>Qualidade — presets com tamanho estimado na tela</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/notificacoes.webp" alt="Configurações do aviso na tela" width="1340" height="840" /><figcaption>Aviso na tela — confirmação sem alt-tab</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/clips-novos.webp" alt="Clips novos com selo Novo" width="1340" height="840" /><figcaption>Selo Novo — sabe o que tu ainda não viu</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/onboarding.webp" alt="Boas-vindas do ClipaAe" width="1340" height="840" /><figcaption>Primeira abertura — pronto em segundos</figcaption></figure>
+          <figure class="carousel-slide"><img src="assets/instalador.webp" alt="Instalador do ClipaAe" width="1006" height="772" /><figcaption>Instalador — um minuto e tá clipando</figcaption></figure>
         </div>
         <button class="carousel-btn prev" type="button" aria-label="Imagem anterior">‹</button>
         <button class="carousel-btn next" type="button" aria-label="Próxima imagem">›</button>
@@ -205,7 +236,7 @@
         </li>
       </ol>
       <figure class="shot shot-installer">
-        <img src="assets/instalador.png" alt="Instalador do ClipaAe com a identidade visual do app" width="1006" height="772" loading="lazy" />
+        <img src="assets/instalador.webp" alt="Instalador do ClipaAe com a identidade visual do app" width="1006" height="772" loading="lazy" />
       </figure>
     </section>
 
@@ -257,5 +288,9 @@
 
   <script src="main.js?v=4" defer></script>
   <script defer src="/_vercel/insights/script.js"></script>
+  <div class="mobile-download" id="mobile-download">
+    <div class="mobile-download-text"><strong>ClipaAe!</strong><span data-version-label>Grátis pra Windows</span></div>
+    <a class="btn btn-primary" data-download href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar</a>
+  </div>
 </body>
 </html>

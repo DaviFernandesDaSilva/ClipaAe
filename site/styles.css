@@ -486,6 +486,47 @@ html.js .reveal.visible h2 .word, html.js h2.reveal.visible .word { opacity: 1; 
 /* Parallax inside screenshot frames */
 .shot img { transform: scale(1.07); }
 
+/* Social proof + mobile download bar */
+.social-proof {
+  margin-top: 14px;
+  font-size: 0.95rem;
+  color: var(--text-dim);
+}
+.social-proof strong { color: var(--text); }
+.social-proof .star { color: #f5b301; }
+.social-proof a { color: var(--text-dim); }
+.social-proof a:hover { color: var(--text); }
+
+.mobile-download {
+  display: none;
+}
+@media (max-width: 640px) {
+  .mobile-download {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    position: fixed;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 40;
+    padding: 12px 14px;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--onyx-2) 92%, transparent);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+    transform: translateY(140%);
+    transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+  }
+  .mobile-download.show { transform: translateY(0); }
+  .mobile-download-text { display: flex; flex-direction: column; line-height: 1.25; }
+  .mobile-download-text strong { font-family: 'Barlow Condensed', sans-serif; font-size: 1.3rem; }
+  .mobile-download-text span { font-size: 0.82rem; color: var(--text-dim); }
+  .mobile-download .btn { margin-left: auto; padding: 10px 22px; }
+  body { padding-bottom: 92px; }
+}
+
 /* Carousel */
 .gallery h2 { text-align: center; }
 .carousel { position: relative; margin-top: 36px; overflow: hidden; padding: 12px 0 4px; }
