@@ -189,6 +189,7 @@ export async function mockDesktop(
             case 'pick_game_executable':
               return options.pickedGame === undefined ? 'OfflineGame.exe' : options.pickedGame;
             case 'save_config':
+              if (options.saveConfigError) throw new Error('Disk full while writing config');
               await new Promise((resolve) => setTimeout(resolve, 200));
               cfg = args.cfg;
               if (status)

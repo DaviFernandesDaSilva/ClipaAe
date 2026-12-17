@@ -302,7 +302,7 @@ impl Default for Config {
             fps: 60,
             height: 1080,
             quality: RecordingQuality::Balanced,
-            recording_hotkey: "Ctrl+Alt+R".into(),
+            recording_hotkey: "Alt+Shift+S".into(),
             buffer_secs: 60,
             hotkey: "Alt+S".into(),
             audio_mode: AudioMode::Devices,
@@ -392,6 +392,8 @@ const LEGACY_DEFAULT_GAMES: [&str; 8] = [
     "RocketLeague.exe",
     "GTA5.exe",
 ];
+
+const LEGACY_RECORDING_HOTKEY: &str = "Ctrl+Alt+R";
 
 fn is_legacy_default_games(games: &[String]) -> bool {
     games.len() == LEGACY_DEFAULT_GAMES.len()
@@ -484,6 +486,14 @@ impl Config {
         }
         if cfg.clip_filename_pattern == LEGACY_FILENAME_PATTERN {
             cfg.clip_filename_pattern = default_clip_filename_pattern();
+            let _ = cfg.save();
+        }
+        // Ctrl+Alt+R was the old recording default, but the NVIDIA overlay
+        // grabs that combination, so registration failed for GeForce users.
+        // Move anyone still on the untouched legacy default to Alt+Shift+S;
+        // a shortcut the user picked themselves is never rewritten.
+        if cfg.recording_hotkey.eq_ignore_ascii_case(LEGACY_RECORDING_HOTKEY) {
+            cfg.recording_hotkey = "Alt+Shift+S".into();
             let _ = cfg.save();
         }
         cfg
@@ -909,6 +919,24 @@ mod tests {
         assert_eq!(format_clip_filename("a/b:c", "x", &parts), "a-b-c");
         assert_eq!(format_clip_filename("{jogo}", "", &parts), "Clip");
         assert_eq!(Config::default().clip_filename_pattern, default_clip_filename_pattern());
+    }
+
+    #[test]
+    fn bare_single_keys_parse_without_modifiers() {
+        // Single-key shortcuts (F9, Insert, ...) are a supported choice;
+        // registration conflicts surface as a visible save error instead.
+        assert!(parse_hotkey("F9").is_ok());
+        assert!(parse_hotkey("Insert").is_ok());
+        assert!(parse_hotkey("Numpad0").is_ok());
+        assert_ne!(
+            parse_hotkey("F9").unwrap().id(),
+            parse_hotkey("Alt+F9").unwrap().id()
+        );
+    }
+
+    #[test]
+    fn recording_hotkey_defaults_to_alt_shift_s() {
+        assert_eq!(Config::default().recording_hotkey, "Alt+Shift+S");
     }
 
     #[test]

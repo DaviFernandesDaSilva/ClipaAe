@@ -114,7 +114,7 @@ export function TopBar({
   const screenSaving = screenState === 'Saving' || busyAction === 'screen-stop';
   const paused = screenState === 'Paused';
   const showLevels = screenState === 'Recording' || paused;
-  const recordingShortcut = config?.recording_hotkey ?? 'Ctrl+Alt+R';
+  const recordingShortcut = config?.recording_hotkey ?? 'Alt+Shift+S';
   const recording = status?.screen_recording;
   const audioWarnings = [...(status?.audio_warnings ?? []), ...(status?.screen_recording?.audio_warnings ?? [])].filter(Boolean);
 

@@ -34,7 +34,7 @@ Ctrl+V. Sem conta, sem nuvem, sem Electron: os clips ficam no teu PC.
 1. Baixe o instalador mais recente em
    [Releases](https://github.com/DaviFernandesDaSilva/ClipaAe/releases)
    ou pelo [site](https://clipaae.vercel.app).
-2. Execute `ClipaAe_0.1.1_x64-setup.exe`. Como o instalador ainda não
+2. Execute `ClipaAe_0.1.2_x64-setup.exe`. Como o instalador ainda não
    tem assinatura digital, o Windows pode mostrar o aviso do SmartScreen
    ("O Windows protegeu seu PC") — clique em **Mais informações** →
    **Executar assim mesmo**.
@@ -71,7 +71,7 @@ pra todo mundo — a diferença é o peso do app em volta dele.
 ## Recursos
 
 - **Buffer de replay + gravação de tela** — Alt+S clipa os últimos
-  segundos; Ctrl+Alt+R grava a tela inteira.
+  segundos; Alt+Shift+S grava a tela inteira.
 - **Áudio em faixas separadas** — jogo, chat e microfone em trilhas
   próprias (AAC 192 kbps por faixa), pra mixar depois como quiser.
 - **Presets de qualidade** — Econômica, Equilibrada e Alta, com bitrate
@@ -154,7 +154,7 @@ npm --prefix apps/ui run build:installer
 ```
 
 O instalador NSIS sai em
-`target/release/bundle/nsis/ClipaAe_0.1.1_x64-setup.exe`.
+`target/release/bundle/nsis/ClipaAe_0.1.2_x64-setup.exe`.
 
 Para desenvolver:
 

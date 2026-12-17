@@ -1117,7 +1117,7 @@ export function SettingsModal({
                         <Keyboard size={14} />
                         {recordingKey === 'recording_hotkey'
                           ? t('settings.hotkey.pressShort')
-                          : (draft.recording_hotkey ?? 'Ctrl+Alt+R')}
+                          : (draft.recording_hotkey ?? 'Alt+Shift+S')}
                       </span>
                       <span style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
                         {recordingKey === 'recording_hotkey' ? t('settings.hotkey.listening') : t('settings.hotkey.change')}
@@ -1741,6 +1741,12 @@ export function SettingsModal({
             {t('settings.reviewAudio')}
           </button>
         )}
+        {saveStatus === 'error' && saveError && (
+          <div className="settings-save-error-banner" role="alert">
+            <strong>{t('settings.saveError')}</strong>
+            <span>{saveError}</span>
+          </div>
+        )}
         <div className="settings-save-status" aria-live="polite">
           {anyAudioNeedsReview ? (
             <span className="settings-save-indicator error">{t('settings.fixAudio')}</span>
@@ -1754,7 +1760,7 @@ export function SettingsModal({
               {t('settings.saved')}
             </span>
           ) : saveStatus === 'error' ? (
-            <span className="settings-save-indicator error" title={saveError ?? undefined}>
+            <span className="settings-save-indicator error">
               {t('settings.saveError')} ·{' '}
               <button
                 type="button"

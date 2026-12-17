@@ -87,6 +87,28 @@ test('tab navigation and radio keys preserve drafts across categories and autosa
   expect(errors).toEqual([]);
 });
 
+test('a failed settings save shows the reason visibly, not only on hover', async ({ page }) => {
+  await mockDesktop(page, { saveConfigError: true });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('radio', { name: '120s', exact: true }).check();
+  const banner = page.locator('.settings-save-error-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('Disk full while writing config');
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
+});
+
+test('a bare F-key can be captured as a shortcut without modifiers', async ({ page }) => {
+  await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Save shortcut', { exact: true }).click();
+  await page.keyboard.press('F9');
+  await expect(page.getByLabel('Save shortcut', { exact: true })).toContainText('F9');
+  await expect.poll(async () => {
+    const calls = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config'));
+    return calls.at(-1)?.args.cfg.hotkey;
+  }).toBe('F9');
+});
+
 test('switching settings categories cancels shortcut listening and closing flushes pending save', async ({ page }) => {
   await mockDesktop(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

@@ -1675,6 +1675,7 @@ kbd {
 }
 .modal-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
   gap: 10px;
@@ -1704,6 +1705,25 @@ kbd {
 }
 .settings-save-indicator.error {
   color: var(--danger-text);
+}
+.settings-save-error-banner {
+  flex: 1 1 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--danger-text);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--danger-text) 10%, transparent);
+  color: var(--danger-text);
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+  user-select: text;
+}
+.settings-save-error-banner strong {
+  font-size: 13px;
 }
 .settings-spinner {
   width: 12px;
