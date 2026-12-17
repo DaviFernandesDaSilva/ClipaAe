@@ -859,3 +859,54 @@ html.js .feature.visible .shot.tilt { transition: transform 0.45s cubic-bezier(0
 
 .comparacao h2{text-align:center}
 .comparacao h2::after{margin-left:auto;margin-right:auto}
+
+/* Comparacao no celular: tabela vira cartoes empilhados, sem rolagem lateral */
+@media (max-width: 760px) {
+  .comparacao .compare-wrap { overflow-x: visible; border: 0; background: transparent; }
+  .comparacao table { min-width: 0; table-layout: auto; }
+  .comparacao thead { display: none; }
+  .comparacao tbody tr {
+    display: block;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--onyx-2);
+    padding: 6px 0 10px;
+    margin-bottom: 14px;
+  }
+  .comparacao tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 18px;
+    padding: 8px 16px;
+    border-bottom: 0;
+    text-align: right;
+  }
+  .comparacao tbody td:first-child {
+    display: block;
+    width: auto;
+    text-align: left;
+    font-family: 'Barlow Condensed', sans-serif;
+    font-size: 1.15rem;
+    letter-spacing: 0.04em;
+    color: var(--text);
+    padding: 10px 16px 6px;
+  }
+  .comparacao tbody td[data-label]::before {
+    content: attr(data-label);
+    flex: none;
+    text-align: left;
+    font-size: 0.82rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--text-faint);
+    text-transform: uppercase;
+  }
+  .comparacao tbody td.highlight-cell {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-radius: 8px;
+    margin: 0 8px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+}
