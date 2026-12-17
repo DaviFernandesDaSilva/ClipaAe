@@ -16,7 +16,7 @@
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
-  <link rel="stylesheet" href="styles.css?v=14" />
+  <link rel="stylesheet" href="styles.css?v=15" />
   <script>document.documentElement.classList.add('js');</script>
   <script type="application/ld+json">
   {
@@ -103,7 +103,7 @@
     <section class="numbers reveal" aria-labelledby="desempenho-titulo">
       <p class="section-eyebrow">Desempenho</p>
       <h2 id="desempenho-titulo">Desempenho que não rouba teu FPS</h2>
-      <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o app em si usa só 6–10 MB. A memória que aparece gravando é o buffer de replay: proporcional aos segundos e à qualidade que tu configurar, com teto fixo de 512 MB — em 1080p, na prática, até uns 250 MB.</p>
+      <p class="section-sub">Gravador de clip tem que ser invisível: o ClipaAe foi feito em Rust pra consumir quase nada enquanto tu joga. A codificação acontece no encoder de hardware da tua GPU (AMD, NVIDIA ou Intel), e o app em si usa só 6–10 MB. A memória que aparece gravando é o buffer de replay: proporcional aos segundos e à qualidade que tu configurar, com teto fixo de 512 MB — em 1080p60 na qualidade mais alta, na prática, fica na casa de 165 MB.</p>
       <ul class="stat-row reveal">
         <li><strong>6–10 MB</strong><span>o app em si — o buffer tu dimensiona</span></li>
         <li><strong>GPU</strong><span>codificação por hardware, CPU livre pro jogo</span></li>
@@ -251,7 +251,7 @@
       </details>
       <details>
         <summary>Quais são os requisitos?</summary>
-        <p>Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits. O gravador usa o encoder de hardware da tua GPU (AMD, NVIDIA ou Intel). O app em si fica entre 6 e 10 MB; gravando, o buffer de replay usa memória proporcional aos segundos e à qualidade configurados (teto de 512 MB; em 1080p, até uns 250 MB na prática).</p>
+        <p>Windows 10 (versão 2004 ou mais nova) ou Windows 11, 64 bits. O gravador usa o encoder de hardware da tua GPU (AMD, NVIDIA ou Intel). O app em si fica entre 6 e 10 MB; gravando, o buffer de replay usa memória proporcional aos segundos e à qualidade configurados (teto de 512 MB; em 1080p60 na qualidade mais alta, na casa de 165 MB na prática).</p>
       </details>
       <details>
         <summary>Onde os clips ficam salvos?</summary>
@@ -288,7 +288,7 @@
     <p class="footer-note">Feito por Davi Fernandes da Silva - 2026</p>
   </footer>
 
-  <script src="main.js?v=14" defer></script>
+  <script src="main.js?v=15" defer></script>
   <script defer src="/_vercel/insights/script.js"></script>
   <div class="mobile-download" id="mobile-download">
     <div class="mobile-download-text"><strong>ClipaAe!</strong><span data-version-label>Grátis pra Windows</span></div>
