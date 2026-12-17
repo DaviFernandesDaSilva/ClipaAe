@@ -780,6 +780,7 @@ async fn trim_clip_cmd(
                 audio_tracks: rec.audio_tracks,
                 muted_tracks: &muted_tracks,
                 track_volumes: &volumes,
+                target_bytes: 0,
             },
             &send_progress,
         )?;
@@ -839,6 +840,7 @@ async fn export_vertical_cmd(
                 audio_tracks: rec.audio_tracks,
                 muted_tracks: &muted_tracks,
                 track_volumes: &volumes,
+                target_bytes: 0,
             },
         )?;
 
