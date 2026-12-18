@@ -84,7 +84,7 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -112,8 +112,8 @@ export async function mockDesktop(
       let status: RecorderStatus | null = options.offline
         ? null
         : {
-            state: 'Recording',
-            target: 'RocketLeague.exe',
+            state: options.idle ? 'Idle' : 'Recording',
+            target: options.idle ? null : 'RocketLeague.exe',
             mode: cfg.mode,
             fps: cfg.fps,
             height: cfg.height,

@@ -26,7 +26,16 @@ import {
   mediaUrl,
 } from '../api';
 import type { ClipRecord, SortOrder } from '../types';
+import { prettyGameName } from '../prettyGameName';
 import { useT } from '../i18n';
+
+/** Sidebar labels come from clip records: pretty names, or a raw exe
+ *  for older clips. Normalise for display without touching the filter
+ *  value itself. */
+function displayGameName(game: string): string {
+  if (/\.exe$/i.test(game)) return prettyGameName(game);
+  return game.charAt(0).toUpperCase() + game.slice(1);
+}
 
 const SIDEBAR_MESSAGE_DISMISSED_KEY = 'clipaae.sidebarMessageDismissed';
 const LEGACY_SIDEBAR_MESSAGE_DISMISSED_KEY = 'encore.sidebarMessageDismissed';
@@ -43,6 +52,7 @@ function isSidebarMessageDismissed(): boolean {
 interface LibraryViewProps {
   clips: ClipRecord[];
   allGames: string[];
+  gameIcons?: Record<string, string>;
   loading: boolean;
   search: string;
   gameFilter: string | null;
@@ -67,6 +77,7 @@ interface LibraryViewProps {
 export function LibraryView({
   clips,
   allGames,
+  gameIcons,
   loading,
   search,
   gameFilter,
@@ -286,7 +297,15 @@ export function LibraryView({
         <div className="sidebar-games">
           <div className="sidebar-label">{t('library.games')}</div>
           {allGames.length ? (
-            allGames.map((game) => (
+            allGames.map((game) => {
+              const label = displayGameName(game);
+              // Icons are cached by exe; sidebar labels are display
+              // names, so match through the pretty name and the raw
+              // exe base (older clips stored lowercase fallbacks).
+              const icon = gameIcons && Object.entries(gameIcons).find(([exe]) =>
+                prettyGameName(exe).toLowerCase() === label.toLowerCase()
+                || exe.replace(/\.exe$/i, '').toLowerCase() === game.toLowerCase())?.[1];
+              return (
               <button
                 key={game}
                 className={`nav-item game-nav ${gameFilter === game ? 'active' : ''}`}
@@ -294,12 +313,15 @@ export function LibraryView({
                   onGameFilterChange(gameFilter === game ? null : game)
                 }
                 aria-pressed={gameFilter === game}
-                title={game}
+                title={label}
               >
-                <Gamepad2 size={16} />
-                <span>{game}</span>
+                {icon
+                  ? <img className="sidebar-game-icon" src={icon} alt="" width={20} height={20} />
+                  : <Gamepad2 size={16} />}
+                <span>{label}</span>
               </button>
-            ))
+              );
+            })
           ) : (
             <p className="sidebar-hint">
               {t('library.gamesHint')}

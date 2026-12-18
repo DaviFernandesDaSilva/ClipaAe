@@ -7,6 +7,7 @@ import {
   Monitor,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   Settings,
   Square,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import type { RecordingTelemetry } from '../recordingTelemetry';
 import type { CaptureMode, Config, RecorderStatus } from '../types';
+import { prettyGameName } from '../prettyGameName';
 import { useT } from '../i18n';
 
 interface TopBarProps {
@@ -31,6 +33,7 @@ interface TopBarProps {
   onOpenFolder: () => void;
   onRefreshClips: () => void;
   onOpenSettings: () => void;
+  onAddGame: () => void;
 }
 
 function prettyTarget(target: string | null, t: ReturnType<typeof useT>): string {
@@ -97,6 +100,7 @@ export function TopBar({
   onOpenFolder,
   onRefreshClips,
   onOpenSettings,
+  onAddGame,
 }: TopBarProps) {
   const platform = usePlatform();
   const t = useT();
@@ -120,6 +124,7 @@ export function TopBar({
 
   let dotClass = 'offline';
   let statusText = platform.recording ? t('topbar.clipperOff') : t('topbar.previewOnly');
+  let showAddGame = false;
   if (screenActive) {
     dotClass = screenSaving ? 'saving' : 'recording';
     const target = status?.screen_recording?.target;
@@ -128,10 +133,18 @@ export function TopBar({
   } else if (clipperOn && status) {
     if (status.state === 'Recording') {
       dotClass = 'recording';
-      statusText = t('topbar.buffering', { target: prettyTarget(status.target, t) });
+      statusText = status.target
+        ? t('topbar.readyToCaptureGame', { target: prettyGameName(status.target) })
+        : t('topbar.buffering', { target: prettyTarget(status.target, t) });
     } else if (status.state === 'Saving') {
       dotClass = 'saving';
       statusText = t('topbar.savingClip');
+    } else if (mode === 'GameDetection' && !status.target) {
+      // Idle with no game running: saying "ready to capture" here is
+      // what made a tester play a whole session with nothing buffered.
+      dotClass = 'no-game';
+      statusText = t('topbar.noGameDetected');
+      showAddGame = true;
     } else {
       dotClass = 'ready';
       statusText = mode === 'GameDetection' ? t('topbar.readyToCapture') : platform.os === 'windows' ? t('topbar.waitingDisplay') : t('topbar.watchingWindow');
@@ -229,6 +242,13 @@ export function TopBar({
           <span className={`status-dot ${dotClass}`} />
           <span className="status-label">{statusText}</span>
         </div>
+
+        {showAddGame && (
+          <button type="button" className="btn-secondary add-game-btn" onClick={onAddGame}>
+            <Plus size={13} />
+            {t('topbar.addGame')}
+          </button>
+        )}
       </div>
 
       <div className="top-right">

@@ -6,7 +6,9 @@ const calls = (page: Page, command: string) => page.evaluate(
 );
 
 test('adds a running game by its window title, prevents duplicates and only scans on request', async ({ page }, testInfo) => {
-  const errors = await mockDesktop(page);
+  // Rocket League icon pre-cached so the icon backfill does not scan
+  // on load; this test measures the picker's own scan discipline.
+  const errors = await mockDesktop(page, { config: { game_icons: { 'rocketleague.exe': GAME_ICON } } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   expect(await calls(page, 'list_capture_applications')).toHaveLength(0);
@@ -31,7 +33,7 @@ test('adds a running game by its window title, prevents duplicates and only scan
 });
 
 test('browses for a game that is not running, handles cancellation and adds only the selected filename', async ({ page }) => {
-  await mockDesktop(page, { pickedGame: null });
+  await mockDesktop(page, { pickedGame: null, config: { game_icons: { 'rocketleague.exe': GAME_ICON } } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await page.getByRole('button', { name: 'Browse game .exe', exact: true }).click();
@@ -90,4 +92,60 @@ test('manual entry remains optional and rejects paths', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Remove Emulator.exe', exact: true })).toBeVisible();
   await expect(page.getByText('✓ Saved', { exact: true })).toBeVisible();
   expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('Emulator.exe');
+});
+
+const GAME_ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+test('header says no game detected and Add game opens the picker popup', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  await expect(page.getByText('No game detected', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Add game', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Add a game', exact: true })).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toBeVisible();
+  await page.getByRole('button', { name: 'Add Brawlhalla', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'add_game_to_recorder')).length).toBe(1);
+  expect((await calls(page, 'add_game_to_recorder')).at(-1)!.args.exe).toBe('Brawlhalla.exe');
+  // The picker had the real icon: it is cached with the game.
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.game_icons).toEqual({ 'brawlhalla.exe': GAME_ICON });
+  await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('header names the detected game and hides Add game; screen mode never offers it', async ({ page }) => {
+  await mockDesktop(page);
+  await expect(page.getByText('Ready to capture — Rocket League', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
+});
+
+test('screen mode idle shows the display wait state without Add game', async ({ page }) => {
+  await mockDesktop(page, { idle: true, config: { mode: 'ScreenCapture' } });
+  await expect(page.getByText('Waiting for primary display', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
+});
+
+test('sidebar shows the cached real icon and falls back to the gamepad without one', async ({ page }) => {
+  await mockDesktop(page, { config: { game_icons: { 'rocketleague.exe': GAME_ICON } } });
+  const rocketLeague = page.locator('.sidebar-games .game-nav', { hasText: 'Rocket League' });
+  await expect(rocketLeague.locator('img.sidebar-game-icon')).toHaveAttribute('src', GAME_ICON);
+  const assetto = page.locator('.sidebar-games .game-nav', { hasText: 'Assetto Corsa' });
+  await expect(assetto.locator('img')).toHaveCount(0);
+  await expect(assetto.locator('svg')).toHaveCount(1);
+});
+
+test('a running game without a cached icon backfills it from the picker scan', async ({ page }) => {
+  await mockDesktop(page, {
+    captureApplications: [
+      { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1200, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.game_icons).toEqual({ 'rocketleague.exe': GAME_ICON });
+  const rocketLeague = page.locator('.sidebar-games .game-nav', { hasText: 'Rocket League' });
+  await expect(rocketLeague.locator('img.sidebar-game-icon')).toHaveAttribute('src', GAME_ICON);
 });

@@ -477,6 +477,21 @@ kbd {
 .status-dot.ready {
   background: var(--success);
 }
+.status-pill.no-game {
+  color: #d9a441;
+}
+.status-dot.no-game {
+  background: #d9a441;
+}
+.add-game-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.sidebar-game-icon {
+  border-radius: 4px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
 .recorder-toggle {
   width: 136px;
   height: 36px;

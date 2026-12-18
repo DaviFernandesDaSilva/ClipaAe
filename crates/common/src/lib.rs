@@ -304,6 +304,11 @@ pub struct Config {
     /// Executable names the undetected-game prompt must never offer again.
     #[serde(default)]
     pub ignored_games: Vec<String>,
+    /// Cached real icons for configured games: lowercase exe name to a
+    /// 32x32 PNG data URL, extracted by the UI from the running app.
+    /// Purely cosmetic; missing entries fall back to a generic icon.
+    #[serde(default)]
+    pub game_icons: std::collections::HashMap<String, String>,
     /// Version of `default_games()` already merged into `games`. Older
     /// configs gain newer default games once, without losing edits.
     #[serde(default)]
@@ -351,6 +356,7 @@ impl Default for Config {
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             ignored_games: Vec::new(),
+            game_icons: std::collections::HashMap::new(),
             defaults_version: CURRENT_DEFAULTS_VERSION,
             last_seen_version: String::new(),
             recording: RecordingProfile::default(),
@@ -397,7 +403,16 @@ pub fn pretty_game_name(exe: &str) -> String {
         "celeste.exe" => "Celeste".into(),
         "gta5_enhanced.exe" => "GTA V Enhanced".into(),
         "deadbydaylight-win64-shipping.exe" => "Dead by Daylight".into(),
-        _ => exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe).to_string(),
+        _ => {
+            // Unknown exe: drop the suffix and capitalise, so "brave.exe"
+            // reads as "Brave" in the UI instead of a raw lowercase name.
+            let base = exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe);
+            let mut chars = base.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        }
     }
 }
 
@@ -1028,9 +1043,30 @@ mod tests {
         assert_eq!(pretty_game_name("Minecraft.Windows.exe"), "Minecraft");
         assert_eq!(pretty_game_name("DeadByDaylight-Win64-Shipping.exe"), "Dead by Daylight");
         assert_eq!(pretty_game_name("bg3_dx11.exe"), "Baldur's Gate 3");
+        // Unknown exes lose the suffix and get a capital first letter.
+        assert_eq!(pretty_game_name("brave.exe"), "Brave");
+        assert_eq!(pretty_game_name("some game.exe"), "Some game");
         for game in default_games() {
             assert!(!pretty_game_name(&game).to_lowercase().ends_with(".exe"), "{game}");
         }
+    }
+
+    #[test]
+    fn game_icons_roundtrip_and_default_empty_for_old_configs() {
+        let mut cfg = Config::default();
+        cfg.game_icons.insert(
+            "brawlhalla.exe".into(),
+            "data:image/png;base64,iVBORw0KGgo=".into(),
+        );
+        let json = serde_json::to_string(&cfg).unwrap();
+        let back: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            back.game_icons.get("brawlhalla.exe").map(String::as_str),
+            Some("data:image/png;base64,iVBORw0KGgo=")
+        );
+        // Configs written before the icon cache existed load with none.
+        let old: Config = serde_json::from_str(r#"{"fps":60}"#).unwrap();
+        assert!(old.game_icons.is_empty());
     }
 
     #[test]

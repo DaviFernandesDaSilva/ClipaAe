@@ -9,6 +9,7 @@ import {
   getConfig,
   getRecorderStatus,
   ignoreGameInRecorder,
+  listCaptureApplications,
   pauseScreenRecording,
   revealInExplorer,
   saveConfig,
@@ -31,7 +32,9 @@ import { WhatsNewModal } from './components/WhatsNewModal';
 import { whatsNewDecision, type ChangelogEntry } from './changelogs';
 import { prettyGameName } from './prettyGameName';
 import { version as APP_VERSION } from '../package.json';
-import { BellRing } from 'lucide-react';
+import { BellRing, Gamepad2, X } from 'lucide-react';
+import { GamePicker } from './components/GamePicker';
+import { Modal } from './components/Modal';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './theme';
 import { useLanguage, useT } from './i18n';
@@ -429,6 +432,66 @@ export function App() {
     }
   };
 
+  // Header "Add game" popup: same picker as Settings, opened straight
+  // from the no-game status so adding a game is one click from where
+  // the problem is visible.
+  const [gamePickerOpen, setGamePickerOpen] = useState(false);
+  const [gamePickerBusy, setGamePickerBusy] = useState(false);
+  const handleHeaderAddGame = async (exe: string, icon?: string | null) => {
+    if (gamePickerBusy) return;
+    setGamePickerBusy(true);
+    try {
+      await addGameToRecorder(exe);
+      pushToast('success', t('undetected.added', { game: prettyGameName(exe) }));
+      const [freshStatus, freshConfig] = await Promise.all([
+        getRecorderStatus().catch(() => null),
+        getConfig().catch(() => null),
+      ]);
+      if (freshStatus) setStatus(freshStatus);
+      if (freshConfig) {
+        // The picker already extracted the real icon: cache it with the
+        // game so the sidebar shows it from the first clip on.
+        const key = exe.toLowerCase();
+        const next = icon && freshConfig.game_icons?.[key] !== icon
+          ? { ...freshConfig, game_icons: { ...(freshConfig.game_icons ?? {}), [key]: icon } }
+          : freshConfig;
+        if (next !== freshConfig) await saveConfig(next).catch(() => {});
+        configRef.current = next;
+        setConfig(next);
+      }
+      setGamePickerOpen(false);
+    } catch {
+      pushToast('error', t('undetected.actionError'));
+    } finally {
+      setGamePickerBusy(false);
+    }
+  };
+
+  // Icon backfill: a game added through the recorder prompt, the tray
+  // or the banner never passed through the picker, so it has no cached
+  // icon. The first time it runs, borrow the picker's extraction (the
+  // same capture-applications scan) and cache the result. One attempt
+  // per exe per session; failures just keep the generic icon.
+  const iconBackfillRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const target = status?.target;
+    if (!target || !config) return;
+    const key = target.toLowerCase();
+    if (config.game_icons?.[key] || iconBackfillRef.current.has(key)) return;
+    iconBackfillRef.current.add(key);
+    listCaptureApplications()
+      .then(async (apps) => {
+        const match = apps.find((app) => app.exe.toLowerCase() === key);
+        const fresh = configRef.current;
+        if (!match?.icon || !fresh || fresh.game_icons?.[key]) return;
+        const next = { ...fresh, game_icons: { ...(fresh.game_icons ?? {}), [key]: match.icon } };
+        await saveConfig(next);
+        configRef.current = next;
+        setConfig(next);
+      })
+      .catch(() => {});
+  }, [status?.target, config?.game_icons]);
+
   // New-clip badges: a clip stays "new" until the user interacts with
   // it, 20 minutes pass with the library open, or the app closes
   // (closing marks everything seen on the Rust side).
@@ -649,6 +712,7 @@ export function App() {
         onOpenFolder={() => config?.clips_dir && handleReveal(config.clips_dir)}
         onRefreshClips={refreshClips}
         onOpenSettings={() => setSettingsOpen(true)}
+        onAddGame={() => setGamePickerOpen(true)}
       />
 
       <UpdateNotice updater={updater} />
@@ -688,6 +752,7 @@ export function App() {
         <LibraryView
           clips={clips}
           allGames={allGames}
+          gameIcons={config?.game_icons}
           loading={loadingClips}
           search={search}
           gameFilter={gameFilter}
@@ -742,6 +807,27 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           onSave={handleSaveConfig}
         />
+      )}
+
+      {gamePickerOpen && config && (
+        <Modal titleId="add-game-title" busy={gamePickerBusy} onClose={() => setGamePickerOpen(false)}>
+          <div className="modal-header">
+            <div className="modal-title-group">
+              <Gamepad2 size={20} color="var(--primary)" />
+              <div>
+                <h2 id="add-game-title">{t('topbar.addGameTitle')}</h2>
+                <p className="modal-subtitle">{t('topbar.addGameSubtitle')}</p>
+              </div>
+            </div>
+            <button type="button" className="btn-icon" onClick={() => setGamePickerOpen(false)}
+              aria-label={t('common.close')} title={t('common.close')}>
+              <X size={16} />
+            </button>
+          </div>
+          <div className="modal-body">
+            <GamePicker games={config.games} autoOpen onAdd={(exe, icon) => void handleHeaderAddGame(exe, icon)} />
+          </div>
+        </Modal>
       )}
 
       {montageClips && (

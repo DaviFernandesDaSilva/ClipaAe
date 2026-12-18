@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, FolderOpen, Gamepad2, Plus, RefreshCw } from 'lucide-react';
 import { listCaptureApplications, pickGameExecutable } from '../api';
 import type { CaptureApplication } from '../types';
@@ -6,11 +6,11 @@ import { usePlatform } from '../platform';
 import { useT } from '../i18n';
 import { knownGameName, prettyGameName } from '../prettyGameName';
 
-export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: string) => void }) {
+export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]; onAdd: (exe: string, icon?: string | null) => void; autoOpen?: boolean }) {
   const t = useT();
   const platform = usePlatform();
   const windows = platform.os === 'windows';
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(autoOpen);
   const [applications, setApplications] = useState<CaptureApplication[]>([]);
   const [loading, setLoading] = useState(false);
   const [browsing, setBrowsing] = useState(false);
@@ -38,12 +38,19 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
     }
   };
 
-  const add = (exe: string) => {
+  // Opened from the header's "Add game" button: start expanded and scan
+  // right away, so the popup lands on the list, not on a toggle.
+  useEffect(() => {
+    if (autoOpen) void refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoOpen]);
+
+  const add = (exe: string, icon?: string | null) => {
     if (hasGame(exe)) {
       setAddedMessage(t('gamepicker.alreadyAdded', { exe }));
       return;
     }
-    onAdd(exe);
+    onAdd(exe, icon);
     setAddedMessage(t('gamepicker.added', { exe }));
   };
 
@@ -128,7 +135,7 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
                   </span>
                 </div>
                 <button type="button" className="btn-secondary" disabled={added}
-                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => add(app.exe)}>
+                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => add(app.exe, app.icon)}>
                   {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
                 </button>
               </li>;

@@ -314,19 +314,23 @@ test('offline and first-run states still expose recorder controls', async ({
   expect(await size()).toEqual(initialSize);
   await expect.poll(() => calls(page, 'start_recorder')).toHaveLength(1);
   await expect(
-    page.getByText('Ready to capture', { exact: true }),
+    page.getByText('No game detected', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: 'Add game', exact: true }),
   ).toBeVisible();
   expect(await size()).toEqual(initialSize);
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-    const colors = await page.locator('.status-pill.ready').evaluate(element => ({
+    const colors = await page.locator('.status-pill.no-game').evaluate(element => ({
       label: getComputedStyle(element).color,
       dot: getComputedStyle(element.querySelector('.status-dot')!).backgroundColor,
       offlineDot: 'rgb(157, 167, 174)',
     }));
     expect(colors.dot).not.toBe(colors.offlineDot);
-    expect(colors.label).toBe(theme === 'dark' ? 'rgb(127, 216, 166)' : 'rgb(31, 110, 68)');
+    expect(colors.dot).toBe('rgb(217, 164, 65)');
+    expect(colors.label).toBe('rgb(217, 164, 65)');
     await page.screenshot({ path: testInfo.outputPath(`recorder-ready-${theme}.png`) });
   }
   await page

@@ -1346,10 +1346,15 @@ export function SettingsModal({
                     </div>
                     <GamePicker
                       games={draft.games}
-                      onAdd={(exe) => updateDraft((d) =>
-                        d.games.some((game) => game.toLowerCase() === exe.toLowerCase())
-                          ? d
-                          : { ...d, games: [...d.games, exe] })}
+                      onAdd={(exe, icon) => updateDraft((d) => {
+                        const games = d.games.some((game) => game.toLowerCase() === exe.toLowerCase())
+                          ? d.games
+                          : [...d.games, exe];
+                        const gameIcons = icon
+                          ? { ...(d.game_icons ?? {}), [exe.toLowerCase()]: icon }
+                          : d.game_icons;
+                        return { ...d, games, game_icons: gameIcons };
+                      })}
                     />
                   </section>
                 )}

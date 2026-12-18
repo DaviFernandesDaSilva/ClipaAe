@@ -47,6 +47,7 @@ export interface Config {
   games: string[];
   /** Executables the undetected-game prompt must never offer again. */
   ignored_games?: string[];
+  game_icons?: Record<string, string>;
   /** Defaults-merge version; round-tripped so removed games stay removed. */
   defaults_version?: number;
   /** Last app version whose "What's new" notes were seen ('' = never). */

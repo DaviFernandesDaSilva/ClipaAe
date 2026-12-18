@@ -45,7 +45,12 @@ const PRETTY_NAMES: Record<string, string> = {
 };
 
 export function prettyGameName(exe: string): string {
-  return PRETTY_NAMES[exe.toLowerCase()] ?? exe.replace(/\.exe$/i, '');
+  const known = PRETTY_NAMES[exe.toLowerCase()];
+  if (known) return known;
+  // Unknown exe: drop the suffix and capitalise, so "brave.exe" reads
+  // as "Brave" instead of a raw lowercase name.
+  const base = exe.replace(/\.exe$/i, '');
+  return base.charAt(0).toUpperCase() + base.slice(1);
 }
 
 /** The mapped display name, or undefined when the game is not in the map. */
