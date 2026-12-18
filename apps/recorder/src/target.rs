@@ -258,18 +258,23 @@ fn apply_game_action(
     on_status_change();
 }
 
-/// Stay with the selected game. Prefer a main window over dialogs/splash screens.
+/// Stay with the preferred game. Prefer a main window over dialogs/splash screens.
+/// Which pid is preferred is [`crate::focus::FocusFollow`]'s decision;
+/// this only picks the best window for it.
 fn select_game_window(
     candidates: &[GameWindow],
-    preferred: Option<Target>,
+    preferred_pid: Option<u32>,
+    previous: Option<Target>,
     foreground: Option<usize>,
 ) -> Option<&GameWindow> {
-    if let Some(previous) = preferred {
-        if let Some(w) = candidates.iter().find(|w| w.target == previous && w.minimized) {
-            return Some(w);
+    if let Some(pid) = preferred_pid {
+        if let Some(prev) = previous.filter(|p| p.pid == pid) {
+            if let Some(w) = candidates.iter().find(|w| w.target == prev && w.minimized) {
+                return Some(w);
+            }
         }
-        if let Some(w) = candidates.iter().filter(|w| w.target.pid == previous.pid).max_by_key(|w| {
-            (!w.owned, w.area, w.target == previous, std::cmp::Reverse(w.target.hwnd))
+        if let Some(w) = candidates.iter().filter(|w| w.target.pid == pid).max_by_key(|w| {
+            (!w.owned, w.area, Some(w.target) == previous, std::cmp::Reverse(w.target.hwnd))
         }) {
             return Some(w);
         }
@@ -280,10 +285,11 @@ fn select_game_window(
     })
 }
 
-fn find_game_window(games: &[String], preferred: Option<Target>) -> Option<GameWindow> {
+fn enumerate_game_windows(games: &[String], preferred: Option<Target>) -> Vec<GameWindow> {
     let processes = procs::snapshot();
     let mut candidates = Vec::new();
-    for w in Window::enumerate().ok()? {
+    let Ok(windows) = Window::enumerate() else { return candidates };
+    for w in windows {
         let Ok(pid) = w.process_id() else { continue };
         let Some(name) = processes.get(&pid) else { continue };
         if !is_game(name, games) {
@@ -307,8 +313,43 @@ fn find_game_window(games: &[String], preferred: Option<Target>) -> Option<GameW
             owned: unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok(), minimized,
         });
     }
-    let foreground = Window::foreground().ok().map(|w| w.as_raw_hwnd() as usize);
-    select_game_window(&candidates, preferred, foreground).cloned()
+    candidates
+}
+
+fn foreground_hwnd() -> Option<usize> {
+    Window::foreground().ok().map(|w| w.as_raw_hwnd() as usize)
+}
+
+fn find_game_window(games: &[String], preferred: Option<Target>) -> Option<GameWindow> {
+    let candidates = enumerate_game_windows(games, preferred);
+    select_game_window(&candidates, preferred.map(|p| p.pid), preferred, foreground_hwnd()).cloned()
+}
+
+/// Game-detection selection for the supervisor: enumerate running listed
+/// games, let [`crate::focus::FocusFollow`] decide whether focus moved
+/// capture to another game, then pick that game's best window.
+fn desired_game(
+    cfg: &Config,
+    follow: &mut crate::focus::FocusFollow,
+    current: Option<Target>,
+    saving: bool,
+) -> Option<CaptureSelection> {
+    let candidates = enumerate_game_windows(&cfg.games, current);
+    let foreground = foreground_hwnd();
+    let foreground_pid = candidates
+        .iter()
+        .find(|w| Some(w.target.hwnd) == foreground)
+        .map(|w| w.target.pid);
+    let mut running: Vec<u32> = candidates.iter().map(|w| w.target.pid).collect();
+    running.sort_unstable();
+    running.dedup();
+    let preferred_pid = follow.observe(current.map(|t| t.pid), &running, foreground_pid, saving);
+    select_game_window(&candidates, preferred_pid, current, foreground).map(|window| CaptureSelection {
+        target: CaptureTarget::Window(window.target.hwnd),
+        name: window.name.clone(),
+        game_window: Some(window.target),
+        minimized: window.minimized,
+    })
 }
 
 fn desired(cfg: &Config, preferred: Option<Target>) -> Option<CaptureSelection> {
@@ -369,6 +410,7 @@ pub fn supervise(
         let mut preferred = None;
         let mut announced_wait = false;
         let mut watch = UndetectedWatch::default();
+        let mut follow = crate::focus::FocusFollow::new();
         while !stop.load(Ordering::Relaxed) {
             while let Ok(action) = game_actions.try_recv() {
                 apply_game_action(action, &cfg, &reload, &status, &mut watch, &on_status_change);
@@ -377,9 +419,22 @@ pub fn supervise(
             let reloaded = reload.swap(false, Ordering::Relaxed);
             if reloaded {
                 preferred = None;
+                follow.reset();
             }
-            let enabled = status.lock().unwrap().clipper_enabled.unwrap_or(true);
-            let selected = if enabled { desired(&cfg_snap, preferred) } else { None };
+            let (enabled, saving) = {
+                let st = status.lock().unwrap();
+                (
+                    st.clipper_enabled.unwrap_or(true),
+                    st.state == RecorderState::Saving,
+                )
+            };
+            let selected = if !enabled {
+                None
+            } else if cfg_snap.mode == CaptureMode::GameDetection {
+                desired_game(&cfg_snap, &mut follow, preferred, saving)
+            } else {
+                desired(&cfg_snap, preferred)
+            };
             preferred = selected.as_ref().and_then(|w| w.game_window);
             let selected_key = selected.as_ref().map(|s| (s.target, s.game_window));
             // Keep the minimized game selected, but stop capture until restoration.
@@ -575,13 +630,17 @@ mod tests {
     }
 
     #[test]
-    fn alt_tab_and_enumeration_order_do_not_switch_games() {
+    fn selection_sticks_to_the_preferred_pid_regardless_of_focus() {
+        // Switching pids is FocusFollow's decision; selection itself
+        // never drifts to the foreground game on its own.
         let first = candidate(10, 1, 1920 * 1080);
         let second = candidate(20, 2, 2560 * 1440);
         let previous = first.target;
         let windows = [second, first];
-        assert_eq!(select_game_window(&windows, Some(previous), Some(99)).unwrap().target, previous);
-        assert_eq!(select_game_window(&windows, Some(previous), Some(20)).unwrap().target, previous);
+        assert_eq!(select_game_window(&windows, Some(1), Some(previous), Some(99)).unwrap().target, previous);
+        assert_eq!(select_game_window(&windows, Some(1), Some(previous), Some(20)).unwrap().target, previous);
+        // Once FocusFollow moves the preference, selection follows it.
+        assert_eq!(select_game_window(&windows, Some(2), Some(previous), Some(20)).unwrap().target.pid, 2);
     }
 
     #[test]
@@ -592,8 +651,8 @@ mod tests {
         dialog.owned = true;
         let previous = splash.target;
         let expected = main.target;
-        assert_eq!(select_game_window(&[splash, dialog, main.clone()], Some(previous), None).unwrap().target, expected);
-        assert_eq!(select_game_window(&[main], Some(previous), None).unwrap().target, expected);
+        assert_eq!(select_game_window(&[splash, dialog, main.clone()], Some(1), Some(previous), None).unwrap().target, expected);
+        assert_eq!(select_game_window(&[main], Some(1), Some(previous), None).unwrap().target, expected);
     }
 
     #[test]
@@ -602,9 +661,9 @@ mod tests {
         minimized.minimized = true;
         let previous = minimized.target;
         let other = candidate(20, 2, 1000 * 1000);
-        assert!(select_game_window(&[other.clone(), minimized], Some(previous), Some(20)).unwrap().minimized);
+        assert!(select_game_window(&[other.clone(), minimized], Some(1), Some(previous), Some(20)).unwrap().minimized);
         let reused = candidate(10, 3, 800 * 600);
-        assert_eq!(select_game_window(&[other, reused], Some(previous), Some(20)).unwrap().target.pid, 2);
+        assert_eq!(select_game_window(&[other, reused], Some(1), Some(previous), Some(20)).unwrap().target.pid, 2);
     }
 
     #[test]

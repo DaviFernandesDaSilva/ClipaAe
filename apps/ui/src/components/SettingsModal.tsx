@@ -2,6 +2,8 @@ import { usePlatform } from '../platform';
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   Bell,
+  ChevronDown,
+  ChevronRight,
   FolderOpen,
   Gamepad2,
   Gauge,
@@ -580,6 +582,10 @@ export function SettingsModal({
   const [recordingKey, setRecordingKey] = useState<'hotkey' | 'recording_hotkey' | null>(null);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
+  // Games list collapse: null = automatic (long lists start folded so
+  // the section does not flood the modal; short lists stay open).
+  const [gamesExpanded, setGamesExpanded] = useState<boolean | null>(null);
+  const [gamesQuery, setGamesQuery] = useState('');
   const [perf, setPerf] = useState<PerfStats | null>(null);
 
   // Live performance numbers while the Desempenho tab is open.
@@ -1321,29 +1327,67 @@ export function SettingsModal({
                   {captureError && <p className="audio-routing-note" role="alert">{captureError}</p>}
                 </section>
 
-                {!platform.portal_capture && (
+                {!platform.portal_capture && (() => {
+                  const gamesOpen = gamesExpanded ?? draft.games.length <= 10;
+                  const query = gamesQuery.trim().toLowerCase();
+                  const visibleGames = query
+                    ? draft.games.filter((g) => `${prettyGameName(g)} ${g}`.toLowerCase().includes(query))
+                    : draft.games;
+                  return (
                   <section className="settings-section">
-                    <h3>{t('settings.games.title', { count: draft.games.length })}</h3>
-                    <div className="games-chips">
-                      {draft.games.map((g) => (
-                        <span key={g} className="game-chip" title={g}>
-                          {prettyGameName(g)}
-                          <button
-                            type="button"
-                            title={t('settings.games.remove', { game: g })}
-                            aria-label={t('settings.games.remove', { game: g })}
-                            onClick={() =>
-                              updateDraft((d) => ({
-                                ...d,
-                                games: d.games.filter((x) => x !== g),
-                              }))
-                            }
-                          >
-                            <X size={12} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                    <h3>
+                      <button
+                        type="button"
+                        className="games-collapse-toggle"
+                        aria-expanded={gamesOpen}
+                        onClick={() => setGamesExpanded(!gamesOpen)}
+                      >
+                        {gamesOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        {t('settings.games.title', { count: draft.games.length })}
+                      </button>
+                    </h3>
+                    {gamesOpen && (
+                      <>
+                        {draft.games.length > 10 && (
+                          <div className="field-row games-search">
+                            <input
+                              type="search"
+                              aria-label={t('settings.games.searchPlaceholder')}
+                              placeholder={t('settings.games.searchPlaceholder')}
+                              value={gamesQuery}
+                              onChange={(event) => setGamesQuery(event.target.value)}
+                            />
+                          </div>
+                        )}
+                        <div className="games-chips games-chips-scroll">
+                          {visibleGames.map((g) => {
+                            const icon = draft.game_icons?.[g.toLowerCase()];
+                            return (
+                            <span key={g} className="game-chip" title={g}>
+                              {icon && <img className="game-chip-icon" src={icon} alt="" width={16} height={16} />}
+                              {prettyGameName(g)}
+                              <button
+                                type="button"
+                                title={t('settings.games.remove', { game: g })}
+                                aria-label={t('settings.games.remove', { game: g })}
+                                onClick={() =>
+                                  updateDraft((d) => ({
+                                    ...d,
+                                    games: d.games.filter((x) => x !== g),
+                                  }))
+                                }
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                            );
+                          })}
+                          {visibleGames.length === 0 && (
+                            <p className="capture-mode-help" role="status">{t('settings.games.noMatches')}</p>
+                          )}
+                        </div>
+                      </>
+                    )}
                     <GamePicker
                       games={draft.games}
                       onAdd={(exe, icon) => updateDraft((d) => {
@@ -1357,7 +1401,8 @@ export function SettingsModal({
                       })}
                     />
                   </section>
-                )}
+                  );
+                })()}
               </>
             )}
               </div>

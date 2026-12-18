@@ -220,8 +220,14 @@ impl ScreenRecorder {
         let state = self.session.status.lock().unwrap().screen_recording.state;
         if state == ScreenRecordingState::Idle {
             if let Err(error) = self.start(config) {
-                self.session.status.lock().unwrap().screen_recording.error = Some(error);
+                // The hotkey/tray path has no caller to report to, so the
+                // failure also goes out as a save outcome: balloon, sound
+                // and overlay announce it exactly like a failed save.
+                // (The IPC path returns the error to the UI instead and
+                // never reaches this branch.)
+                self.session.status.lock().unwrap().screen_recording.error = Some(error.clone());
                 (self.session.on_change)();
+                (self.session.notifier)(SaveOutcome::RecordingFailed(error));
             }
         } else {
             self.stop();

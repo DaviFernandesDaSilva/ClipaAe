@@ -2060,10 +2060,29 @@ kbd {
 .hotkey-recorder.listening {
   border-color: var(--primary);
 }
+.games-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.games-search { margin-bottom: 8px; }
+.games-search input { flex: 1; min-width: 0; }
 .games-chips {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
+}
+.games-chips-scroll {
+  max-height: 180px;
+  overflow-y: auto;
+  align-content: flex-start;
+  padding-right: 2px;
 }
 .game-chip {
   display: inline-flex;
@@ -2073,6 +2092,10 @@ kbd {
   padding: 4px 5px 4px 9px;
   border-radius: 4px;
   font-size: 10px;
+}
+.game-chip-icon {
+  border-radius: 3px;
+  flex-shrink: 0;
 }
 .game-chip button {
   min-width: 24px;

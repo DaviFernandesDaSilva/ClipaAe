@@ -107,14 +107,79 @@ test('header says no game detected and Add game opens the picker popup', async (
   await page.getByRole('button', { name: 'Add game', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Add a game', exact: true })).toBeVisible();
   await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toBeVisible();
+  // The list shows icon, name, exe and the fullscreen badge — no RAM pill.
+  await expect(page.getByText('fullscreen', { exact: true })).toBeVisible();
+  await expect(page.getByText('2442 MB')).toHaveCount(0);
   await page.getByRole('button', { name: 'Add Brawlhalla', exact: true }).click();
-  await expect.poll(async () => (await calls(page, 'add_game_to_recorder')).length).toBe(1);
-  expect((await calls(page, 'add_game_to_recorder')).at(-1)!.args.exe).toBe('Brawlhalla.exe');
-  // The picker had the real icon: it is cached with the game.
+  // The add persists through the config (with the cached icon), the
+  // modal closes, and the header names the game now being buffered.
   await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
-  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.game_icons).toEqual({ 'brawlhalla.exe': GAME_ICON });
+  const saved = (await calls(page, 'save_config')).at(-1)!.args.cfg;
+  expect(saved.games).toContain('Brawlhalla.exe');
+  expect(saved.game_icons).toEqual({ 'brawlhalla.exe': GAME_ICON });
+  expect(await calls(page, 'add_game_to_recorder')).toHaveLength(0);
   await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toHaveCount(0);
+  await expect(page.getByText('Ready to capture — Brawlhalla', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
+});
+
+test('header add failure keeps the popup open with the error detail', async ({ page }) => {
+  await mockDesktop(page, {
+    idle: true,
+    saveConfigError: true,
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  await page.getByRole('button', { name: 'Add game', exact: true }).click();
+  await page.getByRole('button', { name: 'Add Brawlhalla', exact: true }).click();
+  // Inline error with the recorder/config detail; the modal stays open
+  // and the settings-draft wording never appears in this flow.
+  await expect(page.getByRole('alert')).toContainText('Disk full while writing config');
+  await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toBeVisible();
+  await expect(page.getByText('Save settings to remember it')).toHaveCount(0);
+  await expect(page.getByText('No game detected', { exact: true })).toBeVisible();
+});
+
+test('header reports the recorder offline after it stops answering', async ({ page }) => {
+  await mockDesktop(page, { idle: true, statusDropsAfter: 2 });
+  await expect(page.getByText('No game detected', { exact: true })).toBeVisible();
+  await expect(page.getByText('Recorder offline', { exact: true })).toBeVisible({ timeout: 15000 });
+  await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
+});
+
+const manyGames = Array.from({ length: 36 }, (_, i) => `Game${String(i + 1).padStart(2, '0')}.exe`);
+
+test('settings games list starts folded when long, expands with search and scroll', async ({ page }) => {
+  await mockDesktop(page, { config: { games: manyGames, game_icons: { 'game07.exe': GAME_ICON } } });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
+  const toggle = page.getByRole('button', { name: 'Games to capture (36)', exact: true });
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'Remove Game07.exe', exact: true })).toHaveCount(0);
+  // Adding a game never requires expanding first.
+  await expect(page.getByRole('button', { name: 'Choose running application', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Browse game .exe', exact: true })).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Remove Game07.exe', exact: true })).toBeVisible();
+  // The chip carries the cached real icon.
+  await expect(page.locator('.game-chip', { hasText: 'Game07' }).locator('img.game-chip-icon')).toHaveAttribute('src', GAME_ICON);
+  // Search narrows the chips; removing works from the filtered list.
+  await page.getByRole('searchbox', { name: 'Search games…' }).fill('game07');
+  await expect(page.locator('.game-chip')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Remove Game07.exe', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Games to capture (35)', exact: true })).toBeVisible();
+  await expect(page.getByText('No game matches that name.')).toBeVisible();
+});
+
+test('settings games list starts expanded when short', async ({ page }) => {
+  await mockDesktop(page, { config: { games: ['One.exe', 'Two.exe', 'Three.exe', 'Four.exe', 'Five.exe'] } });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Games to capture (5)', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Remove Three.exe', exact: true })).toBeVisible();
+  await expect(page.getByRole('searchbox', { name: 'Search games…' })).toHaveCount(0);
 });
 
 test('header names the detected game and hides Add game; screen mode never offers it', async ({ page }) => {

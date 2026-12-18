@@ -6,7 +6,16 @@ import { usePlatform } from '../platform';
 import { useT } from '../i18n';
 import { knownGameName, prettyGameName } from '../prettyGameName';
 
-export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]; onAdd: (exe: string, icon?: string | null) => void; autoOpen?: boolean }) {
+export function GamePicker({ games, onAdd, autoOpen = false, immediate = false }: {
+  games: string[];
+  onAdd: (exe: string, icon?: string | null) => Promise<void> | void;
+  autoOpen?: boolean;
+  // Immediate adds persist right away (header popup) instead of editing
+  // a settings draft: feedback waits for the async add to finish, a
+  // failure stays inline here, and the "save settings" draft message
+  // never appears.
+  immediate?: boolean;
+}) {
   const t = useT();
   const platform = usePlatform();
   const windows = platform.os === 'windows';
@@ -14,6 +23,7 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
   const [applications, setApplications] = useState<CaptureApplication[]>([]);
   const [loading, setLoading] = useState(false);
   const [browsing, setBrowsing] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
   const [showAll, setShowAll] = useState(false);
@@ -45,13 +55,28 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpen]);
 
-  const add = (exe: string, icon?: string | null) => {
+  const add = async (exe: string, icon?: string | null) => {
     if (hasGame(exe)) {
       setAddedMessage(t('gamepicker.alreadyAdded', { exe }));
       return;
     }
-    onAdd(exe, icon);
-    setAddedMessage(t('gamepicker.added', { exe }));
+    if (!immediate) {
+      onAdd(exe, icon);
+      setAddedMessage(t('gamepicker.added', { exe }));
+      return;
+    }
+    if (adding) return;
+    setAdding(exe);
+    setError(null);
+    setAddedMessage(null);
+    try {
+      await onAdd(exe, icon);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      setError(t('gamepicker.addFailed', { exe, detail }));
+    } finally {
+      setAdding(null);
+    }
   };
 
   const browse = async () => {
@@ -60,7 +85,7 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
     setError(null);
     try {
       const exe = await pickGameExecutable();
-      if (exe) add(exe);
+      if (exe) await add(exe);
     } catch {
       setError(t('gamepicker.selectError'));
     } finally {
@@ -76,7 +101,7 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
       return;
     }
     setManualError(null);
-    add(exe);
+    void add(exe);
     setManual('');
   };
 
@@ -131,11 +156,10 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
                   <span className="running-game-meta">
                     <span className="mono">{app.exe}</span>
                     {app.fullscreen && <span className="app-badge">{t('gamepicker.fullscreen')}</span>}
-                    {app.memory_mb > 0 && <span className="app-badge">{t('gamepicker.memoryMb', { mb: app.memory_mb })}</span>}
                   </span>
                 </div>
-                <button type="button" className="btn-secondary" disabled={added}
-                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => add(app.exe, app.icon)}>
+                <button type="button" className="btn-secondary" disabled={added || adding !== null}
+                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => void add(app.exe, app.icon)}>
                   {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
                 </button>
               </li>;
@@ -157,7 +181,7 @@ export function GamePicker({ games, onAdd, autoOpen = false }: { games: string[]
           <input type="text" placeholder={windows ? 'Game.exe' : platform.os === 'macos' ? 'com.example.game' : 'game'} aria-label={t('gamepicker.manualAria')} value={manual}
             onChange={(event) => setManual(event.target.value)}
             onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addManually(); } }} />
-          <button type="button" className="btn-secondary" onClick={addManually}><Plus size={14} /> {t('gamepicker.addGame')}</button>
+          <button type="button" className="btn-secondary" disabled={adding !== null} onClick={addManually}><Plus size={14} /> {t('gamepicker.addGame')}</button>
         </div>
         {manualError && <p className="update-error" role="alert">{manualError}</p>}
       </details>

@@ -84,7 +84,7 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -130,6 +130,12 @@ export async function mockDesktop(
         signed_by: 'Encore Local Development', ...options.permissions,
       };
       window.__uiCalls = [];
+      let statusCalls = 0;
+      const captureApps = options.captureApplications ?? [
+        { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1400, fullscreen: true, big: true, icon: null },
+        { exe: 'NewGame-Win64-Shipping.exe', title: 'My New Game', memory_mb: 900, fullscreen: false, big: true, icon: null },
+        { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
+      ];
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         unregisterCallback: () => {},
@@ -160,6 +166,8 @@ export async function mockDesktop(
             case 'get_config':
               return cfg;
             case 'get_recorder_status': {
+              statusCalls += 1;
+              if (options.statusDropsAfter !== undefined && statusCalls > options.statusDropsAfter) return null;
               if (options.flipStatusError && status) {
                 status = { ...status, error: status.error ? null : options.flipStatusError };
               }
@@ -195,11 +203,7 @@ export async function mockDesktop(
             case 'select_capture_source': return;
             case 'list_capture_applications':
               if (options.captureApplicationsError) throw new Error('Window enumeration failed');
-              return options.captureApplications ?? [
-                { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1400, fullscreen: true, big: true, icon: null },
-                { exe: 'NewGame-Win64-Shipping.exe', title: 'My New Game', memory_mb: 900, fullscreen: false, big: true, icon: null },
-                { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
-              ];
+              return captureApps;
             case 'pick_game_executable':
               return options.pickedGame === undefined ? 'OfflineGame.exe' : options.pickedGame;
             case 'save_config':
@@ -215,6 +219,20 @@ export async function mockDesktop(
                   hotkey: cfg.hotkey,
                   buffer_secs: cfg.buffer_secs,
                 };
+              // The recorder reacts to a reloaded games list on its next
+              // poll: a pending undetected game resolves once listed or
+              // ignored, and an idle recorder starts buffering a listed
+              // game that is already running.
+              if (status?.undetected_game) {
+                const pending = status.undetected_game.toLowerCase();
+                const resolved = cfg.games.some((g: string) => g.toLowerCase() === pending)
+                  || (cfg.ignored_games ?? []).some((g: string) => g.toLowerCase() === pending);
+                if (resolved) status = { ...status, undetected_game: null };
+              }
+              if (status && status.state === 'Idle' && cfg.mode === 'GameDetection') {
+                const running = captureApps.find((app) => cfg.games.some((g: string) => g.toLowerCase() === app.exe.toLowerCase()));
+                if (running) status = { ...status, state: 'Recording', target: running.exe, undetected_game: null };
+              }
               return;
             case 'export_diagnostics':
               return 'C:\\Users\\Test\\Downloads\\clipaae-diagnostico-20261216-2330.zip';

@@ -16,6 +16,10 @@ pub enum SaveOutcome {
     ClipFailed(String),
     RecordingSaved(PathBuf),
     RecordingFailed(String),
+    /// A clip was requested while no capture session was running. Not a
+    /// save, but announced through the same channel so the failure reads
+    /// exactly like every other save outcome (balloon, sound, overlay).
+    NoGame,
 }
 
 impl SaveOutcome {
@@ -53,6 +57,7 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
             if pt { "Falha ao salvar a gravação" } else { "Recording failed to save" }.into(),
             truncate(error),
         ),
+        SaveOutcome::NoGame => no_game_text(language),
     }
 }
 
@@ -139,6 +144,29 @@ mod tests {
     fn no_game_notice_is_localized() {
         assert_eq!(no_game_text(Language::PtBr).0, "Nenhum jogo sendo gravado");
         assert_eq!(no_game_text(Language::En).0, "No game is being recorded");
+    }
+
+    #[test]
+    fn no_game_outcome_announces_like_a_failure() {
+        let outcome = SaveOutcome::NoGame;
+        assert!(!outcome.is_success());
+        assert_eq!(
+            notification_text(&outcome, Language::PtBr),
+            no_game_text(Language::PtBr)
+        );
+        assert_eq!(
+            notification_text(&outcome, Language::En),
+            no_game_text(Language::En)
+        );
+        // The overlay keeps the plain failure wording (no product name).
+        assert_eq!(
+            overlay_text(&outcome, Language::PtBr),
+            no_game_text(Language::PtBr)
+        );
+        assert_eq!(
+            overlay_text(&outcome, Language::En),
+            no_game_text(Language::En)
+        );
     }
 
     #[test]

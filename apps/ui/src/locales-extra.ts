@@ -267,6 +267,7 @@ export const extraEn = {
   'topbar.readyToCapture': 'Ready to capture',
   'topbar.readyToCaptureGame': 'Ready to capture — {target}',
   'topbar.noGameDetected': 'No game detected',
+  'topbar.recorderOffline': 'Recorder offline',
   'topbar.addGame': 'Add game',
   'topbar.addGameTitle': 'Add a game',
   'topbar.addGameSubtitle': 'Pick a running app and ClipaAe starts buffering it right away.',
@@ -389,7 +390,7 @@ export const extraEn = {
   'gamepicker.showAll': 'Show all applications',
   'gamepicker.showBigOnly': 'Show main applications only',
   'gamepicker.fullscreen': 'fullscreen',
-  'gamepicker.memoryMb': '{mb} MB',
+  'gamepicker.addFailed': '{exe} could not be added: {detail}',
   // Undetected game banner
   'undetected.banner': 'Game not detected: {game} is not in your games list.',
   'undetected.add': 'Add to games',
@@ -397,6 +398,7 @@ export const extraEn = {
   'undetected.added': '{game} added to your games. Recording will start.',
   'undetected.ignored': '{game} ignored. ClipaAe will not ask again.',
   'undetected.actionError': 'Could not reach the recorder. Try again in a moment.',
+  'undetected.actionErrorDetail': 'Could not finish: {detail}',
   // What's new modal
   'whatsnew.title': 'ClipaAe updated to v{version}',
   'whatsnew.subtitle': "What's new",
@@ -672,6 +674,7 @@ export const extraPtBR: Record<keyof typeof extraEn, string> = {
   'topbar.readyToCapture': 'Pronto pra capturar',
   'topbar.readyToCaptureGame': 'Pronto pra capturar — {target}',
   'topbar.noGameDetected': 'Sem jogo detectado',
+  'topbar.recorderOffline': 'Gravador offline',
   'topbar.addGame': 'Adicionar jogo',
   'topbar.addGameTitle': 'Adicionar um jogo',
   'topbar.addGameSubtitle': 'Escolhe um app aberto e o ClipaAe já começa a gravar o buffer dele.',
@@ -791,7 +794,7 @@ export const extraPtBR: Record<keyof typeof extraEn, string> = {
   'gamepicker.showAll': 'Mostrar todos os aplicativos',
   'gamepicker.showBigOnly': 'Mostrar só os principais',
   'gamepicker.fullscreen': 'tela cheia',
-  'gamepicker.memoryMb': '{mb} MB',
+  'gamepicker.addFailed': 'Não foi possível adicionar {exe}: {detail}',
   // Undetected game banner
   'undetected.banner': 'Jogo não detectado: {game} não está na sua lista de jogos.',
   'undetected.add': 'Adicionar aos jogos',
@@ -799,6 +802,7 @@ export const extraPtBR: Record<keyof typeof extraEn, string> = {
   'undetected.added': '{game} adicionado aos jogos. A gravação vai começar.',
   'undetected.ignored': '{game} ignorado. O ClipaAe não vai perguntar de novo.',
   'undetected.actionError': 'Não foi possível falar com o gravador. Tenta de novo em instantes.',
+  'undetected.actionErrorDetail': 'Não foi possível concluir: {detail}',
   // What's new modal
   'whatsnew.title': 'ClipaAe atualizou para a v{version}',
   'whatsnew.subtitle': 'Mudanças',

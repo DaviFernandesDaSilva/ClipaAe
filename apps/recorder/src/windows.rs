@@ -92,42 +92,48 @@ fn apply_cli_overrides(cfg: &mut Config, args: &[String]) {
     }
 }
 
+/// What a clip-save request should do, decided purely from the capture
+/// state and the notice throttle so it can be unit-tested.
+#[derive(Debug, PartialEq, Eq)]
+enum SaveRequest {
+    /// A session is buffering: ask it to save.
+    Save,
+    /// Nothing is recording: announce the failure like any save outcome.
+    NotifyNoGame,
+    /// A no-game notice went out moments ago: stay quiet.
+    Throttled,
+}
+
+/// No-game notices repeat at most once per this window, so hotkey spam
+/// cannot stack balloons.
+const NO_GAME_NOTICE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn decide_save_request(state: RecorderState, since_last_notice: Option<std::time::Duration>) -> SaveRequest {
+    if matches!(state, RecorderState::Recording | RecorderState::Saving) {
+        return SaveRequest::Save;
+    }
+    match since_last_notice {
+        Some(elapsed) if elapsed < NO_GAME_NOTICE_INTERVAL => SaveRequest::Throttled,
+        _ => SaveRequest::NotifyNoGame,
+    }
+}
+
 /// Ask for a clip save. With no capture session running the request used
-/// to vanish silently; now it answers with the failure sound and the
-/// on-screen notice (throttled so hotkey spam cannot stack notices).
-fn request_save(save: &AtomicBool, status: &Mutex<RecorderStatus>, cfg: &Mutex<Config>) {
-    let recording = matches!(
-        status.lock().unwrap().state,
-        RecorderState::Recording | RecorderState::Saving
-    );
-    if recording {
-        save.store(true, Ordering::Relaxed);
-        return;
-    }
+/// to vanish silently; now it reports a `NoGame` outcome through the
+/// same channel as finished saves, so the failure gets the identical
+/// balloon + sound + overlay treatment (and the same user gates) as a
+/// saved clip.
+fn request_save(save: &AtomicBool, status: &Mutex<RecorderStatus>, notifier: &notify::SaveNotifier) {
     static LAST_NOTICE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
-    {
-        let mut last = LAST_NOTICE.lock().unwrap();
-        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
-            return;
+    let state = status.lock().unwrap().state;
+    let since_last = LAST_NOTICE.lock().unwrap().map(|t| t.elapsed());
+    match decide_save_request(state, since_last) {
+        SaveRequest::Save => save.store(true, Ordering::Relaxed),
+        SaveRequest::NotifyNoGame => {
+            *LAST_NOTICE.lock().unwrap() = Some(std::time::Instant::now());
+            notifier(notify::SaveOutcome::NoGame);
         }
-        *last = Some(std::time::Instant::now());
-    }
-    let cfg = cfg.lock().unwrap();
-    if cfg.notify_on_clip_saved {
-        sound::play_save_sound(false, cfg.clip_sound);
-    }
-    if cfg.overlay_enabled {
-        let (title, body) = notify::no_game_text(cfg.language);
-        overlay::show(overlay::OverlayRequest {
-            title,
-            body,
-            success: false,
-            clip_path: None,
-            position: cfg.overlay_position,
-            duration_secs: cfg.overlay_duration_secs,
-            show_thumbnail: false,
-            accent_color: cfg.accent_color.clone(),
-        });
+        SaveRequest::Throttled => {}
     }
 }
 
@@ -411,7 +417,7 @@ pub fn main() {
     let screen = screen_recording::ScreenSession::new(
         status.clone(),
         on_status_change.clone(),
-        save_notifier,
+        save_notifier.clone(),
     );
     let ipc_shared = Arc::new(ipc::IpcShared {
         perf: perf.clone(),
@@ -453,7 +459,7 @@ pub fn main() {
                     match cmd {
                         tray::CMD_SAVE_CLIP if clipper_enabled => {
                             println!("Saving clip (tray)...");
-                            request_save(&save, &status, &cfg_shared);
+                            request_save(&save, &status, &save_notifier);
                         }
                         tray::CMD_ADD_GAME => {
                             if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
@@ -543,7 +549,7 @@ pub fn main() {
                     tray_icon.set_visible(msg.wParam.0 != 0, &tip, badge);
                 }
                 ipc::WM_IPC_SAVE => {
-                    if clipper_enabled { request_save(&save, &status, &cfg_shared); }
+                    if clipper_enabled { request_save(&save, &status, &save_notifier); }
                 }
                 ipc::WM_IPC_SET_CLIPPER => {
                     let Some(ack) = ipc::take_window_reply(&ipc_shared.control_ack, msg.lParam) else { continue };
@@ -670,7 +676,7 @@ pub fn main() {
                     ipc_shared.screen.lock().unwrap().toggle(&config);
                 } else if current_hotkey.is_some_and(|hk| ev.id == hk.id()) {
                     println!("Saving clip...");
-                    request_save(&save, &status, &cfg_shared);
+                    request_save(&save, &status, &save_notifier);
                 }
             }
         }
@@ -700,5 +706,24 @@ mod reload_tests {
         let mut clip_fps_changed = old.clone();
         clip_fps_changed.fps = 120;
         assert!(replay_config_changed(&old, &clip_fps_changed));
+    }
+
+    #[test]
+    fn save_request_saves_while_recording_and_announces_without_a_game() {
+        use std::time::Duration;
+        assert_eq!(decide_save_request(RecorderState::Recording, None), SaveRequest::Save);
+        assert_eq!(
+            decide_save_request(RecorderState::Saving, Some(Duration::ZERO)),
+            SaveRequest::Save
+        );
+        assert_eq!(decide_save_request(RecorderState::Idle, None), SaveRequest::NotifyNoGame);
+        assert_eq!(
+            decide_save_request(RecorderState::Idle, Some(Duration::from_secs(10))),
+            SaveRequest::NotifyNoGame
+        );
+        assert_eq!(
+            decide_save_request(RecorderState::Idle, Some(Duration::from_secs(1))),
+            SaveRequest::Throttled
+        );
     }
 }

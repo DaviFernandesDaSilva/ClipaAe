@@ -1,14 +1,12 @@
 import { usePlatform } from './platform';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
-  addGameToRecorder,
   buildMontage,
   copyClipToClipboard,
   deleteClip,
   exportVertical,
   getConfig,
   getRecorderStatus,
-  ignoreGameInRecorder,
   listCaptureApplications,
   pauseScreenRecording,
   revealInExplorer,
@@ -75,6 +73,10 @@ export function App() {
     setStatusSnapshot(next);
   }, [recordingTelemetry]);
   const [config, setConfig] = useState<Config | null>(null);
+  // True after the recorder answered before and then stopped answering:
+  // the header says "offline" instead of pretending the clipper is off.
+  const [recorderOffline, setRecorderOffline] = useState(false);
+  const hadStatusRef = useRef(false);
   const [clips, setClips] = useState<ClipRecord[]>([]);
   const [allGames, setAllGames] = useState<string[]>([]);
   const [loadingClips, setLoadingClips] = useState<boolean>(true);
@@ -190,6 +192,12 @@ export function App() {
         const st = await getRecorderStatus().catch(() => null);
         if (!active || revision !== recordingCommandRevision.current) return;
         missedPolls = st ? 0 : missedPolls + 1;
+        if (st) {
+          hadStatusRef.current = true;
+          setRecorderOffline(false);
+        } else if (hadStatusRef.current && missedPolls >= 3) {
+          setRecorderOffline(true);
+        }
         if (recordingActive && !st && missedPolls < 3) return;
         setStatus(st);
         const err = st?.error ?? null;
@@ -407,26 +415,51 @@ export function App() {
       .catch(() => {});
   }, [status?.undetected_game, status?.mode, config?.mode, settingsOpen]);
 
+  // Game-list changes from the banner and the header popup persist
+  // through the config file (saveConfig also reloads the recorder),
+  // not through recorder IPC: the config path works with any recorder
+  // build and even while the recorder is down, and the supervisor
+  // picks the new list up on its next poll.
+  const persistGamesChange = async (mutate: (cfg: Config) => Config) => {
+    const fresh = await getConfig();
+    const next = mutate(fresh);
+    await saveConfig(next);
+    configRef.current = next;
+    setConfig(next);
+    const freshStatus = await getRecorderStatus().catch(() => null);
+    if (freshStatus) setStatus(freshStatus);
+  };
+
+  const addGamePersisted = (exe: string, icon?: string | null) => persistGamesChange((cfg) => {
+    const games = cfg.games.some((g) => g.toLowerCase() === exe.toLowerCase())
+      ? cfg.games
+      : [...cfg.games, exe];
+    const key = exe.toLowerCase();
+    const game_icons = icon && cfg.game_icons?.[key] !== icon
+      ? { ...(cfg.game_icons ?? {}), [key]: icon }
+      : cfg.game_icons;
+    return { ...cfg, games, game_icons };
+  });
+
+  const ignoreGamePersisted = (exe: string) => persistGamesChange((cfg) => ({
+    ...cfg,
+    ignored_games: (cfg.ignored_games ?? []).some((g) => g.toLowerCase() === exe.toLowerCase())
+      ? cfg.ignored_games
+      : [...(cfg.ignored_games ?? []), exe],
+  }));
+
   const [undetectedBusy, setUndetectedBusy] = useState(false);
   const handleUndetected = async (action: 'add' | 'ignore') => {
     const exe = status?.undetected_game;
     if (!exe || undetectedBusy) return;
     setUndetectedBusy(true);
     try {
-      if (action === 'add') await addGameToRecorder(exe);
-      else await ignoreGameInRecorder(exe);
+      if (action === 'add') await addGamePersisted(exe);
+      else await ignoreGamePersisted(exe);
       pushToast('success', t(action === 'add' ? 'undetected.added' : 'undetected.ignored', { game: prettyGameName(exe) }));
-      const [freshStatus, freshConfig] = await Promise.all([
-        getRecorderStatus().catch(() => null),
-        getConfig().catch(() => null),
-      ]);
-      if (freshStatus) setStatus(freshStatus);
-      if (freshConfig) {
-        configRef.current = freshConfig;
-        setConfig(freshConfig);
-      }
-    } catch {
-      pushToast('error', t('undetected.actionError'));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      pushToast('error', detail ? t('undetected.actionErrorDetail', { detail }) : t('undetected.actionError'));
     } finally {
       setUndetectedBusy(false);
     }
@@ -434,34 +467,16 @@ export function App() {
 
   // Header "Add game" popup: same picker as Settings, opened straight
   // from the no-game status so adding a game is one click from where
-  // the problem is visible.
+  // the problem is visible. Adds persist immediately; a failure throws
+  // back into the picker, which keeps the modal open with the detail.
   const [gamePickerOpen, setGamePickerOpen] = useState(false);
   const [gamePickerBusy, setGamePickerBusy] = useState(false);
   const handleHeaderAddGame = async (exe: string, icon?: string | null) => {
-    if (gamePickerBusy) return;
     setGamePickerBusy(true);
     try {
-      await addGameToRecorder(exe);
+      await addGamePersisted(exe, icon);
       pushToast('success', t('undetected.added', { game: prettyGameName(exe) }));
-      const [freshStatus, freshConfig] = await Promise.all([
-        getRecorderStatus().catch(() => null),
-        getConfig().catch(() => null),
-      ]);
-      if (freshStatus) setStatus(freshStatus);
-      if (freshConfig) {
-        // The picker already extracted the real icon: cache it with the
-        // game so the sidebar shows it from the first clip on.
-        const key = exe.toLowerCase();
-        const next = icon && freshConfig.game_icons?.[key] !== icon
-          ? { ...freshConfig, game_icons: { ...(freshConfig.game_icons ?? {}), [key]: icon } }
-          : freshConfig;
-        if (next !== freshConfig) await saveConfig(next).catch(() => {});
-        configRef.current = next;
-        setConfig(next);
-      }
       setGamePickerOpen(false);
-    } catch {
-      pushToast('error', t('undetected.actionError'));
     } finally {
       setGamePickerBusy(false);
     }
@@ -700,6 +715,7 @@ export function App() {
     <div className="app-shell" onDragStart={(event) => event.preventDefault()}>
       <TopBar
         status={status}
+        recorderOffline={recorderOffline}
         recordingTelemetry={recordingTelemetry}
         config={config}
         busyAction={busyAction}
@@ -825,7 +841,7 @@ export function App() {
             </button>
           </div>
           <div className="modal-body">
-            <GamePicker games={config.games} autoOpen onAdd={(exe, icon) => void handleHeaderAddGame(exe, icon)} />
+            <GamePicker games={config.games} autoOpen immediate onAdd={handleHeaderAddGame} />
           </div>
         </Modal>
       )}

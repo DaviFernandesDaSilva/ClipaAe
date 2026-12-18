@@ -40,21 +40,22 @@ test.describe('whatsNewDecision', () => {
   });
 });
 
-test('undetected game banner adds the game through the recorder and disappears', async ({ page }) => {
+test('undetected game banner adds the game through the config and disappears', async ({ page }) => {
   const errors = await mockDesktop(page, { undetectedGame: 'Hollow Knight Silksong.exe' });
   await expect(page.getByText('Game not detected: Hollow Knight: Silksong is not in your games list.')).toBeVisible();
   await page.getByRole('button', { name: 'Add to games', exact: true }).click();
-  await expect.poll(async () => (await calls(page, 'add_game_to_recorder')).length).toBe(1);
-  expect((await calls(page, 'add_game_to_recorder'))[0].args).toEqual({ exe: 'Hollow Knight Silksong.exe' });
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('Hollow Knight Silksong.exe');
   await expect(page.getByText('Game not detected: Hollow Knight: Silksong is not in your games list.')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 
-test('undetected game banner ignore path reaches the recorder', async ({ page }) => {
+test('undetected game banner ignore persists through the config', async ({ page }) => {
   await mockDesktop(page, { undetectedGame: 'SomeGame.exe' });
   await page.getByRole('button', { name: 'Ignore', exact: true }).click();
-  await expect.poll(async () => (await calls(page, 'ignore_game_in_recorder')).length).toBe(1);
-  expect((await calls(page, 'ignore_game_in_recorder'))[0].args).toEqual({ exe: 'SomeGame.exe' });
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.ignored_games).toContain('SomeGame.exe');
+  await expect(page.getByText('Game not detected: SomeGame is not in your games list.')).toHaveCount(0);
 });
 
 test('game picker shows only big applications until asked for all', async ({ page }) => {
@@ -63,7 +64,8 @@ test('game picker shows only big applications until asked for all', async ({ pag
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await page.getByRole('button', { name: 'Choose running application', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Add My New Game', exact: true })).toBeVisible();
-  await expect(page.getByText('1400 MB')).toBeVisible();
+  // RAM stays a filter/sort signal only: no MB pill in the list.
+  await expect(page.getByText('1400 MB')).toHaveCount(0);
   await expect(page.getByText('fullscreen', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add Untitled - Notepad', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show all applications', exact: true }).click();

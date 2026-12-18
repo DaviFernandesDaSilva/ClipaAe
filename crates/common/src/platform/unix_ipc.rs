@@ -53,7 +53,11 @@ fn configure(stream: &UnixStream) -> Result<(), String> {
 fn connect(name: &str) -> Result<UnixStream, String> {
     let path = socket_path(name)?;
     let mut last = String::new();
-    for attempt in 0..10 {
+    // Same open budget as the Windows pipe: a restarting or briefly busy
+    // server must not fail a user action on the first refused connect.
+    // Retries happen only before any write, so replaying is safe.
+    let deadline = std::time::Instant::now() + Duration::from_secs(3);
+    loop {
         match UnixStream::connect(&path) {
             Ok(stream) => {
                 configure(&stream)?;
@@ -66,9 +70,10 @@ fn connect(name: &str) -> Result<UnixStream, String> {
                 ) =>
             {
                 last = e.to_string();
-                if attempt < 9 {
-                    std::thread::sleep(Duration::from_millis(15));
+                if std::time::Instant::now() >= deadline {
+                    break;
                 }
+                std::thread::sleep(Duration::from_millis(25));
             }
             Err(e) => return Err(e.to_string()),
         }

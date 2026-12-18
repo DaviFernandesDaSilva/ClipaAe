@@ -63,7 +63,14 @@ pub fn send_to_pipe(pipe_name: &str, req: &IpcRequest) -> Result<IpcResponse, St
     use std::io::{BufRead, BufReader, Write};
     let mut file = None;
     let mut last_err = String::new();
-    for _ in 0..10 {
+    // The server serves one connection at a time and can stay busy for
+    // seconds inside a control acknowledgement, so opening gets a real
+    // budget instead of a few quick retries: a user action (add game,
+    // save clip) must not fail just because a status poll or a config
+    // reload held the pipe when it arrived. Retries happen only before
+    // any write, so replaying is always safe.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
         match std::fs::OpenOptions::new().read(true).write(true).open(pipe_name) {
             Ok(f) => {
                 file = Some(f);
@@ -74,7 +81,10 @@ pub fn send_to_pipe(pipe_name: &str, req: &IpcRequest) -> Result<IpcResponse, St
                 // or reports PIPE_BUSY / NO_DATA / PIPE_NOT_CONNECTED during teardown.
                 // Retry only opening: after a write, replaying SaveClip could duplicate it.
                 last_err = e.to_string();
-                std::thread::sleep(std::time::Duration::from_millis(15));
+                if std::time::Instant::now() >= deadline {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
             }
             Err(e) => return Err(format!("open ipc pipe: {e}")),
         }

@@ -22,6 +22,7 @@ import { useT } from '../i18n';
 interface TopBarProps {
   recordingTelemetry: RecordingTelemetry;
   status: RecorderStatus | null;
+  recorderOffline?: boolean;
   config: Config | null;
   busyAction: string | null;
   onStartRecorder: () => void;
@@ -89,6 +90,7 @@ function RecordingMonitor({ telemetry, paused, busy, primaryLabel, audioWarnings
 export function TopBar({
   recordingTelemetry,
   status,
+  recorderOffline = false,
   config,
   busyAction,
   onStartRecorder,
@@ -123,7 +125,9 @@ export function TopBar({
   const audioWarnings = [...(status?.audio_warnings ?? []), ...(status?.screen_recording?.audio_warnings ?? [])].filter(Boolean);
 
   let dotClass = 'offline';
-  let statusText = platform.recording ? t('topbar.clipperOff') : t('topbar.previewOnly');
+  let statusText = recorderOffline && !status
+    ? t('topbar.recorderOffline')
+    : platform.recording ? t('topbar.clipperOff') : t('topbar.previewOnly');
   let showAddGame = false;
   if (screenActive) {
     dotClass = screenSaving ? 'saving' : 'recording';

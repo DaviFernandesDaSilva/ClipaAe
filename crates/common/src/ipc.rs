@@ -125,6 +125,8 @@ pub enum IpcRequest {
     /// Switch capture to the primary display (full screen).
     #[cfg(windows)]
     UseScreenCapture,
+    /// Show a sample on-screen notice so Settings can preview it.
+    #[cfg(windows)]
     PreviewOverlay,
     SetTrayVisible(bool),
     Shutdown,
