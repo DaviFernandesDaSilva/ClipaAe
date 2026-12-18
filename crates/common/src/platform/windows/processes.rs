@@ -144,7 +144,8 @@ fn token_elevation(token: windows::Win32::Foundation::HANDLE) -> ProcessElevatio
 /// Whether the current process runs elevated (administrator). Cached:
 /// a process token never changes elevation during its lifetime.
 pub fn current_process_elevated() -> bool {
-    use windows::Win32::Security::{OpenProcessToken, TOKEN_QUERY};
+    use windows::Win32::Security::TOKEN_QUERY;
+    use windows::Win32::System::Threading::OpenProcessToken;
     use windows::Win32::System::Threading::GetCurrentProcess;
     static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ELEVATED.get_or_init(|| unsafe {
@@ -164,7 +165,8 @@ pub fn current_process_elevated() -> bool {
 /// process that vanished or any other failure maps to `Unknown`.
 pub fn process_elevation(pid: u32) -> ProcessElevation {
     use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
-    use windows::Win32::Security::{OpenProcessToken, TOKEN_QUERY};
+    use windows::Win32::Security::TOKEN_QUERY;
+    use windows::Win32::System::Threading::OpenProcessToken;
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
     if pid == 0 {
         return ProcessElevation::Unknown;
