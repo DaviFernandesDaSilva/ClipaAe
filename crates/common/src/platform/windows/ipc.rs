@@ -159,6 +159,7 @@ mod tests {
             audio_warnings: Default::default(),
             clipper_enabled: None,
             screen_recording: Default::default(),
+            perf: None,
         });
         let s = serde_json::to_string(&resp).unwrap();
         let r2: IpcResponse = serde_json::from_str(&s).unwrap();
