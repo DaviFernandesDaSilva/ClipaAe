@@ -1,4 +1,4 @@
-import { BellRing, ExternalLink, Gamepad2, Keyboard, Sparkles, X, type LucideIcon } from 'lucide-react';
+import { AudioLines, BellRing, ExternalLink, Gamepad2, Keyboard, Sparkles, X, Zap, type LucideIcon } from 'lucide-react';
 import type { ChangelogEntry } from '../changelogs';
 import { openExternalUrl } from '../api';
 import { useLanguage, useT } from '../i18n';
@@ -6,8 +6,10 @@ import { Modal } from './Modal';
 
 const ICONS: Record<string, LucideIcon> = {
   BellRing,
-  Keyboard,
+  Zap,
   Gamepad2,
+  AudioLines,
+  Keyboard,
   Sparkles,
 };
 

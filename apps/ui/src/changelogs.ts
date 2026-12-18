@@ -20,18 +20,28 @@ export const CHANGELOGS: Record<string, ChangelogEntry> = {
     items: [
       {
         icon: 'BellRing',
-        pt: 'Jogo fora da lista? Agora o ClipaAe avisa na tela e começa a gravar com um clique',
-        en: 'Game not on the list? ClipaAe now tells you on screen and starts recording with one click',
+        pt: 'Jogo fora da lista? O ClipaAe avisa na tela e começa a gravar com um clique',
+        en: 'Game not on the list? ClipaAe tells you on screen and starts recording with one click',
       },
       {
-        icon: 'Keyboard',
-        pt: 'Atalho de clip sem jogo aberto agora avisa, em vez de ficar em silêncio',
-        en: 'Pressing the clip hotkey with no game running now tells you, instead of staying silent',
+        icon: 'Zap',
+        pt: 'Apertou o atalho num jogo novo? Ele entra sozinho e o ClipaAe começa a gravar',
+        en: 'Hit the hotkey in a new game? It joins the list and ClipaAe starts recording',
       },
       {
         icon: 'Gamepad2',
-        pt: 'Seletor de jogos renovado: só os apps grandes, com ícone e consumo de RAM',
-        en: 'New game picker: only the big apps, with icons and RAM usage',
+        pt: 'Seletor de jogos renovado: só os apps grandes, com o ícone de cada um',
+        en: 'New game picker: only the big apps, each with its own icon',
+      },
+      {
+        icon: 'AudioLines',
+        pt: 'Áudio em trilhas: som do jogo, chat de voz e microfone separados, sem digitar nome de programa',
+        en: 'Audio in tracks: game sound, voice chat and mic apart, no typing program names',
+      },
+      {
+        icon: 'Keyboard',
+        pt: 'Clip sem jogo aberto agora avisa na hora, em vez de ficar em silêncio',
+        en: 'Clipping with no game running now tells you right away, instead of staying silent',
       },
       {
         icon: 'Sparkles',
