@@ -583,7 +583,7 @@ pub fn main() {
                         if overlay_enabled {
                             let (title, body) = notify::overlay_text(outcome, language);
                             let clip_path = match outcome {
-                                notify::SaveOutcome::ClipSaved(path)
+                                notify::SaveOutcome::ClipSaved { path, .. }
                                 | notify::SaveOutcome::RecordingSaved(path) => Some(path.clone()),
                                 _ => None,
                             };

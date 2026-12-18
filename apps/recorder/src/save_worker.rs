@@ -12,12 +12,16 @@ struct SaveJob {
     snapshot: ReplaySnapshot,
     dir: PathBuf,
     name: String,
+    /// Pretty name of the game this session is capturing, carried into
+    /// the saved-clip notice so it can name the game that was clipped.
+    game: Option<String>,
 }
 
 pub struct SaveWorker {
     sender: Option<SyncSender<SaveJob>>,
     pending: Arc<AtomicUsize>,
     status: Arc<Mutex<RecorderStatus>>,
+    game: Option<String>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -28,7 +32,7 @@ impl SaveWorker {
         status: Arc<Mutex<RecorderStatus>>,
         notifier: SaveNotifier,
     ) -> Self {
-        Self::with_executor(status, notifier, move |snapshot, output| {
+        Self::with_executor(status, notifier, game.clone(), move |snapshot, output| {
             let _gpu_lifetime = &gpu;
             crate::clip::save_replay(snapshot, output, game.as_deref())
         })
@@ -37,6 +41,7 @@ impl SaveWorker {
     fn with_executor(
         status: Arc<Mutex<RecorderStatus>>,
         notifier: SaveNotifier,
+        game: Option<String>,
         execute: impl Fn(ReplaySnapshot, &Path) -> Result<(), String> + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<SaveJob>(1);
@@ -50,6 +55,7 @@ impl SaveWorker {
                 // submit time let two rapid saves in the same minute pick the
                 // same path before either file was published.
                 let output = crate::recorder::unique_clip_path(&job.dir, &job.name);
+                let game = job.game.clone();
                 let result = execute(job.snapshot, &output);
                 thread_pending.fetch_sub(1, Ordering::AcqRel);
                 let outcome = {
@@ -59,7 +65,7 @@ impl SaveWorker {
                             println!("Saved RAM replay: {}", output.display());
                             status.last_clip = Some(output.to_string_lossy().into_owned());
                             status.error = None;
-                            SaveOutcome::ClipSaved(output.clone())
+                            SaveOutcome::ClipSaved { path: output.clone(), game }
                         }
                         Err(error) => {
                             eprintln!("Saving RAM replay failed: {error}");
@@ -76,7 +82,7 @@ impl SaveWorker {
                 notifier(outcome);
             }
         });
-        Self { sender: Some(sender), pending, status, thread: Some(thread) }
+        Self { sender: Some(sender), pending, status, game, thread: Some(thread) }
     }
 
     pub fn pending(&self) -> usize {
@@ -86,7 +92,7 @@ impl SaveWorker {
     pub fn submit(&self, snapshot: ReplaySnapshot, dir: PathBuf, name: String) -> Result<(), String> {
         let mut status = self.status.lock().unwrap();
         self.pending.fetch_add(1, Ordering::AcqRel);
-        match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, dir, name }) {
+        match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, dir, name, game: self.game.clone() }) {
             Ok(()) => {
                 status.state = RecorderState::Saving;
                 Ok(())
@@ -153,7 +159,7 @@ mod tests {
         let notifier: SaveNotifier = Arc::new(move |outcome| {
             recorded.lock().unwrap().push(outcome);
         });
-        let worker = SaveWorker::with_executor(status.clone(), notifier, move |_, _| {
+        let worker = SaveWorker::with_executor(status.clone(), notifier, Some("Brawlhalla".into()), move |_, _| {
             started_tx.send(()).unwrap();
             permit_rx.recv_timeout(Duration::from_secs(3)).map_err(|e| e.to_string())
         });
@@ -177,10 +183,10 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
-                SaveOutcome::ClipSaved(PathBuf::from("first.mp4")),
-                SaveOutcome::ClipSaved(PathBuf::from("second.mp4")),
+                SaveOutcome::ClipSaved { path: PathBuf::from("first.mp4"), game: Some("Brawlhalla".into()) },
+                SaveOutcome::ClipSaved { path: PathBuf::from("second.mp4"), game: Some("Brawlhalla".into()) },
             ],
-            "every finished save announces its outcome in order"
+            "every finished save announces its outcome in order, naming the session's game"
         );
     }
 
@@ -211,7 +217,7 @@ mod tests {
             recorded.lock().unwrap().push(outcome);
         });
         // The executor publishes the file like the real save does.
-        let worker = SaveWorker::with_executor(status, notifier, |_, output| {
+        let worker = SaveWorker::with_executor(status, notifier, None, |_, output| {
             std::fs::write(output, b"clip").map_err(|e| e.to_string())
         });
         worker.submit(snapshot(), dir.clone(), "ClipaAe_Clip_04_26".into()).unwrap();
@@ -227,8 +233,8 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
-                SaveOutcome::ClipSaved(dir.join("ClipaAe_Clip_04_26.mp4")),
-                SaveOutcome::ClipSaved(dir.join("ClipaAe_Clip_04_26_2.mp4")),
+                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26.mp4"), game: None },
+                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26_2.mp4"), game: None },
             ],
             "the second rapid save must get the _2 suffix instead of failing"
         );

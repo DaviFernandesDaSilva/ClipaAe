@@ -190,9 +190,10 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                                 .map(|e| e.path())
                         });
                         let (title, body) = crate::notify::overlay_text(
-                            &crate::notify::SaveOutcome::ClipSaved(
-                                newest_clip.clone().unwrap_or_else(|| std::path::PathBuf::from("ClipaAe_exemplo.mp4")),
-                            ),
+                            &crate::notify::SaveOutcome::ClipSaved {
+                                path: newest_clip.clone().unwrap_or_else(|| std::path::PathBuf::from("ClipaAe_exemplo.mp4")),
+                                game: None,
+                            },
                             cfg.language,
                         );
                         crate::overlay::show(crate::overlay::OverlayRequest {

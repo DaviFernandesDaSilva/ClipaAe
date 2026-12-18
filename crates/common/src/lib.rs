@@ -66,7 +66,7 @@ fn default_share_target_mb() -> u32 {
 }
 
 fn default_overlay_duration_secs() -> u32 {
-    3
+    5
 }
 
 pub fn default_clip_filename_pattern() -> String {
@@ -344,7 +344,7 @@ impl Default for Config {
             clip_sound: ClipSound::Classic,
             overlay_enabled: true,
             overlay_position: OverlayPosition::TopRight,
-            overlay_duration_secs: 3,
+            overlay_duration_secs: 5,
             overlay_show_thumbnail: true,
             stretch_mode: StretchMode::Auto,
             share_target_mb: default_share_target_mb(),
@@ -1239,12 +1239,17 @@ mod tests {
         assert_eq!(c.clip_sound, ClipSound::Classic);
         assert!(c.overlay_enabled);
         assert_eq!(c.overlay_position, OverlayPosition::TopRight);
-        assert_eq!(c.overlay_duration_secs, 3);
+        assert_eq!(c.overlay_duration_secs, 5);
         assert!(c.overlay_show_thumbnail);
         let old: Config = serde_json::from_str(r#"{"hotkey":"Alt+S"}"#).unwrap();
         assert!(old.overlay_enabled);
         assert_eq!(old.overlay_position, OverlayPosition::TopRight);
-        assert_eq!(old.overlay_duration_secs, 3);
+        assert_eq!(old.overlay_duration_secs, 5);
+        // A stored duration is the user's choice: the new default must
+        // not rewrite existing configs.
+        let stored: Config =
+            serde_json::from_str(r#"{"hotkey":"Alt+S","overlay_duration_secs":3}"#).unwrap();
+        assert_eq!(stored.overlay_duration_secs, 3);
         let legacy: Config =
             serde_json::from_str(r#"{"hotkey":"Alt+S","clip_sound":"tone11"}"#).unwrap();
         assert_eq!(legacy.clip_sound, ClipSound::Bell);

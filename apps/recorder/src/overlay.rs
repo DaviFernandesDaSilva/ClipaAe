@@ -381,7 +381,8 @@ unsafe fn tick(hwnd: HWND, state: &mut OverlayState) {
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         match state.phase {
             Phase::FadeIn => {
-                state.alpha = state.alpha.saturating_add(34);
+                // +17 per 16 ms tick: full fade-in in ~240 ms.
+                state.alpha = state.alpha.saturating_add(17);
                 if state.alpha >= 255 {
                     state.alpha = 255;
                     state.phase = Phase::Hold;
@@ -395,7 +396,9 @@ unsafe fn tick(hwnd: HWND, state: &mut OverlayState) {
                 }
             }
             Phase::FadeOut => {
-                state.alpha = state.alpha.saturating_sub(17);
+                // −6 per 16 ms tick: full fade-out in ~680 ms, so the
+                // notice lingers gently instead of snapping away.
+                state.alpha = state.alpha.saturating_sub(6);
                 if state.alpha == 0 {
                     state.phase = Phase::Hidden;
                     let _ = KillTimer(Some(hwnd), TIMER_ID);
