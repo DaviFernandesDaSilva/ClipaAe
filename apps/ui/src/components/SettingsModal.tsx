@@ -24,6 +24,7 @@ import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioD
 import { assumedWidth, estimateClipBytes, formatMB, formatMbps, formatSecs, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
 import { prettyGameName } from '../prettyGameName';
+import { iconForGameLabel } from '../gameIcons';
 
 const FEEDBACK_WHATSAPP = '5588992597379';
 import type {
@@ -1545,7 +1546,7 @@ export function SettingsModal({
                         )}
                         <div className="games-chips games-chips-scroll">
                           {visibleGames.map((g) => {
-                            const icon = draft.game_icons?.[g.toLowerCase()];
+                            const icon = iconForGameLabel(draft.game_icons, g);
                             return (
                             <span key={g} className="game-chip" title={g}>
                               {icon && <img className="game-chip-icon" src={icon} alt="" width={16} height={16} />}

@@ -84,7 +84,7 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -123,6 +123,9 @@ export async function mockDesktop(
             error: null,
             perf: options.perf ?? null,
             undetected_game: options.undetectedGame ?? null,
+            ...(options.screenTarget
+              ? { screen_recording: { state: 'Recording' as const, target: options.screenTarget, last_file: null, error: null, audio_warnings: [] } }
+              : {}),
           };
       let permissions: Record<string, unknown> = {
         running: true, bundle_id: 'com.encore.recorder', app_name: 'Encore Recorder', screen: 'granted',
@@ -384,7 +387,7 @@ export async function mockDesktop(
         },
       };
     },
-    { initialClips: clips, initialConfig: { ...config, ...options.config }, options },
+    { initialClips: options.clips ?? clips, initialConfig: { ...config, ...options.config }, options },
   );
   await page.goto('/');
   return errors;

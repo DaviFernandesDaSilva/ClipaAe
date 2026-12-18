@@ -57,3 +57,13 @@ export function prettyGameName(exe: string): string {
 export function knownGameName(exe: string): string | undefined {
   return PRETTY_NAMES[exe.toLowerCase()];
 }
+
+const EXES_BY_PRETTY: Record<string, string[]> = {};
+for (const [exe, name] of Object.entries(PRETTY_NAMES)) {
+  (EXES_BY_PRETTY[name.toLowerCase()] ??= []).push(exe);
+}
+
+/** Executables whose display name is `name` (inverse of the map above). */
+export function exesForPrettyName(name: string): string[] {
+  return EXES_BY_PRETTY[name.trim().toLowerCase()] ?? [];
+}

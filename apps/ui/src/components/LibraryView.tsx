@@ -27,6 +27,7 @@ import {
 } from '../api';
 import type { ClipRecord, SortOrder } from '../types';
 import { prettyGameName } from '../prettyGameName';
+import { iconForGameLabel } from '../gameIcons';
 import { useT } from '../i18n';
 
 /** Sidebar labels come from clip records: pretty names, or a raw exe
@@ -300,11 +301,9 @@ export function LibraryView({
             allGames.map((game) => {
               const label = displayGameName(game);
               // Icons are cached by exe; sidebar labels are display
-              // names, so match through the pretty name and the raw
-              // exe base (older clips stored lowercase fallbacks).
-              const icon = gameIcons && Object.entries(gameIcons).find(([exe]) =>
-                prettyGameName(exe).toLowerCase() === label.toLowerCase()
-                || exe.replace(/\.exe$/i, '').toLowerCase() === game.toLowerCase())?.[1];
+              // names, so match through the normalised exe key and
+              // the pretty name (see gameIcons.ts).
+              const icon = iconForGameLabel(gameIcons, game);
               return (
               <button
                 key={game}

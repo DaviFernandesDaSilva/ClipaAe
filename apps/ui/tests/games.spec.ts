@@ -1,14 +1,14 @@
 import { test, expect, type Page } from '@playwright/test';
-import { mockDesktop } from './fixtures';
+import { clips as fixtureClips, mockDesktop } from './fixtures';
 
 const calls = (page: Page, command: string) => page.evaluate(
   (name) => window.__uiCalls.filter((call) => call.command === name), command,
 );
 
 test('adds a running game by its window title, prevents duplicates and only scans on request', async ({ page }, testInfo) => {
-  // Rocket League icon pre-cached so the icon backfill does not scan
+  // Library icons pre-cached so the icon backfill does not scan
   // on load; this test measures the picker's own scan discipline.
-  const errors = await mockDesktop(page, { config: { game_icons: { 'rocketleague.exe': GAME_ICON } } });
+  const errors = await mockDesktop(page, { config: { game_icons: { 'rocketleague.exe': GAME_ICON, 'assettocorsa.exe': GAME_ICON } } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   expect(await calls(page, 'list_capture_applications')).toHaveLength(0);
@@ -33,7 +33,7 @@ test('adds a running game by its window title, prevents duplicates and only scan
 });
 
 test('browses for a game that is not running, handles cancellation and adds only the selected filename', async ({ page }) => {
-  await mockDesktop(page, { pickedGame: null, config: { game_icons: { 'rocketleague.exe': GAME_ICON } } });
+  await mockDesktop(page, { pickedGame: null, config: { game_icons: { 'rocketleague.exe': GAME_ICON, 'assettocorsa.exe': GAME_ICON } } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await page.getByRole('button', { name: 'Browse game .exe', exact: true }).click();
@@ -213,4 +213,93 @@ test('a running game without a cached icon backfills it from the picker scan', a
   expect((await calls(page, 'save_config')).at(-1)!.args.cfg.game_icons).toEqual({ 'rocketleague.exe': GAME_ICON });
   const rocketLeague = page.locator('.sidebar-games .game-nav', { hasText: 'Rocket League' });
   await expect(rocketLeague.locator('img.sidebar-game-icon')).toHaveAttribute('src', GAME_ICON);
+});
+
+// Brawlhalla clips recorded outside the games list: the library knows
+// the game, the config games list does not (the reported bug).
+const brawlhallaClips = fixtureClips.slice(0, 2).map((clip) => ({ ...clip, game: 'Brawlhalla' }));
+
+test('a library game outside the games list backfills its icon and keeps it after reopening', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    clips: brawlhallaClips,
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  // The library load resolves the running app and persists the icon.
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  const saved = (await calls(page, 'save_config')).at(-1)!.args.cfg;
+  expect(saved.games).not.toContain('Brawlhalla.exe');
+  expect(saved.game_icons).toEqual({ 'brawlhalla.exe': GAME_ICON });
+  const brawlhalla = page.locator('.sidebar-games .game-nav', { hasText: 'Brawlhalla' });
+  await expect(brawlhalla.locator('img.sidebar-game-icon')).toHaveAttribute('src', GAME_ICON);
+  // Reopen with the persisted config: the icon comes from the cache,
+  // so no scan runs and the gamepad never shows.
+  await mockDesktop(page, {
+    idle: true,
+    clips: brawlhallaClips,
+    config: { game_icons: saved.game_icons },
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  await expect(brawlhalla.locator('img.sidebar-game-icon')).toHaveAttribute('src', GAME_ICON);
+  expect(await calls(page, 'list_capture_applications')).toHaveLength(0);
+  expect(errors).toEqual([]);
+});
+
+test('a library game with no running app keeps the gamepad without errors', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    clips: brawlhallaClips,
+    captureApplications: [
+      { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1200, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  const brawlhalla = page.locator('.sidebar-games .game-nav', { hasText: 'Brawlhalla' });
+  await expect(brawlhalla).toBeVisible();
+  // The backfill scanned once, found no Brawlhalla window, and saved
+  // nothing; the generic icon stays and nothing errors.
+  await expect.poll(async () => (await calls(page, 'list_capture_applications')).length).toBe(1);
+  await expect(brawlhalla.locator('img')).toHaveCount(0);
+  await expect(brawlhalla.locator('svg')).toHaveCount(1);
+  for (const call of await calls(page, 'save_config')) {
+    expect(call.args.cfg.game_icons?.['brawlhalla.exe']).toBeUndefined();
+  }
+  expect(errors).toEqual([]);
+});
+
+test('the screen-recording target backfills its icon before any clip exists', async ({ page }) => {
+  await mockDesktop(page, {
+    screenTarget: 'Brawlhalla',
+    config: { game_icons: { 'rocketleague.exe': GAME_ICON, 'assettocorsa.exe': GAME_ICON } },
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: GAME_ICON },
+    ],
+  });
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.game_icons)
+    .toEqual({ 'rocketleague.exe': GAME_ICON, 'assettocorsa.exe': GAME_ICON, 'brawlhalla.exe': GAME_ICON });
+});
+
+test('icon backfill retries on the 30s cooldown instead of scanning in a loop', async ({ page }) => {
+  await page.clock.install();
+  await mockDesktop(page, {
+    idle: true,
+    clips: brawlhallaClips,
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: null },
+    ],
+  });
+  await page.clock.fastForward(2_000);
+  await expect.poll(async () => (await calls(page, 'list_capture_applications')).length).toBe(1);
+  // Status polls keep landing, but the cooldown holds the scan back.
+  await page.clock.fastForward(20_000);
+  expect(await calls(page, 'list_capture_applications')).toHaveLength(1);
+  // Once the cooldown expires, the tick retries exactly once more.
+  await page.clock.fastForward(15_000);
+  await expect.poll(async () => (await calls(page, 'list_capture_applications')).length).toBe(2);
+  await page.clock.fastForward(10_000);
+  expect(await calls(page, 'list_capture_applications')).toHaveLength(2);
 });

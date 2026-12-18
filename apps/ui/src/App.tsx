@@ -29,6 +29,7 @@ import { OnboardingModal } from './components/OnboardingModal';
 import { WhatsNewModal } from './components/WhatsNewModal';
 import { whatsNewDecision, type ChangelogEntry } from './changelogs';
 import { prettyGameName } from './prettyGameName';
+import { iconForGameLabel, matchCaptureApp, normalizeGameKey, type GameIconCandidate } from './gameIcons';
 import { version as APP_VERSION } from '../package.json';
 import { BellRing, Gamepad2, X } from 'lucide-react';
 import { GamePicker } from './components/GamePicker';
@@ -482,30 +483,90 @@ export function App() {
     }
   };
 
-  // Icon backfill: a game added through the recorder prompt, the tray
-  // or the banner never passed through the picker, so it has no cached
-  // icon. The first time it runs, borrow the picker's extraction (the
-  // same capture-applications scan) and cache the result. One attempt
-  // per exe per session; failures just keep the generic icon.
-  const iconBackfillRef = useRef<Set<string>>(new Set());
+  // Icon backfill: the cache only fills when a game is added through
+  // the picker, so games that reach the library any other way — the
+  // recorder prompt, the tray, a screen recording of an unlisted
+  // game — sit in the sidebar with the generic gamepad. Resolve
+  // those from the picker's capture-applications scan: the buffered
+  // target, the undetected game, the screen-recording target, and
+  // every game the library sidebar shows. Attempts retry on a 30 s
+  // per-game cooldown, re-triggered by target/library changes, the
+  // picker opening, and the cooldown tick itself, so a game opened
+  // later still gets its icon without scanning in a loop. Once
+  // cached, the icon lives in the config and survives the game (and
+  // the app) closing.
+  const iconAttemptRef = useRef<Map<string, number>>(new Map());
+  const iconScanInFlightRef = useRef(false);
+  const [iconCooldownTick, setIconCooldownTick] = useState(0);
   useEffect(() => {
-    const target = status?.target;
-    if (!target || !config) return;
-    const key = target.toLowerCase();
-    if (config.game_icons?.[key] || iconBackfillRef.current.has(key)) return;
-    iconBackfillRef.current.add(key);
-    listCaptureApplications()
-      .then(async (apps) => {
-        const match = apps.find((app) => app.exe.toLowerCase() === key);
-        const fresh = configRef.current;
-        if (!match?.icon || !fresh || fresh.game_icons?.[key]) return;
-        const next = { ...fresh, game_icons: { ...(fresh.game_icons ?? {}), [key]: match.icon } };
+    const timer = window.setInterval(() => setIconCooldownTick((tick) => tick + 1), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const iconCandidates = useMemo<GameIconCandidate[]>(() => {
+    const byKey = new Map<string, GameIconCandidate>();
+    const add = (label: string | null | undefined, exe?: string) => {
+      if (!label) return;
+      const key = normalizeGameKey(exe ?? label);
+      const existing = byKey.get(key);
+      if (existing) {
+        if (exe && !existing.exe) existing.exe = exe;
+        return;
+      }
+      byKey.set(key, { key, label, exe });
+    };
+    if (status?.target) add(prettyGameName(status.target), status.target);
+    if (status?.undetected_game) add(prettyGameName(status.undetected_game), status.undetected_game);
+    add(status?.screen_recording?.target);
+    for (const game of allGames) add(game, /\.exe$/i.test(game) ? game : undefined);
+    return [...byKey.values()];
+  }, [status?.target, status?.undetected_game, status?.screen_recording?.target, allGames]);
+
+  useEffect(() => {
+    const cfg = configRef.current;
+    if (!cfg || !platform.recording || iconScanInFlightRef.current) return;
+    const now = Date.now();
+    const due = iconCandidates.filter((candidate) => {
+      if (iconForGameLabel(cfg.game_icons, candidate.exe ?? candidate.label)) return false;
+      return now - (iconAttemptRef.current.get(candidate.key) ?? 0) >= 30_000;
+    });
+    if (due.length === 0) return;
+    for (const candidate of due) iconAttemptRef.current.set(candidate.key, now);
+    iconScanInFlightRef.current = true;
+    void (async () => {
+      try {
+        const apps = await listCaptureApplications();
+        const found = new Map<string, string>();
+        for (const candidate of due) {
+          const app = matchCaptureApp(apps, candidate);
+          if (!app) continue;
+          if (app.icon) found.set(app.exe.toLowerCase(), app.icon);
+          else console.warn(`ClipaAe: no icon could be extracted for ${app.exe} (${candidate.label})`);
+        }
+        if (found.size === 0) return;
+        // Merge over the freshest config so a concurrent settings or
+        // recorder save is never overwritten by this backfill.
+        const fresh = await getConfig();
+        const merged = { ...(fresh.game_icons ?? {}) };
+        let changed = false;
+        for (const [exe, icon] of found) {
+          if (merged[exe] !== icon) {
+            merged[exe] = icon;
+            changed = true;
+          }
+        }
+        if (!changed) return;
+        const next = { ...fresh, game_icons: merged };
         await saveConfig(next);
         configRef.current = next;
         setConfig(next);
-      })
-      .catch(() => {});
-  }, [status?.target, config?.game_icons]);
+      } catch (e) {
+        console.warn('ClipaAe: game icon backfill failed', e);
+      } finally {
+        iconScanInFlightRef.current = false;
+      }
+    })();
+  }, [iconCandidates, config?.game_icons, gamePickerOpen, settingsOpen, iconCooldownTick, platform.recording]);
 
   // New-clip badges: a clip stays "new" until the user interacts with
   // it, 20 minutes pass with the library open, or the app closes
