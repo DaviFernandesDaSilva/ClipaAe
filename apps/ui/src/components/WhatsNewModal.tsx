@@ -1,4 +1,4 @@
-import { AudioLines, BellRing, ExternalLink, Gamepad2, Keyboard, Sparkles, X, Zap, type LucideIcon } from 'lucide-react';
+import { AudioLines, BellRing, ExternalLink, Gamepad2, Keyboard, Save, ShieldCheck, Sparkles, X, Zap, type LucideIcon } from 'lucide-react';
 import type { ChangelogEntry } from '../changelogs';
 import { openExternalUrl } from '../api';
 import { useLanguage, useT } from '../i18n';
@@ -11,6 +11,8 @@ const ICONS: Record<string, LucideIcon> = {
   AudioLines,
   Keyboard,
   Sparkles,
+  Save,
+  ShieldCheck,
 };
 
 interface WhatsNewModalProps {

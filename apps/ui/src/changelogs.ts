@@ -16,6 +16,25 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.1.6': {
+    items: [
+      {
+        icon: 'Save',
+        pt: 'O clip não se perde mais: se o Windows negar a escrita, o ClipaAe guarda o clip e explica o porquê',
+        en: 'Clips no longer get lost: if Windows denies the write, ClipaAe keeps the clip and explains why',
+      },
+      {
+        icon: 'ShieldCheck',
+        pt: 'Jogo rodando como administrador agora é detectado, com botão pra reiniciar o ClipaAe como administrador',
+        en: 'Games running as administrator are now detected, with a button to restart ClipaAe as administrator',
+      },
+      {
+        icon: 'Sparkles',
+        pt: 'Nova opção nas configurações: abrir sempre como administrador, pra quem joga com anti-cheat elevado',
+        en: 'New settings option: always open as administrator, for games with elevated anti-cheat',
+      },
+    ],
+  },
   '0.1.5': {
     items: [
       {
