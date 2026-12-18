@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use encore_common::ipc::{RecorderState, RecorderStatus};
 use encore_common::{pretty_game_name, CaptureMode, Config};
@@ -20,7 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::encoder::Err;
-use crate::notify::SaveNotifier;
+use crate::notify::{SaveNotifier, SaveOutcome};
 use crate::procs;
 use crate::prompt::{self, GameAction, PromptRequest};
 use crate::recorder::{self, CaptureControl, CaptureTarget};
@@ -53,8 +53,9 @@ pub fn is_game(exe: &str, games: &[String]) -> bool {
     games.iter().any(|g| g.eq_ignore_ascii_case(exe))
 }
 
-/// Executables the undetected-game prompt never offers: browsers (a
-/// fullscreen video is not a game), Windows shells and ClipaAe itself.
+/// Executables never treated as games by the undetected-game prompt or
+/// the clip-press auto-add: browsers (a fullscreen video is not a game),
+/// Windows shells and ClipaAe itself.
 const PROMPT_DENYLIST: [&str; 21] = [
     "brave.exe",
     "chrome.exe",
@@ -78,6 +79,82 @@ const PROMPT_DENYLIST: [&str; 21] = [
     "clipaae-recorder.exe",
     "encore-ui.exe",
 ];
+
+/// Whether an executable is on the prompt/auto-add denylist.
+pub(crate) fn is_denylisted(exe: &str) -> bool {
+    PROMPT_DENYLIST.iter().any(|d| d.eq_ignore_ascii_case(exe))
+}
+
+/// Minimum share of its monitor the foreground window must cover to
+/// count as a fullscreen game.
+const FULLSCREEN_COVERAGE: f64 = 0.90;
+
+/// What a clip press with no capture session should do about the
+/// foreground app.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum NoSessionClipDecision {
+    /// A plausible unlisted game is in focus: add it and start recording.
+    AutoAdd(String),
+    /// Nothing plausible to add: report the plain no-game failure.
+    NoGame,
+}
+
+/// Pure decision behind both the undetected-game prompt and the
+/// clip-press auto-add, so the two surfaces can never disagree about
+/// what counts as a game. `ignored` is absolute: an ignored executable
+/// is never auto-added, however game-like it looks.
+pub(crate) fn decide_no_session_clip(
+    exe: Option<&str>,
+    coverage: Option<f64>,
+    denylisted: bool,
+    ignored: bool,
+    listed: bool,
+) -> NoSessionClipDecision {
+    let Some(exe) = exe else {
+        return NoSessionClipDecision::NoGame;
+    };
+    if denylisted || ignored || listed {
+        return NoSessionClipDecision::NoGame;
+    }
+    match coverage {
+        Some(coverage) if coverage >= FULLSCREEN_COVERAGE => {
+            NoSessionClipDecision::AutoAdd(exe.to_string())
+        }
+        _ => NoSessionClipDecision::NoGame,
+    }
+}
+
+/// Minimum gap between two "recording started" notices. Focus-driven
+/// target switches inside the window stay silent (only the header
+/// updates); a session starting after it announces again.
+const RECORDING_STARTED_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// Pure decision: announce that recording started? Only when a game
+/// target was actually acquired or changed (a config reload or watchdog
+/// restart of the same target is not news), only for game sessions
+/// (screen capture has no game to name), and only outside the cooldown
+/// since the last recording notice.
+fn should_announce_recording_started(
+    target_changed: bool,
+    is_game_session: bool,
+    since_last_notice: Option<Duration>,
+) -> bool {
+    if !target_changed || !is_game_session {
+        return false;
+    }
+    match since_last_notice {
+        Some(elapsed) => elapsed >= RECORDING_STARTED_COOLDOWN,
+        None => true,
+    }
+}
+
+/// Stamp the shared recording-notice gate. The supervisor stamps it when
+/// it announces a session start; the clip-press auto-add stamps it too,
+/// so the session the auto-add starts does not announce itself a second
+/// time right after the "game added" notice.
+pub(crate) fn mark_recording_notice_shown(gate: &Mutex<Option<Instant>>) {
+    *gate.lock().unwrap() = Some(Instant::now());
+}
 
 /// Polls of sustained fullscreen focus before the prompt appears (~6 s).
 const PROMPT_STREAK_POLLS: u32 = 3;
@@ -163,10 +240,19 @@ impl UndetectedWatch {
     }
 }
 
-/// The foreground app when it looks like an unlisted fullscreen game:
-/// visible, not minimized, covering at least 90% of its monitor, and not
-/// a known game, an ignored executable, or a denylisted shell/browser.
-fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
+/// Raw facts about the foreground window, before any policy is applied:
+/// which executable owns it and how much of its monitor it covers.
+struct ForegroundFacts {
+    exe: String,
+    pid: u32,
+    coverage: f64,
+}
+
+/// The foreground window's executable and monitor coverage, when the
+/// window is visible, not minimized, belongs to another process, and
+/// has a plausible executable name. Policy (denylist, ignored, listed,
+/// coverage threshold) lives in [`decide_no_session_clip`].
+fn foreground_facts() -> Option<ForegroundFacts> {
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_invalid() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
@@ -179,11 +265,7 @@ fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
         }
         let processes = procs::snapshot();
         let exe = processes.get(&pid)?;
-        if !encore_common::processes::valid_executable(exe)
-            || is_game(exe, &cfg.games)
-            || cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(exe))
-            || PROMPT_DENYLIST.iter().any(|d| d.eq_ignore_ascii_case(exe))
-        {
+        if !encore_common::processes::valid_executable(exe) {
             return None;
         }
         let mut rect = RECT::default();
@@ -199,10 +281,51 @@ fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
         let win_area = (rect.right - rect.left).max(0) as f64 * (rect.bottom - rect.top).max(0) as f64;
         let mon = info.rcMonitor;
         let mon_area = (mon.right - mon.left).max(0) as f64 * (mon.bottom - mon.top).max(0) as f64;
-        if mon_area <= 0.0 || win_area / mon_area < 0.90 {
+        if mon_area <= 0.0 {
             return None;
         }
-        Some((exe.clone(), pid))
+        Some(ForegroundFacts {
+            exe: exe.clone(),
+            pid,
+            coverage: win_area / mon_area,
+        })
+    }
+}
+
+/// Decide what the foreground facts mean under the current config.
+fn foreground_decision(cfg: &Config, facts: &ForegroundFacts) -> NoSessionClipDecision {
+    decide_no_session_clip(
+        Some(&facts.exe),
+        Some(facts.coverage),
+        is_denylisted(&facts.exe),
+        cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(&facts.exe)),
+        is_game(&facts.exe, &cfg.games),
+    )
+}
+
+/// The foreground app when it looks like an unlisted fullscreen game:
+/// visible, not minimized, covering at least 90% of its monitor, and not
+/// a known game, an ignored executable, or a denylisted shell/browser.
+fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
+    let facts = foreground_facts()?;
+    match foreground_decision(cfg, &facts) {
+        NoSessionClipDecision::AutoAdd(exe) => Some((exe, facts.pid)),
+        NoSessionClipDecision::NoGame => None,
+    }
+}
+
+/// The executable a clip press with no session should auto-add, when a
+/// plausible unlisted game is in focus. Screen-capture mode never
+/// auto-adds: there is no games list to add to, and a missing session
+/// there is a capture failure, not an unlisted game.
+pub(crate) fn auto_add_candidate(cfg: &Config) -> Option<String> {
+    if cfg.mode != CaptureMode::GameDetection {
+        return None;
+    }
+    let facts = foreground_facts()?;
+    match foreground_decision(cfg, &facts) {
+        NoSessionClipDecision::AutoAdd(exe) => Some(exe),
+        NoSessionClipDecision::NoGame => None,
     }
 }
 
@@ -403,6 +526,7 @@ pub fn supervise(
     on_status_change: Arc<dyn Fn() + Send + Sync>,
     notifier: SaveNotifier,
     game_actions: mpsc::Receiver<GameAction>,
+    recording_notice_gate: Arc<Mutex<Option<Instant>>>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
@@ -486,6 +610,10 @@ pub fn supervise(
                 last_perf_key = Some(perf_key);
             }
             if !same {
+                // Identity of the session being replaced, so a restart of
+                // the same target (config reload, watchdog) can be told
+                // apart from acquiring a new one.
+                let previous_key = current.as_ref().map(|(c, game, _)| (*c, *game));
                 if let Some((_, _, ctl)) = current.take() {
                     let _ = ctl.stop();
                     status.lock().unwrap().audio_warnings = Default::default();
@@ -505,7 +633,37 @@ pub fn supervise(
                     }
                     on_status_change();
                     match start_session(perf.clone(), selected, &cfg_snap, save.clone(), status.clone(), notifier.clone()) {
-                        Ok(ctl) => current = Some((t, selected.game_window, ctl)),
+                        Ok(ctl) => {
+                            current = Some((t, selected.game_window, ctl));
+                            {
+                                static FIRST_SESSION: std::sync::atomic::AtomicBool =
+                                    std::sync::atomic::AtomicBool::new(true);
+                                if FIRST_SESSION.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                                    eprintln!(
+                                        "ClipaAe boot: first capture session started ({})",
+                                        selected.name
+                                    );
+                                }
+                            }
+                            // Announce the Idle→Recording transition (or a
+                            // focus-driven target switch) through the save
+                            // outcome channel, so it gets the same balloon,
+                            // sound, overlay, and user gates as a saved
+                            // clip. A suppressed notice does not refresh
+                            // the cooldown: it is measured from the last
+                            // notice actually shown.
+                            let target_changed = previous_key != Some((t, selected.game_window));
+                            let since_last_notice =
+                                recording_notice_gate.lock().unwrap().map(|shown| shown.elapsed());
+                            if should_announce_recording_started(
+                                target_changed,
+                                selected.game_window.is_some(),
+                                since_last_notice,
+                            ) {
+                                mark_recording_notice_shown(&recording_notice_gate);
+                                notifier(SaveOutcome::RecordingStarted(pretty_game_name(&selected.name)));
+                            }
+                        }
                         Err(e) => {
                             eprintln!("could not start capture: {e}");
                             {
@@ -550,6 +708,111 @@ pub fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_session_clip_on_the_desktop_reports_no_game() {
+        // No foreground app at all.
+        assert_eq!(
+            decide_no_session_clip(None, None, false, false, false),
+            NoSessionClipDecision::NoGame
+        );
+        // The shell itself, fullscreen and denylisted.
+        assert_eq!(
+            decide_no_session_clip(Some("explorer.exe"), Some(1.0), is_denylisted("explorer.exe"), false, false),
+            NoSessionClipDecision::NoGame
+        );
+    }
+
+    #[test]
+    fn no_session_clip_in_a_fullscreen_browser_reports_no_game() {
+        assert_eq!(
+            decide_no_session_clip(Some("chrome.exe"), Some(1.0), is_denylisted("chrome.exe"), false, false),
+            NoSessionClipDecision::NoGame
+        );
+        // ClipaAe's own windows are denylisted too.
+        assert_eq!(
+            decide_no_session_clip(Some("clipaae-ui.exe"), Some(0.99), is_denylisted("clipaae-ui.exe"), false, false),
+            NoSessionClipDecision::NoGame
+        );
+    }
+
+    #[test]
+    fn no_session_clip_never_auto_adds_an_ignored_game() {
+        // Ignored is absolute, even for a fullscreen, unlisted game.
+        assert_eq!(
+            decide_no_session_clip(Some("Silksong.exe"), Some(1.0), false, true, false),
+            NoSessionClipDecision::NoGame
+        );
+    }
+
+    #[test]
+    fn no_session_clip_auto_adds_a_plausible_unlisted_game() {
+        assert_eq!(
+            decide_no_session_clip(Some("Silksong.exe"), Some(0.95), false, false, false),
+            NoSessionClipDecision::AutoAdd("Silksong.exe".into())
+        );
+        // The 90% boundary itself counts as fullscreen.
+        assert_eq!(
+            decide_no_session_clip(Some("Silksong.exe"), Some(FULLSCREEN_COVERAGE), false, false, false),
+            NoSessionClipDecision::AutoAdd("Silksong.exe".into())
+        );
+    }
+
+    #[test]
+    fn no_session_clip_with_a_listed_game_reports_no_game() {
+        // Listed but sessionless (minimized, or the session failed):
+        // adding it again would change nothing.
+        assert_eq!(
+            decide_no_session_clip(Some("VALORANT-Win64-Shipping.exe"), Some(1.0), false, false, true),
+            NoSessionClipDecision::NoGame
+        );
+    }
+
+    #[test]
+    fn no_session_clip_in_a_windowed_app_reports_no_game() {
+        assert_eq!(
+            decide_no_session_clip(Some("Silksong.exe"), Some(0.5), false, false, false),
+            NoSessionClipDecision::NoGame
+        );
+        assert_eq!(
+            decide_no_session_clip(Some("Silksong.exe"), None, false, false, false),
+            NoSessionClipDecision::NoGame
+        );
+    }
+
+    #[test]
+    fn denylist_matches_case_insensitively() {
+        assert!(is_denylisted("CHROME.EXE"));
+        assert!(is_denylisted("SearchHost.exe"));
+        assert!(!is_denylisted("Silksong.exe"));
+    }
+
+    #[test]
+    fn recording_started_announces_the_first_game_session() {
+        assert!(should_announce_recording_started(true, true, None));
+    }
+
+    #[test]
+    fn recording_started_stays_quiet_on_a_same_target_restart() {
+        // Config reload / watchdog restart of the session already running.
+        assert!(!should_announce_recording_started(false, true, None));
+        assert!(!should_announce_recording_started(false, true, Some(Duration::from_secs(3600))));
+    }
+
+    #[test]
+    fn recording_started_stays_quiet_for_screen_capture() {
+        assert!(!should_announce_recording_started(true, false, None));
+    }
+
+    #[test]
+    fn recording_started_respects_the_cooldown() {
+        // Focus switch inside the cooldown: silent.
+        assert!(!should_announce_recording_started(true, true, Some(Duration::from_secs(30))));
+        assert!(!should_announce_recording_started(true, true, Some(Duration::from_secs(59))));
+        // A session starting at or after the cooldown: announced again.
+        assert!(should_announce_recording_started(true, true, Some(RECORDING_STARTED_COOLDOWN)));
+        assert!(should_announce_recording_started(true, true, Some(Duration::from_secs(61))));
+    }
 
     #[test]
     fn undetected_watch_prompts_after_sustained_focus() {

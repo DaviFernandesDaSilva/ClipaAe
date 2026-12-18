@@ -23,6 +23,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 
 pub const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
 pub const RETRY_TIMER: usize = 1;
+pub const BALLOON_RETRY_TIMER: usize = 2;
 pub const CMD_STATUS: usize = 1001;
 pub const CMD_SAVE_CLIP: usize = 1002;
 pub const CMD_OPEN_UI: usize = 1003;
@@ -72,6 +73,8 @@ pub struct TrayIcon {
     badge: TrayBadge,
     visible: bool,
     added: bool,
+    tooltip: String,
+    pending_balloon: Option<(String, String)>,
     #[cfg(test)]
     notify_override: Option<fn(NOTIFY_ICON_MESSAGE, &NOTIFYICONDATAW) -> bool>,
 }
@@ -84,6 +87,8 @@ impl TrayIcon {
             badge,
             visible,
             added: false,
+            tooltip: tooltip.to_string(),
+            pending_balloon: None,
             #[cfg(test)]
             notify_override: None,
         };
@@ -114,6 +119,7 @@ impl TrayIcon {
     }
 
     fn add_icon(&mut self, tooltip: &str, badge: TrayBadge) {
+        self.tooltip = tooltip.to_string();
         if self.added || !self.visible {
             return;
         }
@@ -155,11 +161,17 @@ impl TrayIcon {
                 self.notify(NIM_DELETE, &nid);
             }
             self.added = false;
+            self.pending_balloon = None;
+            unsafe { let _ = KillTimer(Some(self.hwnd), BALLOON_RETRY_TIMER); }
             if let Some(ic) = self.icon.take() {
                 unsafe { let _ = DestroyIcon(ic); }
             }
             self.update_retry_timer();
         }
+    }
+
+    pub fn is_visible(&self) -> bool {
+        self.visible
     }
 
     pub fn retry(&mut self, tooltip: &str, badge: TrayBadge) {
@@ -175,6 +187,7 @@ impl TrayIcon {
     }
 
     pub fn set_state(&mut self, tooltip: &str, badge: TrayBadge) {
+        self.tooltip = tooltip.to_string();
         if !self.visible {
             return;
         }
@@ -212,13 +225,7 @@ impl TrayIcon {
         }
     }
 
-    /// Announce a finished save through the tray icon. Windows renders the
-    /// balloon as a toast and keeps it in the notification center; quiet-time
-    /// rules still apply. A hidden or unregistered icon announces nothing.
-    pub fn show_notification(&mut self, title: &str, body: &str) {
-        if !self.visible || !self.added {
-            return;
-        }
+    fn send_balloon(&mut self, title: &str, body: &str) -> bool {
         let nid = NOTIFYICONDATAW {
             cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: self.hwnd,
@@ -229,9 +236,58 @@ impl TrayIcon {
             dwInfoFlags: NIIF_INFO | NIIF_RESPECT_QUIET_TIME,
             ..Default::default()
         };
-        if !self.notify(NIM_MODIFY, &nid) {
-            self.added = false;
-            self.update_retry_timer();
+        if self.notify(NIM_MODIFY, &nid) {
+            return true;
+        }
+        self.added = false;
+        self.update_retry_timer();
+        false
+    }
+
+    /// Announce a finished save through the tray icon. Windows renders the
+    /// balloon as a toast and keeps it in the notification center; quiet-time
+    /// rules still apply. Returns false when the balloon was not shown now:
+    /// a hidden tray announces nothing by design, while a visible tray
+    /// whose icon is not registered yet (or whose balloon the shell just
+    /// rejected) gets one retry ~300 ms later instead of dropping the
+    /// notice silently — the old behaviour lost the first balloon after
+    /// launch whenever the icon had not settled yet.
+    pub fn show_notification(&mut self, title: &str, body: &str) -> bool {
+        if !self.visible {
+            return false;
+        }
+        if !self.added {
+            let tip = self.tooltip.clone();
+            self.add_icon(&tip, self.badge);
+        }
+        if self.added && self.send_balloon(title, body) {
+            self.pending_balloon = None;
+            return true;
+        }
+        eprintln!(
+            "ClipaAe tray: balloon not shown (icon registered: {}); retrying once in 300 ms",
+            self.added
+        );
+        self.pending_balloon = Some((title.to_string(), body.to_string()));
+        unsafe { SetTimer(Some(self.hwnd), BALLOON_RETRY_TIMER, 300, None); }
+        false
+    }
+
+    /// Fire the single balloon retry scheduled by `show_notification`.
+    pub fn retry_notification(&mut self) {
+        unsafe { let _ = KillTimer(Some(self.hwnd), BALLOON_RETRY_TIMER); }
+        let Some((title, body)) = self.pending_balloon.take() else { return };
+        if !self.visible {
+            return;
+        }
+        if !self.added {
+            let tip = self.tooltip.clone();
+            self.add_icon(&tip, self.badge);
+        }
+        if !(self.added && self.send_balloon(&title, &body)) {
+            eprintln!(
+                "ClipaAe tray: balloon retry failed; tray notice dropped (sound/overlay unaffected)"
+            );
         }
     }
 
@@ -300,7 +356,10 @@ impl TrayIcon {
 
 impl Drop for TrayIcon {
     fn drop(&mut self) {
-        unsafe { let _ = KillTimer(Some(self.hwnd), RETRY_TIMER); }
+        unsafe {
+            let _ = KillTimer(Some(self.hwnd), RETRY_TIMER);
+            let _ = KillTimer(Some(self.hwnd), BALLOON_RETRY_TIMER);
+        }
         if self.added {
             let nid = NOTIFYICONDATAW {
                 cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,

@@ -2140,6 +2140,34 @@ kbd {
 }
 .game-picker-show-all { align-self: flex-start; }
 .game-picker-feedback:empty { display: none; }
+.audio-tracks { display: flex; flex-direction: column; }
+.audio-track { padding: 12px 0; border-top: 1px solid var(--line); }
+.audio-track:first-child { border-top: 0; padding-top: 2px; }
+.audio-track-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.audio-track-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--primary);
+}
+.audio-track-icon img { width: 28px; height: 28px; object-fit: contain; }
+.audio-track.off .audio-track-icon { background: transparent; color: var(--ink-engraved); }
+.audio-track-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.audio-track-info strong { font-size: 12.5px; }
+.audio-track-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-engraved); }
+.audio-track-state .mono { font-size: 10px; overflow-wrap: anywhere; }
+.audio-state-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--switch-off); flex-shrink: 0; }
+.audio-state-dot.running { background: var(--success); }
+.audio-track-body { margin-top: 10px; margin-left: 48px; }
+.audio-track-body .field-group { margin-top: 0; }
+.audio-advanced-link { align-self: flex-start; font-size: 11px; }
+.chat-picker { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.chat-picker input { min-width: 0; }
 .manual-game-entry { font-size: 11px; color: var(--ink-engraved); }
 .manual-game-entry summary { cursor: pointer; padding: 4px 0; }
 .manual-game-entry .field-row { margin-top: 10px; }

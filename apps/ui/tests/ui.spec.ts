@@ -271,7 +271,9 @@ test('audio routing keeps device choices and accepts a generic application name'
   const clipPanel = dialog.locator('#settings-panel-clipping');
   await expect(clipPanel.getByText('Game and chat use the same playback device.', { exact: false })).toBeVisible();
   await clipPanel.getByLabel('Game audio', { exact: true }).selectOption('Headphones');
-  await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await clipPanel.getByText('Enter executable name manually', { exact: true }).click();
   await expect(clipPanel.getByLabel('Chat application')).toBeVisible();
   await clipPanel.getByLabel('Chat application').fill('Some Chat App.exe');
   await expect(clipPanel.getByText('Some Chat App.exe is not running.', { exact: false })).toBeVisible();
@@ -282,9 +284,11 @@ test('audio routing keeps device choices and accepts a generic application name'
   await expect(dialog.getByRole('tab', { name: 'Clip', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(dialog.getByRole('tab', { name: 'Clip', exact: true })).toBeFocused();
   await clipPanel.getByLabel('Chat application').fill('TeamSpeak.exe');
-  await clipPanel.getByRole('radio', { name: 'Audio devices', exact: true }).check();
+  await clipPanel.getByRole('button', { name: 'Use devices instead of applications', exact: true }).click();
   await expect(clipPanel.getByLabel('Game audio', { exact: true })).toHaveValue('Headphones');
-  await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
+  await clipPanel.getByRole('button', { name: 'Change', exact: true }).click();
+  await clipPanel.getByText('Enter executable name manually', { exact: true }).click();
   await expect(clipPanel.getByLabel('Chat application')).toHaveValue('TeamSpeak.exe');
   await expect(dialog.getByText('✓ Saved', { exact: true })).toBeVisible();
   const saved = (await calls(page, 'save_config')).at(-1)!.args.cfg;

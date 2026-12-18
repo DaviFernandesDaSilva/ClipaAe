@@ -9,6 +9,8 @@ import {
   Gauge,
   Keyboard,
   LifeBuoy,
+  MessagesSquare,
+  Mic,
   Monitor,
   Moon,
   Palette,
@@ -18,7 +20,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, listCaptureApplications, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
 import { assumedWidth, estimateClipBytes, formatMB, formatMbps, formatSecs, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
 import { prettyGameName } from '../prettyGameName';
@@ -28,6 +30,7 @@ import type {
   ApplicationAudioOptions,
   AudioDeviceInfo,
   AudioMode,
+  CaptureApplication,
   CaptureMode,
   ClipSound,
   Config,
@@ -41,6 +44,8 @@ import type { ThemePreference } from '../theme';
 import type { Updater } from '../updater';
 import { UpdateSettings } from './Updates';
 import { GamePicker } from './GamePicker';
+import { ChatAppPicker } from './ChatAppPicker';
+import { chatDisplayName, isExecutableRunning, mergeChatCandidates } from '../chatApps';
 import { PermissionSettings } from './Permissions';
 import { SettingChoices } from './SettingChoices';
 import { useLanguage, useT } from '../i18n';
@@ -324,13 +329,51 @@ interface AudioRoutingSectionProps {
   inputs: AudioDeviceInfo[];
   applications: ApplicationAudioOptions | null;
   applicationsError: boolean;
+  captureApplications: CaptureApplication[];
+  captureLoading: boolean;
+  captureError: boolean;
+  gameIcons?: Record<string, string>;
   sameOutput: boolean;
   chatInvalid: boolean;
   audioWarnings?: (string | null)[];
   headerAction?: ReactNode;
   onRefreshApplications: () => void;
+  onLoadCaptureApplications: () => void;
   onChange: (patch: Partial<AudioProfileValues>) => void;
   onBlurApplication: (field: 'chat_application' | 'game_application', trimmed: string | null) => void;
+}
+
+function AudioTrack({ icon, name, state, on, onToggle, actions, children }: {
+  icon: ReactNode;
+  name: string;
+  state: ReactNode;
+  on: boolean;
+  onToggle: (on: boolean) => void;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
+  return (
+    <div className={`audio-track ${on ? '' : 'off'}`}>
+      <div className="audio-track-main">
+        <span className="audio-track-icon" aria-hidden="true">{icon}</span>
+        <div className="audio-track-info">
+          <strong>{name}</strong>
+          <span className="audio-track-state">{state}</span>
+        </div>
+        {actions}
+        <button
+          type="button"
+          className={`switch-btn ${on ? 'on' : ''}`}
+          aria-pressed={on}
+          aria-label={name}
+          onClick={() => onToggle(!on)}
+        >
+          <span className="switch-thumb" />
+        </button>
+      </div>
+      {children}
+    </div>
+  );
 }
 
 function AudioRoutingSection({
@@ -343,11 +386,16 @@ function AudioRoutingSection({
   inputs,
   applications,
   applicationsError,
+  captureApplications,
+  captureLoading,
+  captureError,
+  gameIcons,
   sameOutput,
   chatInvalid,
   audioWarnings,
   headerAction,
   onRefreshApplications,
+  onLoadCaptureApplications,
   onChange,
   onBlurApplication,
 }: AudioRoutingSectionProps) {
@@ -355,115 +403,53 @@ function AudioRoutingSection({
   const systemAudio = os === 'windows' && mode === 'ScreenCapture';
   const sonarAvailable = os === 'windows' && (values.audio_device === 'sonar'
     || outputs.some((device) => /^steelseries sonar - (gaming|game|media|aux|auxiliary)( \(|$)/i.test(device.name)));
+  const [chatPickerOpen, setChatPickerOpen] = useState(false);
+  const openChatPicker = () => {
+    setChatPickerOpen(true);
+    onLoadCaptureApplications();
+  };
+  const lastChatRef = useRef<string | null>(null);
+  const lastMicRef = useRef<string | null>(null);
+  const lastGameDeviceRef = useRef<string | null>(null);
+  const lastChatDeviceRef = useRef<string | null>(null);
 
-  return (
-    <section className="settings-section">
-      <div className="settings-section-header">
-        <h3>{t('audio.title')}</h3>
-        {headerAction}
-      </div>
-      <p className="settings-description">{t(systemAudio ? 'audio.helpSystem' : 'audio.helpGame')}</p>
-      <SettingChoices<AudioMode>
-        id={`${idPrefix}-audio-mode`}
-        label={t('audio.separateBy')}
-        value={values.audio_mode}
-        options={[{ value: 'Devices', label: t('audio.devices') }, { value: 'Applications', label: t('audio.applications'), disabled: !applications?.supported }]}
-        onChange={(audio_mode) => onChange({ audio_mode })}
-      />
-      {!applications?.supported && <p className="audio-routing-note">
-        {applicationsError ? t('audio.checkError')
-          : applications ? os === 'windows' ? t('audio.winBuild') : t('audio.unavailable')
-            : t('audio.checking')}
-      </p>}
-      {values.audio_mode === 'Applications' ? <>
-        <p className="audio-routing-note">{os === 'windows'
-          ? mode === 'ScreenCapture'
-            ? t('audio.noteScreen')
-            : t('audio.noteGame')
-          : t('audio.noteApps')}</p>
-        <div className="settings-grid audio-routing">
-          <div className="field-group">
-            <SettingChoices
-              id={`${idPrefix}-game-application-audio`}
-              label={t('audio.gameAudio')}
-              value={values.game_audio_enabled ? 'game' : 'off'}
-              options={[{ value: 'game', label: os === 'windows' && mode === 'ScreenCapture' ? t('audio.systemAudioDefault') : t('audio.recordedApp') }, { value: 'off', label: t('common.off') }]}
-              onChange={(value) => onChange({ game_audio_enabled: value === 'game' })}
-            />
-            {portalCapture && values.game_audio_enabled && <>
-              <label htmlFor={`${idPrefix}-game-audio-application`}>{t('audio.gameAppLabel')}</label>
-              <input
-                id={`${idPrefix}-game-audio-application`}
-                list={`${idPrefix}-audio-applications`}
-                placeholder={t('audio.gameAppPlaceholder')}
-                value={values.game_application ?? ''}
-                onChange={(event) => onChange({ game_application: event.target.value || null })}
-                onBlur={() => onBlurApplication('game_application', values.game_application?.trim() || null)}
-              />
-              <p className="audio-routing-note">{t('audio.gameAppHelp')}</p>
-            </>}
-          </div>
-          <div className="field-group">
-            <label htmlFor={`${idPrefix}-chat-application`}>{t('audio.chatApp')}</label>
-            <input
-              id={`${idPrefix}-chat-application`}
-              list={`${idPrefix}-audio-applications`}
-              placeholder={os === 'windows' ? t('audio.chatPlaceholderWin') : t('audio.chatPlaceholder')}
-              value={values.chat_application ?? ''}
-              aria-invalid={chatInvalid}
-              onChange={(e) => onChange({ chat_application: e.target.value || null })}
-              onBlur={() => onBlurApplication('chat_application', values.chat_application?.trim() || null)}
-            />
-            <datalist id={`${idPrefix}-audio-applications`}>{applications?.executables.map((exe) => <option key={exe} value={exe} />)}</datalist>
-            <button type="button" className="btn-ghost" onClick={onRefreshApplications}>{t('audio.refreshApps')}</button>
-          </div>
-        </div>
-        {chatInvalid && <p className="audio-routing-note" role="alert">{os === 'windows' ? t('audio.chatInvalidWin') : t('audio.chatInvalid')}</p>}
-        {values.chat_application && !applications?.executables.some((exe) => exe.toLowerCase() === values.chat_application?.toLowerCase())
-          && <p className="audio-routing-note">{t('audio.notRunning', { app: values.chat_application })}</p>}
-      </> : <>
-        <p className="audio-routing-note">{os === 'macos' ? t('audio.noteMac') : t('audio.noteDevices')}</p>
-        {sameOutput && <p className="audio-routing-note" role="status">{t('audio.sameOutput')}</p>}
-        <div className="settings-grid audio-routing">
-          <div className="field-group">
-            <label htmlFor={`${idPrefix}-game-audio`}>{systemAudio ? t('audio.systemAudio') : t('audio.gameAudio')}</label>
-            <select
-              id={`${idPrefix}-game-audio`}
-              value={values.audio_device?.toLowerCase() === 'default' ? '' : (values.audio_device ?? '')}
-              onChange={(e) => onChange({ audio_device: e.target.value || null })}
-            >
-              <option value="">{t('audio.defaultPlayback')}</option>
-              {sonarAvailable && <option value="sonar">Sonar Gaming + Media + Aux</option>}
-              <option value="off">{t('audio.offDisabled')}</option>
-              {outputs.map((dev) => (
-                <option key={dev.name} value={dev.name}>
-                  {dev.name}
-                  {dev.is_default ? t('audio.defaultSuffix') : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+  const applicationsKnown = applications !== null;
+  const applicationsSupported = applications?.supported === true;
+  // Application tracks are the main view. While support is still being
+  // checked, follow the saved mode; once support is known to be
+  // missing (or the check failed), fall back to the device layout.
+  const showTracks = values.audio_mode === 'Applications'
+    && (applicationsSupported || (!applicationsKnown && !applicationsError));
 
-          <div className="field-group">
-            <label htmlFor={`${idPrefix}-chat-audio`}>{t('audio.chatAudio')}</label>
-            <select
-              id={`${idPrefix}-chat-audio`}
-              value={values.chat_device ?? 'off'}
-              onChange={(e) => onChange({ chat_device: e.target.value || 'off' })}
-            >
-              <option value="off">{t('audio.offDisabled')}</option>
-              <option value="default">{t('audio.defaultPlayback')}</option>
-              {outputs.map((dev) => (
-                <option key={dev.name} value={dev.name}>
-                  {dev.name}
-                  {dev.is_default ? t('audio.defaultSuffix') : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </>}
-      <div className="field-group">
+  const chatExe = values.chat_application?.trim() || null;
+  const chatRunning = chatExe !== null && (applicationsKnown
+    ? isExecutableRunning(applications?.executables, chatExe)
+    : captureApplications.some((app) => app.exe.toLowerCase() === chatExe.toLowerCase()));
+  const chatIcon = chatExe === null ? null
+    : captureApplications.find((app) => app.exe.toLowerCase() === chatExe.toLowerCase())?.icon
+      ?? gameIcons?.[chatExe.toLowerCase()]
+      ?? null;
+  const chatCandidates = mergeChatCandidates(captureApplications, applications?.executables ?? []);
+
+  const micOn = (values.mic_device ?? 'off') !== 'off';
+  const micState = !micOn ? t('common.off')
+    : !values.mic_device || values.mic_device === 'default' ? t('audio.defaultMic')
+      : values.mic_device;
+  const micTrack = (
+    <AudioTrack
+      icon={<Mic size={20} />}
+      name={t('audio.mic')}
+      state={micState}
+      on={micOn}
+      onToggle={(on) => {
+        if (on) onChange({ mic_device: lastMicRef.current ?? 'default' });
+        else {
+          lastMicRef.current = values.mic_device;
+          onChange({ mic_device: 'off' });
+        }
+      }}
+    >
+      <div className="field-group audio-track-body">
         <label htmlFor={`${idPrefix}-mic-audio`}>{t('audio.mic')}</label>
         <select
           id={`${idPrefix}-mic-audio`}
@@ -480,6 +466,179 @@ function AudioRoutingSection({
           ))}
         </select>
       </div>
+    </AudioTrack>
+  );
+
+  const gameDeviceOn = values.audio_device !== 'off';
+  const gameDeviceState = !gameDeviceOn ? t('common.off')
+    : values.audio_device === 'sonar' ? 'Sonar Gaming + Media + Aux'
+      : !values.audio_device || values.audio_device.toLowerCase() === 'default' ? t('audio.defaultPlayback')
+        : values.audio_device;
+  const chatDeviceOn = (values.chat_device ?? 'off') !== 'off';
+  const chatDeviceState = !chatDeviceOn ? t('common.off')
+    : values.chat_device === 'default' ? t('audio.defaultPlayback')
+      : values.chat_device;
+
+  return (
+    <section className="settings-section">
+      <div className="settings-section-header">
+        <h3>{t('audio.title')}</h3>
+        {headerAction}
+      </div>
+      <p className="settings-description">{t('audio.tracksHelp')}</p>
+      {!applicationsSupported && <p className="audio-routing-note">
+        {applicationsError ? t('audio.checkError')
+          : applications ? os === 'windows' ? t('audio.winBuild') : t('audio.unavailable')
+            : t('audio.checking')}
+      </p>}
+      {showTracks ? <>
+        <div className="audio-tracks">
+          <AudioTrack
+            icon={systemAudio ? <Monitor size={20} /> : <Gamepad2 size={20} />}
+            name={t(systemAudio ? 'audio.trackSystem' : 'audio.trackGame')}
+            state={t(systemAudio ? 'audio.trackSystemFollows' : 'audio.trackGameFollows')}
+            on={values.game_audio_enabled}
+            onToggle={(on) => onChange({ game_audio_enabled: on })}
+          >
+            {systemAudio && <p className="audio-routing-note audio-track-body">{t('audio.noteScreen')}</p>}
+            {portalCapture && values.game_audio_enabled && <div className="field-group audio-track-body">
+              <label htmlFor={`${idPrefix}-game-audio-application`}>{t('audio.gameAppLabel')}</label>
+              <input
+                id={`${idPrefix}-game-audio-application`}
+                list={`${idPrefix}-game-audio-applications`}
+                placeholder={t('audio.gameAppPlaceholder')}
+                value={values.game_application ?? ''}
+                onChange={(event) => onChange({ game_application: event.target.value || null })}
+                onBlur={() => onBlurApplication('game_application', values.game_application?.trim() || null)}
+              />
+              <datalist id={`${idPrefix}-game-audio-applications`}>{applications?.executables.map((exe) => <option key={exe} value={exe} />)}</datalist>
+              <p className="audio-routing-note">{t('audio.gameAppHelp')}</p>
+            </div>}
+          </AudioTrack>
+          <AudioTrack
+            icon={chatIcon ? <img src={chatIcon} alt="" width={28} height={28} /> : <MessagesSquare size={20} />}
+            name={t('audio.trackChat')}
+            state={chatExe === null ? t('audio.chatNone') : <>
+              <span>{chatDisplayName(chatExe)}</span>
+              <span className={`audio-state-dot ${chatRunning ? 'running' : ''}`} aria-hidden="true" />
+              <span>{chatRunning ? t('audio.chatOpenNow') : t('audio.chatNotOpen')}</span>
+              <span className="mono">{chatExe}</span>
+            </>}
+            on={chatExe !== null}
+            onToggle={(on) => {
+              if (on) {
+                if (lastChatRef.current) onBlurApplication('chat_application', lastChatRef.current);
+                else openChatPicker();
+              } else {
+                lastChatRef.current = chatExe;
+                setChatPickerOpen(false);
+                onChange({ chat_application: null });
+              }
+            }}
+            actions={<button type="button" className="btn-secondary" aria-expanded={chatPickerOpen}
+              aria-controls={`${idPrefix}-chat-picker`}
+              onClick={() => { if (chatPickerOpen) setChatPickerOpen(false); else openChatPicker(); }}>
+              {chatExe === null ? t('audio.chatChoose') : t('audio.chatChange')}
+            </button>}
+          >
+            {chatPickerOpen && <div id={`${idPrefix}-chat-picker`} className="audio-track-body">
+              <ChatAppPicker
+                idPrefix={idPrefix}
+                selected={values.chat_application}
+                candidates={chatCandidates}
+                loading={captureLoading}
+                loadError={captureError}
+                chatInvalid={chatInvalid}
+                windows={os === 'windows'}
+                datalistExecutables={applications?.executables ?? []}
+                onSelect={(exe) => onBlurApplication('chat_application', exe)}
+                onManualChange={(value) => onChange({ chat_application: value })}
+                onManualBlur={(trimmed) => onBlurApplication('chat_application', trimmed)}
+                onRefresh={() => { onRefreshApplications(); onLoadCaptureApplications(); }}
+              />
+            </div>}
+            {chatInvalid && <p className="audio-routing-note audio-track-body" role="alert">{os === 'windows' ? t('audio.chatInvalidWin') : t('audio.chatInvalid')}</p>}
+            {chatExe !== null && applicationsKnown && !chatRunning
+              && <p className="audio-routing-note audio-track-body">{t('audio.notRunning', { app: chatExe })}</p>}
+          </AudioTrack>
+          {micTrack}
+        </div>
+        <button type="button" className="btn-ghost audio-advanced-link" onClick={() => { setChatPickerOpen(false); onChange({ audio_mode: 'Devices' }); }}>
+          {t('audio.useDevices')}
+        </button>
+      </> : <>
+        <p className="audio-routing-note">{os === 'macos' ? t('audio.noteMac') : t('audio.noteDevices')}</p>
+        {sameOutput && <p className="audio-routing-note" role="status">{t('audio.sameOutput')}</p>}
+        <div className="audio-tracks">
+          <AudioTrack
+            icon={systemAudio ? <Monitor size={20} /> : <Gamepad2 size={20} />}
+            name={t(systemAudio ? 'audio.trackSystem' : 'audio.trackGame')}
+            state={gameDeviceState}
+            on={gameDeviceOn}
+            onToggle={(on) => {
+              if (on) onChange({ audio_device: lastGameDeviceRef.current });
+              else {
+                lastGameDeviceRef.current = values.audio_device;
+                onChange({ audio_device: 'off' });
+              }
+            }}
+          >
+            <div className="field-group audio-track-body">
+              <label htmlFor={`${idPrefix}-game-audio`}>{systemAudio ? t('audio.systemAudio') : t('audio.gameAudio')}</label>
+              <select
+                id={`${idPrefix}-game-audio`}
+                value={values.audio_device?.toLowerCase() === 'default' ? '' : (values.audio_device ?? '')}
+                onChange={(e) => onChange({ audio_device: e.target.value || null })}
+              >
+                <option value="">{t('audio.defaultPlayback')}</option>
+                {sonarAvailable && <option value="sonar">Sonar Gaming + Media + Aux</option>}
+                <option value="off">{t('audio.offDisabled')}</option>
+                {outputs.map((dev) => (
+                  <option key={dev.name} value={dev.name}>
+                    {dev.name}
+                    {dev.is_default ? t('audio.defaultSuffix') : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </AudioTrack>
+          <AudioTrack
+            icon={<MessagesSquare size={20} />}
+            name={t('audio.trackChat')}
+            state={chatDeviceState}
+            on={chatDeviceOn}
+            onToggle={(on) => {
+              if (on) onChange({ chat_device: lastChatDeviceRef.current ?? 'default' });
+              else {
+                lastChatDeviceRef.current = values.chat_device;
+                onChange({ chat_device: 'off' });
+              }
+            }}
+          >
+            <div className="field-group audio-track-body">
+              <label htmlFor={`${idPrefix}-chat-audio`}>{t('audio.chatAudio')}</label>
+              <select
+                id={`${idPrefix}-chat-audio`}
+                value={values.chat_device ?? 'off'}
+                onChange={(e) => onChange({ chat_device: e.target.value || 'off' })}
+              >
+                <option value="off">{t('audio.offDisabled')}</option>
+                <option value="default">{t('audio.defaultPlayback')}</option>
+                {outputs.map((dev) => (
+                  <option key={dev.name} value={dev.name}>
+                    {dev.name}
+                    {dev.is_default ? t('audio.defaultSuffix') : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </AudioTrack>
+          {micTrack}
+        </div>
+        {applicationsSupported && <button type="button" className="btn-ghost audio-advanced-link" onClick={() => { setChatPickerOpen(false); onChange({ audio_mode: 'Applications' }); }}>
+          {t('audio.useApplications')}
+        </button>}
+      </>}
       {audioWarnings?.filter((m): m is string => Boolean(m)).map((message, i) => <p key={i} className="audio-routing-note" role="status">{t('audio.currentRecorder', { message })}</p>)}
     </section>
   );
@@ -579,6 +738,9 @@ export function SettingsModal({
   const [devices, setDevices] = useState<AudioDeviceInfo[]>([]);
   const [applications, setApplications] = useState<ApplicationAudioOptions | null>(null);
   const [applicationsError, setApplicationsError] = useState(false);
+  const [captureApplications, setCaptureApplications] = useState<CaptureApplication[]>([]);
+  const [captureLoading, setCaptureLoading] = useState(false);
+  const [captureAppsError, setCaptureAppsError] = useState(false);
   const [recordingKey, setRecordingKey] = useState<'hotkey' | 'recording_hotkey' | null>(null);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
   const [captureError, setCaptureError] = useState<string | null>(null);
@@ -647,6 +809,18 @@ export function SettingsModal({
     if (!platform.recording) return;
     setApplicationsError(false);
     listAudioApplications().then(setApplications).catch(() => setApplicationsError(true));
+  }, [platform.recording]);
+
+  // Window/icon scans run only on request (same discipline as the game
+  // picker): the chat picker asks for the list when it opens.
+  const loadCaptureApplications = useCallback(() => {
+    if (!platform.recording) return;
+    setCaptureLoading(true);
+    setCaptureAppsError(false);
+    listCaptureApplications()
+      .then(setCaptureApplications)
+      .catch(() => setCaptureAppsError(true))
+      .finally(() => setCaptureLoading(false));
   }, [platform.recording]);
   useEffect(refreshApplications, [refreshApplications]);
 
@@ -1044,10 +1218,15 @@ export function SettingsModal({
                   inputs={inputs}
                   applications={applications}
                   applicationsError={applicationsError}
+                  captureApplications={captureApplications}
+                  captureLoading={captureLoading}
+                  captureError={captureAppsError}
+                  gameIcons={draft.game_icons}
                   sameOutput={clipValidation.sameOutput}
                   chatInvalid={clipValidation.chatInvalid}
                   audioWarnings={audioWarnings}
                   onRefreshApplications={refreshApplications}
+                  onLoadCaptureApplications={loadCaptureApplications}
                   onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
                   onBlurApplication={(field, trimmed) => {
                     let nextDraft = draftRef.current;
@@ -1232,6 +1411,10 @@ export function SettingsModal({
                   inputs={inputs}
                   applications={applications}
                   applicationsError={applicationsError}
+                  captureApplications={captureApplications}
+                  captureLoading={captureLoading}
+                  captureError={captureAppsError}
+                  gameIcons={draft.game_icons}
                   sameOutput={recordingValidation.sameOutput}
                   chatInvalid={recordingValidation.chatInvalid}
                   audioWarnings={audioWarnings}
@@ -1257,6 +1440,7 @@ export function SettingsModal({
                     </button>
                   }
                   onRefreshApplications={refreshApplications}
+                  onLoadCaptureApplications={loadCaptureApplications}
                   onChange={updateRecordingAudio}
                   onBlurApplication={(field, trimmed) => {
                     let nextDraft = draftRef.current;

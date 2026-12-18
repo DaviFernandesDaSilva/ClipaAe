@@ -1,0 +1,162 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mockDesktop } from './fixtures';
+
+const calls = (page: Page, command: string) =>
+  page.evaluate(
+    (command) => window.__uiCalls.filter((call) => call.command === command),
+    command,
+  );
+
+const savedConfig = async (page: Page) => (await calls(page, 'save_config')).at(-1)?.args.cfg;
+
+const ICON = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII=';
+
+const windowedApps = [
+  { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1400, fullscreen: true, big: true, icon: ICON },
+  { exe: 'Discord.exe', title: 'Discord', memory_mb: 400, fullscreen: false, big: true, icon: ICON },
+  { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
+];
+
+async function openAudioSettings(page: Page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  return dialog.locator('#settings-panel-clipping');
+}
+
+test('audio section shows the three tracks with plain-language help', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await expect(clipPanel.getByText('Each sound goes to its own track. In the editor you adjust the volume of each one.', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Game sound', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Follows the game you are recording', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Voice chat', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('No application chosen yet', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Microphone', { exact: true }).first()).toBeVisible();
+  await expect(clipPanel.getByRole('button', { name: 'Game sound', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(clipPanel.getByRole('button', { name: 'Voice chat', exact: true })).toHaveAttribute('aria-pressed', 'false');
+});
+
+test('chat picker lists only open chat apps with icons and saves the chosen executable', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe', 'notepad.exe', 'Mumble.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  const items = clipPanel.locator('.chat-picker .running-games li');
+  // Only allowlisted chat/voice apps that are open: Discord (windowed)
+  // and Mumble (process list). Games and editors never appear.
+  await expect(items).toHaveCount(2);
+  await expect(items.nth(0)).toContainText('Discord');
+  await expect(items.nth(0).locator('img')).toBeVisible();
+  await expect(items.nth(1)).toContainText('Mumble');
+  await expect(clipPanel.locator('.chat-picker')).not.toContainText('Rocket League');
+  await expect(clipPanel.locator('.chat-picker')).not.toContainText('Notepad');
+
+  await clipPanel.getByRole('button', { name: 'Use Discord for voice chat', exact: true }).click();
+  await expect(clipPanel.getByText('open now', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByRole('button', { name: 'Voice chat', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await savedConfig(page))?.chat_application).toBe('Discord.exe');
+  const saved = await savedConfig(page);
+  expect(saved.audio_mode).toBe('Applications');
+});
+
+test('chat picker shows the empty state when no chat app is open', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: [
+      { exe: 'brave.exe', title: 'Brave', memory_mb: 900, fullscreen: false, big: true, icon: ICON },
+      { exe: 'Code.exe', title: 'Visual Studio Code', memory_mb: 800, fullscreen: false, big: true, icon: ICON },
+    ],
+    audioApplications: ['brave.exe', 'Code.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await expect(clipPanel.locator('.chat-picker .running-games li')).toHaveCount(0);
+  await expect(clipPanel.getByText('No chat app is open. Open Discord (or another voice app) and hit Refresh.', { exact: true })).toBeVisible();
+  // Escape routes stay available.
+  await expect(clipPanel.getByRole('button', { name: 'Browse .exe file', exact: true })).toBeVisible();
+});
+
+test('chat picker search narrows the list', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await clipPanel.getByLabel('Search running applications').fill('disc');
+  const items = clipPanel.locator('.chat-picker .running-games li');
+  await expect(items).toHaveCount(1);
+  await expect(items.nth(0)).toContainText('Discord');
+});
+
+test('a tray chat app without a window still appears in the picker', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: [windowedApps[0]],
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await expect(clipPanel.getByRole('button', { name: 'Use Discord for voice chat', exact: true })).toBeVisible();
+  await clipPanel.getByRole('button', { name: 'Use Discord for voice chat', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.chat_application).toBe('Discord.exe');
+});
+
+test('a chosen chat app that is not running shows the not-open state', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications', chat_application: 'Mumble.exe' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await expect(clipPanel.getByText('Mumble', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('not open', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Mumble.exe is not running.', { exact: false })).toBeVisible();
+  await expect(clipPanel.getByRole('button', { name: 'Change', exact: true })).toBeVisible();
+});
+
+test('track toggles switch game, chat and microphone off and back on', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications', chat_application: 'Discord.exe' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Game sound', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.game_audio_enabled).toBe(false);
+
+  await clipPanel.getByRole('button', { name: 'Voice chat', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.chat_application).toBeNull();
+  await expect(clipPanel.getByText('No application chosen yet', { exact: true })).toBeVisible();
+  await clipPanel.getByRole('button', { name: 'Voice chat', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.chat_application).toBe('Discord.exe');
+
+  await clipPanel.getByRole('button', { name: 'Microphone', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.mic_device).toBe('off');
+  await clipPanel.getByRole('button', { name: 'Microphone', exact: true }).click();
+  await expect.poll(async () => (await savedConfig(page))?.mic_device).toBe('default');
+});
+
+test('device mode stays reachable through the advanced link', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await clipPanel.getByRole('button', { name: 'Use devices instead of applications', exact: true }).click();
+  await expect(clipPanel.getByLabel('Game audio', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByLabel('Chat audio', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await savedConfig(page))?.audio_mode).toBe('Devices');
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
+  await expect(clipPanel.getByRole('button', { name: 'Choose application', exact: true })).toBeVisible();
+  await expect.poll(async () => (await savedConfig(page))?.audio_mode).toBe('Applications');
+});

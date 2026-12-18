@@ -51,7 +51,7 @@ use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use encore_common::ipc::{RecorderState, RecorderStatus, ScreenRecordingState};
 use encore_common::tray_icon::TrayBadge;
-use encore_common::{parse_hotkey, CaptureMode, Config};
+use encore_common::{parse_hotkey, pretty_game_name, CaptureMode, Config};
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, WPARAM};
@@ -98,7 +98,8 @@ fn apply_cli_overrides(cfg: &mut Config, args: &[String]) {
 enum SaveRequest {
     /// A session is buffering: ask it to save.
     Save,
-    /// Nothing is recording: announce the failure like any save outcome.
+    /// Nothing is recording: auto-add a plausible game in focus, or
+    /// announce the failure like any save outcome.
     NotifyNoGame,
     /// A no-game notice went out moments ago: stay quiet.
     Throttled,
@@ -119,11 +120,25 @@ fn decide_save_request(state: RecorderState, since_last_notice: Option<std::time
 }
 
 /// Ask for a clip save. With no capture session running the request used
-/// to vanish silently; now it reports a `NoGame` outcome through the
-/// same channel as finished saves, so the failure gets the identical
-/// balloon + sound + overlay treatment (and the same user gates) as a
-/// saved clip.
-fn request_save(save: &AtomicBool, status: &Mutex<RecorderStatus>, notifier: &notify::SaveNotifier) {
+/// to vanish silently; now it reports through the same channel as
+/// finished saves, so the outcome gets the identical balloon + sound +
+/// overlay treatment (and the same user gates) as a saved clip.
+///
+/// When an unlisted game is in focus, the press adds it automatically
+/// (the same `AddGame` path the undetected-game prompt uses) and reports
+/// `GameAutoAdded` instead of the no-game failure. The save itself is
+/// deliberately not armed: recording only just started, and the notice
+/// tells the user to press again in a bit. The 3 s notice throttle
+/// covers the auto-add too, so hotkey spam cannot stack notices while
+/// the supervisor brings the new session up.
+fn request_save(
+    save: &AtomicBool,
+    status: &Mutex<RecorderStatus>,
+    notifier: &notify::SaveNotifier,
+    cfg: &Mutex<Config>,
+    game_actions: &mpsc::Sender<prompt::GameAction>,
+    recording_notice_gate: &Mutex<Option<std::time::Instant>>,
+) {
     static LAST_NOTICE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let state = status.lock().unwrap().state;
     let since_last = LAST_NOTICE.lock().unwrap().map(|t| t.elapsed());
@@ -131,7 +146,19 @@ fn request_save(save: &AtomicBool, status: &Mutex<RecorderStatus>, notifier: &no
         SaveRequest::Save => save.store(true, Ordering::Relaxed),
         SaveRequest::NotifyNoGame => {
             *LAST_NOTICE.lock().unwrap() = Some(std::time::Instant::now());
-            notifier(notify::SaveOutcome::NoGame);
+            let cfg_snap = cfg.lock().unwrap().clone();
+            match target::auto_add_candidate(&cfg_snap) {
+                Some(exe) => {
+                    let pretty = pretty_game_name(&exe);
+                    let _ = game_actions.send(prompt::GameAction::AddGame(exe));
+                    // The session this starts would announce itself via
+                    // RecordingStarted; the auto-added notice already
+                    // says recording began, so hold that one back.
+                    target::mark_recording_notice_shown(recording_notice_gate);
+                    notifier(notify::SaveOutcome::GameAutoAdded(pretty));
+                }
+                None => notifier(notify::SaveOutcome::NoGame),
+            }
         }
         SaveRequest::Throttled => {}
     }
@@ -378,6 +405,18 @@ pub fn main() {
         let st = status.lock().unwrap();
         tray::TrayIcon::new(hwnd, &format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st), !no_tray)
     };
+    // Settle the tray icon with a MODIFY right after the ADD and pre-create
+    // the overlay window, so the first save notice after launch is never
+    // the cold-start one (it used to lose its visual while the sound played).
+    {
+        let st = status.lock().unwrap();
+        tray_icon.set_state(&format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st));
+    }
+    eprintln!("ClipaAe boot: tray ready");
+    if cfg_shared.lock().unwrap().overlay_enabled {
+        overlay::warm_up();
+        eprintln!("ClipaAe boot: overlay warm-up done");
+    }
 
     let hwnd_raw = hwnd.0 as isize;
     let on_status_change = Arc::new(move || unsafe {
@@ -401,6 +440,10 @@ pub fn main() {
     // converge on this channel; the supervisor applies them.
     let (game_action_tx, game_action_rx) = mpsc::channel::<prompt::GameAction>();
     prompt::init(game_action_tx.clone());
+    // Shared "a recording notice was just shown" stamp: the supervisor
+    // reads it for the RecordingStarted cooldown, and the clip-press
+    // auto-add stamps it so its own session does not announce twice.
+    let recording_notice_gate = Arc::new(Mutex::new(None::<std::time::Instant>));
     let supervisor = target::supervise(
         perf.clone(),
         cfg_shared.clone(),
@@ -412,7 +455,9 @@ pub fn main() {
         on_status_change.clone(),
         save_notifier.clone(),
         game_action_rx,
+        recording_notice_gate.clone(),
     );
+    eprintln!("ClipaAe boot: supervisor started");
 
     let screen = screen_recording::ScreenSession::new(
         status.clone(),
@@ -444,6 +489,9 @@ pub fn main() {
                     let st = status.lock().unwrap();
                     tray_icon.retry(&format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st));
                 }
+                WM_TIMER if msg.wParam.0 == tray::BALLOON_RETRY_TIMER => {
+                    tray_icon.retry_notification();
+                }
                 WM_TRAY_EVENT | tray::WM_TRAY_CALLBACK => {
                     let (menu_status, hk, screen_state, undetected) = {
                         let st = status.lock().unwrap();
@@ -459,7 +507,7 @@ pub fn main() {
                     match cmd {
                         tray::CMD_SAVE_CLIP if clipper_enabled => {
                             println!("Saving clip (tray)...");
-                            request_save(&save, &status, &save_notifier);
+                            request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate);
                         }
                         tray::CMD_ADD_GAME => {
                             if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
@@ -501,38 +549,81 @@ pub fn main() {
                 WM_SAVE_OUTCOME => {
                     let outcomes: Vec<_> =
                         save_outcomes.lock().unwrap().drain(..).collect();
-                    let (notify, clip_sound, language) = {
-                        let cfg = cfg_shared.lock().unwrap();
-                        (cfg.notify_on_clip_saved, cfg.clip_sound, cfg.language)
-                    };
-                    if notify {
-                        for outcome in &outcomes {
-                            let (title, body) = notify::notification_text(outcome, language);
-                            tray_icon.show_notification(&title, &body);
-                            sound::play_save_sound(outcome.is_success(), clip_sound);
+                    {
+                        static FIRST_OUTCOME: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(true);
+                        if FIRST_OUTCOME.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                            eprintln!("ClipaAe boot: first save outcome handled");
                         }
                     }
-                    {
+                    let (notify, clip_sound, language, overlay_cfg) = {
                         let cfg = cfg_shared.lock().unwrap();
-                        if cfg.overlay_enabled {
-                            for outcome in &outcomes {
-                                let (title, body) = notify::overlay_text(outcome, cfg.language);
-                                let clip_path = match outcome {
-                                    notify::SaveOutcome::ClipSaved(path)
-                                    | notify::SaveOutcome::RecordingSaved(path) => Some(path.clone()),
-                                    _ => None,
-                                };
-                                overlay::show(overlay::OverlayRequest {
-                                    title,
-                                    body,
-                                    success: outcome.is_success(),
-                                    clip_path,
-                                    position: cfg.overlay_position,
-                                    duration_secs: cfg.overlay_duration_secs,
-                                    show_thumbnail: cfg.overlay_show_thumbnail,
-                                    accent_color: cfg.accent_color.clone(),
+                        (
+                            cfg.notify_on_clip_saved,
+                            cfg.clip_sound,
+                            cfg.language,
+                            (
+                                cfg.overlay_enabled,
+                                cfg.overlay_position,
+                                cfg.overlay_duration_secs,
+                                cfg.overlay_show_thumbnail,
+                                cfg.accent_color.clone(),
+                            ),
+                        )
+                    };
+                    let (overlay_enabled, overlay_position, overlay_duration_secs, overlay_show_thumbnail, accent_color) = overlay_cfg;
+                    for outcome in &outcomes {
+                        let mut tray_ok = true;
+                        if notify {
+                            let (title, body) = notify::notification_text(outcome, language);
+                            tray_ok = tray_icon.show_notification(&title, &body);
+                            sound::play_save_sound(outcome.is_success(), clip_sound);
+                        }
+                        let mut overlay_ok = true;
+                        if overlay_enabled {
+                            let (title, body) = notify::overlay_text(outcome, language);
+                            let clip_path = match outcome {
+                                notify::SaveOutcome::ClipSaved(path)
+                                | notify::SaveOutcome::RecordingSaved(path) => Some(path.clone()),
+                                _ => None,
+                            };
+                            let request = overlay::OverlayRequest {
+                                title,
+                                body,
+                                success: outcome.is_success(),
+                                clip_path,
+                                position: overlay_position,
+                                duration_secs: overlay_duration_secs,
+                                show_thumbnail: overlay_show_thumbnail,
+                                accent_color: accent_color.clone(),
+                            };
+                            overlay_ok = overlay::show(request.clone());
+                            if !overlay_ok {
+                                eprintln!("ClipaAe: overlay notice failed for {outcome:?}; retrying once in 300 ms");
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(std::time::Duration::from_millis(300));
+                                    if !overlay::show(request) {
+                                        eprintln!("ClipaAe: overlay notice failed after retry");
+                                    }
                                 });
                             }
+                        }
+                        // A failed channel is never silent: the tray retries
+                        // its balloon itself, the overlay retries above, and
+                        // whichever channel the user left enabled covers the
+                        // visual meanwhile.
+                        if notify && !tray_ok && tray_icon.is_visible() {
+                            eprintln!(
+                                "ClipaAe: tray balloon failed for {outcome:?}; {}",
+                                if overlay_enabled && overlay_ok {
+                                    "overlay notice covers the visual"
+                                } else {
+                                    "no visual fallback available"
+                                }
+                            );
+                        }
+                        if overlay_enabled && !overlay_ok && notify && tray_ok {
+                            eprintln!("ClipaAe: overlay notice failed for {outcome:?}; tray balloon covers the visual");
                         }
                     }
                     let (tip, badge) = {
@@ -549,7 +640,7 @@ pub fn main() {
                     tray_icon.set_visible(msg.wParam.0 != 0, &tip, badge);
                 }
                 ipc::WM_IPC_SAVE => {
-                    if clipper_enabled { request_save(&save, &status, &save_notifier); }
+                    if clipper_enabled { request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate); }
                 }
                 ipc::WM_IPC_SET_CLIPPER => {
                     let Some(ack) = ipc::take_window_reply(&ipc_shared.control_ack, msg.lParam) else { continue };
@@ -676,7 +767,7 @@ pub fn main() {
                     ipc_shared.screen.lock().unwrap().toggle(&config);
                 } else if current_hotkey.is_some_and(|hk| ev.id == hk.id()) {
                     println!("Saving clip...");
-                    request_save(&save, &status, &save_notifier);
+                    request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate);
                 }
             }
         }

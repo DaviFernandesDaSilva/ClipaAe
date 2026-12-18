@@ -43,8 +43,9 @@ test('native macOS settings preserve application identifiers and Command shortcu
     audioApplications: ['com.example.game', 'com.hnc.Discord'] });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const clipPanel = page.locator('#settings-panel-clipping');
-  await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
-  await clipPanel.getByLabel('Chat application', { exact: true }).fill('com.hnc.Discord');
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await clipPanel.getByRole('button', { name: 'Use Discord for voice chat', exact: true }).click();
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await page.getByRole('button', { name: 'Choose running application', exact: true }).click();
   await page.getByRole('button', { name: 'Add My Mac Game', exact: true }).click();
@@ -69,8 +70,10 @@ test('Wayland uses the system window picker and explicit application audio', asy
   await expect(page.getByRole('group', { name: 'Capture Mode' }).getByRole('button', { name: 'Window', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const clipPanel = page.locator('#settings-panel-clipping');
-  await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
   await clipPanel.getByLabel('Game audio application', { exact: true }).fill('game');
+  await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();
+  await clipPanel.getByText('Enter executable name manually', { exact: true }).click();
   await clipPanel.getByLabel('Chat application', { exact: true }).fill('Discord');
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await expect(page.getByRole('radio', { name: 'Active window', exact: true })).toBeDisabled();

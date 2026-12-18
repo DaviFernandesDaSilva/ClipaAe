@@ -10,8 +10,8 @@
 //! the sound and tray notification remain the signal. No injection into
 //! the game process is used, so anti-cheat software sees nothing unusual.
 use std::path::PathBuf;
-use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering};
+use std::sync::{mpsc, Mutex};
 
 use encore_common::OverlayPosition;
 use windows::core::w;
@@ -39,6 +39,7 @@ const WM_OVERLAY_SHOW: u32 = WM_APP + 11;
 const TIMER_ID: usize = 1;
 const TICK_MS: u32 = 16;
 
+#[derive(Clone)]
 pub struct OverlayRequest {
     pub title: String,
     pub body: String,
@@ -62,24 +63,148 @@ fn parse_accent(value: &str) -> (u8, u8, u8) {
     (194, 1, 20)
 }
 
-static SENDER: OnceLock<mpsc::Sender<OverlayRequest>> = OnceLock::new();
-static THREAD_HWND: OnceLock<isize> = OnceLock::new();
+static SENDER: Mutex<Option<mpsc::Sender<OverlayRequest>>> = Mutex::new(None);
+static THREAD_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Overlay thread lifecycle: 0 = starting, 1 = window ready, 2 = dead.
+static THREAD_STATE: AtomicU8 = AtomicU8::new(0);
+
+fn ensure_sender() -> Option<mpsc::Sender<OverlayRequest>> {
+    let mut guard = SENDER.lock().unwrap();
+    if let Some(tx) = guard.as_ref() {
+        return Some(tx.clone());
+    }
+    let (tx, rx) = mpsc::channel::<OverlayRequest>();
+    match std::thread::Builder::new()
+        .name("clipaae-overlay".into())
+        .spawn(move || overlay_thread(rx))
+    {
+        Ok(_) => {
+            *guard = Some(tx.clone());
+            Some(tx)
+        }
+        Err(e) => {
+            eprintln!("ClipaAe overlay: could not start overlay thread: {e}");
+            None
+        }
+    }
+}
+
+fn reset_sender() {
+    *SENDER.lock().unwrap() = None;
+    THREAD_HWND.store(0, Ordering::SeqCst);
+    THREAD_STATE.store(0, Ordering::SeqCst);
+}
+
+/// Wake the overlay thread. While the thread is still creating its window
+/// this waits briefly for it to publish the HWND (or die trying); a thread
+/// that is merely slow drains the queue itself once the window exists, so
+/// the notice is not lost. The old code posted only when the HWND was
+/// already set, which silently dropped the very first notice after launch.
+///
+/// A failed post against a live window is retried a few times before the
+/// caller considers restarting the thread: resetting the sender while the
+/// old thread is still alive would leave two overlay windows racing, so
+/// restart is reserved for a thread that is actually dead.
+#[derive(Clone, Copy, PartialEq)]
+enum Wake {
+    Woken,
+    ThreadDead,
+    PostFailed,
+}
+
+fn wake() -> Wake {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(500);
+    loop {
+        match THREAD_STATE.load(Ordering::SeqCst) {
+            1 => {
+                let hwnd = THREAD_HWND.load(Ordering::SeqCst);
+                if hwnd == 0 {
+                    return Wake::ThreadDead;
+                }
+                for _ in 0..3 {
+                    let posted = unsafe {
+                        PostMessageW(Some(HWND(hwnd as *mut _)), WM_OVERLAY_SHOW, WPARAM(0), LPARAM(0))
+                            .is_ok()
+                    };
+                    if posted {
+                        return Wake::Woken;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                }
+                return Wake::PostFailed;
+            }
+            2 => return Wake::ThreadDead,
+            _ => {
+                if std::time::Instant::now() >= deadline {
+                    // Slow thread: it drains the queue itself once the
+                    // window exists, so the queued notice is safe.
+                    return Wake::Woken;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+}
 
 /// Queue a notice for the overlay thread, starting it on first use.
-pub fn show(request: OverlayRequest) {
-    let sender = SENDER.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<OverlayRequest>();
-        std::thread::Builder::new()
-            .name("clipaae-overlay".into())
-            .spawn(move || overlay_thread(rx))
-            .expect("overlay thread");
-        tx
-    });
-    let _ = sender.send(request);
-    if let Some(hwnd) = THREAD_HWND.get() {
-        unsafe {
-            let _ = PostMessageW(Some(HWND(*hwnd as *mut _)), WM_OVERLAY_SHOW, WPARAM(0), LPARAM(0));
+/// Returns false only when the notice could not be queued even after
+/// restarting a dead overlay thread once.
+pub fn show(request: OverlayRequest) -> bool {
+    for attempt in 0..2 {
+        let Some(tx) = ensure_sender() else { return false };
+        match tx.send(request.clone()) {
+            Ok(()) => match wake() {
+                Wake::Woken => return true,
+                Wake::PostFailed if attempt == 0 => {
+                    // Live window, stubborn post: give the thread a
+                    // moment and wake it once more before restarting.
+                    eprintln!("ClipaAe overlay: wake post failed; retrying wake once");
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    if wake() == Wake::Woken {
+                        return true;
+                    }
+                    eprintln!("ClipaAe overlay: wake still failing; restarting overlay thread");
+                    reset_sender();
+                }
+                Wake::PostFailed | Wake::ThreadDead => {
+                    eprintln!(
+                        "ClipaAe overlay: thread unavailable (attempt {}); restarting overlay thread",
+                        attempt + 1
+                    );
+                    reset_sender();
+                }
+            },
+            Err(_) => {
+                eprintln!(
+                    "ClipaAe overlay: thread unavailable (attempt {}); restarting overlay thread",
+                    attempt + 1
+                );
+                reset_sender();
+            }
         }
+    }
+    eprintln!("ClipaAe overlay: notice could not be queued");
+    false
+}
+
+/// Start the overlay thread and wait (bounded) for its hidden window, so
+/// the first save notice after launch is never the cold-start one.
+pub fn warm_up() {
+    if ensure_sender().is_none() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(2_000);
+    while THREAD_STATE.load(Ordering::SeqCst) == 0 {
+        if std::time::Instant::now() >= deadline {
+            eprintln!(
+                "ClipaAe overlay: window not ready after warm-up; notices will queue until it is"
+            );
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if THREAD_STATE.load(Ordering::SeqCst) == 2 {
+        eprintln!("ClipaAe overlay: thread failed during warm-up; it will restart on first use");
     }
 }
 
@@ -126,10 +251,13 @@ fn overlay_thread(rx: mpsc::Receiver<OverlayRequest>) {
             None,
         ) {
             Ok(hwnd) => hwnd,
-            Err(_) => return,
+            Err(e) => {
+                eprintln!("ClipaAe overlay: window creation failed: {e}");
+                THREAD_STATE.store(2, Ordering::SeqCst);
+                return;
+            }
         };
         let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        let _ = THREAD_HWND.set(hwnd.0 as isize);
 
         let mut state = OverlayState {
             phase: Phase::Hidden,
@@ -140,8 +268,34 @@ fn overlay_thread(rx: mpsc::Receiver<OverlayRequest>) {
             height: 0,
             pixels: Vec::new(),
         };
+        // No warm render here: pre-creating the window and draining the
+        // queue below is what keeps the first notice from being the
+        // cold-start one. A throwaway render exercised the GDI text path
+        // with an empty body at boot for no benefit worth the risk.
+        THREAD_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+        THREAD_STATE.store(1, Ordering::SeqCst);
+        eprintln!("ClipaAe boot: overlay window ready");
+        // Present anything queued while the window was being created.
+        // `show` sends before checking THREAD_HWND, so a request that
+        // missed the wake post is guaranteed to be in the channel here.
+        let mut latest = None;
+        while let Ok(req) = rx.try_recv() {
+            latest = Some(req);
+        }
+        if let Some(req) = latest {
+            present(hwnd, &mut state, &req);
+        }
         let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
-        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+        loop {
+            let got = GetMessageW(&mut msg, None, 0, 0);
+            if got.0 == -1 {
+                // Error: msg contents are undefined; never dispatch them.
+                eprintln!("ClipaAe overlay: GetMessageW failed; overlay thread exiting");
+                break;
+            }
+            if !got.as_bool() {
+                break;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
             match msg.message {
@@ -157,6 +311,14 @@ fn overlay_thread(rx: mpsc::Receiver<OverlayRequest>) {
                 WM_TIMER if msg.wParam.0 == TIMER_ID => tick(hwnd, &mut state),
                 _ => {}
             }
+        }
+        // Only clear the published state if it is still ours (a restarted
+        // thread may have replaced it).
+        if THREAD_HWND
+            .compare_exchange(hwnd.0 as isize, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+        {
+            THREAD_STATE.store(2, Ordering::SeqCst);
         }
     }
 }
@@ -188,6 +350,10 @@ unsafe fn present(hwnd: HWND, state: &mut OverlayState, req: &OverlayRequest) {
             None
         };
         let (pixels, width, height) = render_panel(req, thumb.as_ref(), scale);
+        if pixels.is_empty() || width <= 0 || height <= 0 {
+            eprintln!("ClipaAe overlay: rendered panel is empty; notice skipped");
+            return;
+        }
         state.pixels = pixels;
         state.width = width;
         state.height = height;
@@ -251,8 +417,29 @@ unsafe fn push_frame(hwnd: HWND, state: &OverlayState) {
         if state.width <= 0 || state.height <= 0 || state.pixels.is_empty() {
             return;
         }
+        // The DIB is allocated for exactly width*height*4 bytes; never
+        // copy a pixel buffer that does not match the frame geometry.
+        let expected = (state.width as usize)
+            .saturating_mul(state.height as usize)
+            .saturating_mul(4);
+        if state.pixels.len() != expected {
+            eprintln!(
+                "ClipaAe overlay: pixel buffer {} bytes does not match frame {}x{}; frame skipped",
+                state.pixels.len(),
+                state.width,
+                state.height
+            );
+            return;
+        }
         let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return;
+        }
         let mem_dc = CreateCompatibleDC(Some(screen_dc));
+        if mem_dc.is_invalid() {
+            ReleaseDC(None, screen_dc);
+            return;
+        }
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -268,6 +455,14 @@ unsafe fn push_frame(hwnd: HWND, state: &OverlayState) {
         };
         let bitmap = CreateDIBSection(Some(mem_dc), &info, windows::Win32::Graphics::Gdi::DIB_RGB_COLORS, &mut bits, None, 0);
         if let Ok(bitmap) = bitmap {
+            if bits.is_null() {
+                // A DIB without bit storage must never be written to.
+                eprintln!("ClipaAe overlay: DIB section has no bits; frame skipped");
+                let _ = DeleteObject(bitmap.into());
+                let _ = DeleteDC(mem_dc);
+                ReleaseDC(None, screen_dc);
+                return;
+            }
             std::ptr::copy_nonoverlapping(state.pixels.as_ptr(), bits as *mut u8, state.pixels.len());
             let old = SelectObject(mem_dc, bitmap.into());
             let size = SIZE { cx: state.width, cy: state.height };
@@ -412,8 +607,10 @@ const PANEL_H: f32 = 104.0;
 
 /// Software-render the panel as premultiplied BGRA.
 fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) -> (Vec<u8>, i32, i32) {
-    let w = (PANEL_W * scale) as i32;
-    let h = (PANEL_H * scale) as i32;
+    // A bogus DPI reading must never produce a degenerate or absurd panel.
+    let scale = if scale.is_finite() { scale.clamp(0.5, 4.0) } else { 1.0 };
+    let w = ((PANEL_W * scale) as i32).max(1);
+    let h = ((PANEL_H * scale) as i32).max(1);
     let mut buf = vec![0u8; (w * h * 4) as usize];
     let radius = 12.0 * scale;
     let accent = if req.success { parse_accent(&req.accent_color) } else { (255u8, 90u8, 90u8) };
@@ -563,13 +760,23 @@ fn draw_text(
     color: (u8, u8, u8),
 ) {
     unsafe {
+        if text.is_empty() {
+            return;
+        }
         let tw = width.ceil() as i32;
         let th = height.ceil() as i32;
         if tw <= 0 || th <= 0 {
             return;
         }
         let screen_dc = GetDC(None);
+        if screen_dc.is_invalid() {
+            return;
+        }
         let dc = CreateCompatibleDC(Some(screen_dc));
+        if dc.is_invalid() {
+            ReleaseDC(None, screen_dc);
+            return;
+        }
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -588,6 +795,13 @@ fn draw_text(
             ReleaseDC(None, screen_dc);
             return;
         };
+        if bits.is_null() {
+            // No bit storage: the mask must never be read from it.
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(dc);
+            ReleaseDC(None, screen_dc);
+            return;
+        }
         let old_bmp = SelectObject(dc, bitmap.into());
         let font = CreateFontW(
             -(px as i32),

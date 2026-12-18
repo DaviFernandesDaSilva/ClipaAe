@@ -86,9 +86,9 @@ test('Windows screen mode persists and explains full display and audio capture',
   const clipPanel = page.locator('#settings-panel-clipping');
   await expect(clipPanel.getByLabel('System audio', { exact: true })).toBeVisible();
   await expect(clipPanel.getByLabel('Recording playback device', { exact: true })).toHaveCount(0);
-  await clipPanel.getByRole('radio', { name: 'Applications', exact: true }).check();
+  await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
   await expect(clipPanel.getByText('The Game track records all audio', { exact: false })).toBeVisible();
-  await expect(clipPanel.getByRole('radio', { name: 'System audio (Default Playback Device)', exact: true })).toBeChecked();
+  await expect(clipPanel.getByRole('button', { name: 'System sound', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await expect(page.getByRole('radiogroup', { name: 'Capture mode', exact: true }).getByRole('radio', { name: 'Screen', exact: true })).toBeChecked();
   await expect(page.getByText('Records everything visible on your primary display', { exact: false })).toBeVisible();

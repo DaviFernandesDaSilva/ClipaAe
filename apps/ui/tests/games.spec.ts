@@ -119,7 +119,7 @@ test('header says no game detected and Add game opens the picker popup', async (
   expect(saved.game_icons).toEqual({ 'brawlhalla.exe': GAME_ICON });
   expect(await calls(page, 'add_game_to_recorder')).toHaveLength(0);
   await expect(page.getByRole('searchbox', { name: 'Search running applications' })).toHaveCount(0);
-  await expect(page.getByText('Ready to capture — Brawlhalla', { exact: true })).toBeVisible();
+  await expect(page.getByText('ClipaAe recording — Brawlhalla', { exact: true })).toBeVisible();
   expect(errors).toEqual([]);
 });
 
@@ -184,7 +184,7 @@ test('settings games list starts expanded when short', async ({ page }) => {
 
 test('header names the detected game and hides Add game; screen mode never offers it', async ({ page }) => {
   await mockDesktop(page);
-  await expect(page.getByText('Ready to capture — Rocket League', { exact: true })).toBeVisible();
+  await expect(page.getByText('ClipaAe recording — Rocket League', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
 });
 

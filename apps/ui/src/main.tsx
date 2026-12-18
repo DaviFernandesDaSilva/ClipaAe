@@ -5,8 +5,10 @@ import { PlatformProvider } from './platform';
 import { LanguageProvider } from './i18n';
 import './styles.css';
 import { initializeTheme } from './theme';
+import { disableNativeContextMenu } from './contextMenu';
 
 initializeTheme();
+disableNativeContextMenu();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

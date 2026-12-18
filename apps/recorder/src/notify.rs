@@ -20,11 +20,26 @@ pub enum SaveOutcome {
     /// save, but announced through the same channel so the failure reads
     /// exactly like every other save outcome (balloon, sound, overlay).
     NoGame,
+    /// A capture session just started for a game (pretty game name), so
+    /// the user knows the hotkey is armed. Announced through the same
+    /// channel and gates as a finished save.
+    RecordingStarted(String),
+    /// A clip was requested with an unlisted game in focus and the game
+    /// was added automatically (pretty game name). Recording has only
+    /// just begun, so the notice tells the user to clip again in a bit
+    /// instead of pretending the press saved anything.
+    GameAutoAdded(String),
 }
 
 impl SaveOutcome {
     pub fn is_success(&self) -> bool {
-        matches!(self, SaveOutcome::ClipSaved(_) | SaveOutcome::RecordingSaved(_))
+        matches!(
+            self,
+            SaveOutcome::ClipSaved(_)
+                | SaveOutcome::RecordingSaved(_)
+                | SaveOutcome::RecordingStarted(_)
+                | SaveOutcome::GameAutoAdded(_)
+        )
     }
 }
 
@@ -58,11 +73,47 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
             truncate(error),
         ),
         SaveOutcome::NoGame => no_game_text(language),
+        SaveOutcome::RecordingStarted(game) => recording_started_text(game, language),
+        SaveOutcome::GameAutoAdded(game) => game_auto_added_text(game, language),
     }
 }
 
-/// Title and body for the on-screen overlay notice. Successes carry the
-/// product name; failures keep the plain wording so the problem reads first.
+/// Title and body for the "recording just started for this game" notice.
+pub fn recording_started_text(game: &str, language: Language) -> (String, String) {
+    if language.is_pt_br() {
+        (
+            format!("ClipaAe gravando — {game}"),
+            "Aperta o atalho pra salvar o clip.".into(),
+        )
+    } else {
+        (
+            format!("ClipaAe recording — {game}"),
+            "Press the hotkey to save the clip.".into(),
+        )
+    }
+}
+
+/// Title and body for the "unlisted game added by a clip press" notice.
+/// Honest about timing: recording only just started, so this press saved
+/// nothing and the next one will.
+pub fn game_auto_added_text(game: &str, language: Language) -> (String, String) {
+    if language.is_pt_br() {
+        (
+            format!("{game} adicionado"),
+            "O ClipaAe começou a gravar agora — aperta o atalho de novo daqui a pouco pra salvar o clip".into(),
+        )
+    } else {
+        (
+            format!("{game} added"),
+            "ClipaAe just started recording — press the hotkey again in a bit to save the clip".into(),
+        )
+    }
+}
+
+/// Title and body for the on-screen overlay notice. Saved clips carry the
+/// product name in the title; the recording-started and auto-added titles
+/// already name the game (and ClipaAe where it matters), and failures keep
+/// the plain wording so the problem reads first.
 pub fn overlay_text(outcome: &SaveOutcome, language: Language) -> (String, String) {
     let pt = language.is_pt_br();
     match outcome {
@@ -167,6 +218,80 @@ mod tests {
             overlay_text(&outcome, Language::En),
             no_game_text(Language::En)
         );
+    }
+
+    #[test]
+    fn recording_started_notice_names_the_game_in_both_languages() {
+        let outcome = SaveOutcome::RecordingStarted("Elden Ring".into());
+        assert!(outcome.is_success());
+        assert_eq!(
+            notification_text(&outcome, Language::PtBr),
+            (
+                "ClipaAe gravando — Elden Ring".into(),
+                "Aperta o atalho pra salvar o clip.".into()
+            )
+        );
+        assert_eq!(
+            notification_text(&outcome, Language::En),
+            (
+                "ClipaAe recording — Elden Ring".into(),
+                "Press the hotkey to save the clip.".into()
+            )
+        );
+        // The overlay title already carries the product name, so it
+        // matches the balloon instead of stacking a second suffix.
+        assert_eq!(
+            overlay_text(&outcome, Language::PtBr),
+            notification_text(&outcome, Language::PtBr)
+        );
+        assert_eq!(
+            overlay_text(&outcome, Language::En),
+            notification_text(&outcome, Language::En)
+        );
+    }
+
+    #[test]
+    fn game_auto_added_notice_is_honest_about_the_first_press() {
+        let outcome = SaveOutcome::GameAutoAdded("Hollow Knight: Silksong".into());
+        assert!(outcome.is_success());
+        assert_eq!(
+            notification_text(&outcome, Language::PtBr),
+            (
+                "Hollow Knight: Silksong adicionado".into(),
+                "O ClipaAe começou a gravar agora — aperta o atalho de novo daqui a pouco pra salvar o clip".into()
+            )
+        );
+        assert_eq!(
+            notification_text(&outcome, Language::En),
+            (
+                "Hollow Knight: Silksong added".into(),
+                "ClipaAe just started recording — press the hotkey again in a bit to save the clip".into()
+            )
+        );
+        assert_eq!(
+            overlay_text(&outcome, Language::PtBr),
+            notification_text(&outcome, Language::PtBr)
+        );
+        assert_eq!(
+            overlay_text(&outcome, Language::En),
+            notification_text(&outcome, Language::En)
+        );
+    }
+
+    #[test]
+    fn session_notices_never_call_the_recording_state_a_buffer() {
+        // Davi's wording rule: user-facing strings say ClipaAe is
+        // recording, never that a "buffer" is doing something.
+        for outcome in [
+            SaveOutcome::RecordingStarted("Elden Ring".into()),
+            SaveOutcome::GameAutoAdded("Elden Ring".into()),
+        ] {
+            for language in [Language::PtBr, Language::En] {
+                let (title, body) = notification_text(&outcome, language);
+                assert!(!title.to_lowercase().contains("buffer"), "{title}");
+                assert!(!body.to_lowercase().contains("buffer"), "{body}");
+            }
+        }
     }
 
     #[test]
