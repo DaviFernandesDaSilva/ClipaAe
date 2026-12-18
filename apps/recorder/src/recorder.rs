@@ -1433,6 +1433,7 @@ mod tests {
             clipper_enabled: None,
             screen_recording: Default::default(),
             perf: None,
+            undetected_game: None,
         }))
     }
 

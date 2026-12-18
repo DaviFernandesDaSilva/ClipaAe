@@ -73,6 +73,22 @@ pub fn overlay_text(outcome: &SaveOutcome, language: Language) -> (String, Strin
     }
 }
 
+/// Title and body for the "hotkey pressed with nothing recording" notice,
+/// so a clip request never fails silently.
+pub fn no_game_text(language: Language) -> (String, String) {
+    if language.is_pt_br() {
+        (
+            "Nenhum jogo sendo gravado".into(),
+            "Abre um jogo da lista ou adiciona o .exe nas configurações.".into(),
+        )
+    } else {
+        (
+            "No game is being recorded".into(),
+            "Open a game from your list or add its .exe in Settings.".into(),
+        )
+    }
+}
+
 fn file_label(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
@@ -117,6 +133,12 @@ mod tests {
         assert_eq!(overlay_text(&clip, Language::En).0, "Clip saved in ClipaAe!");
         let failed = SaveOutcome::ClipFailed("disk full".into());
         assert_eq!(overlay_text(&failed, Language::PtBr).0, "Falha ao salvar o clip");
+    }
+
+    #[test]
+    fn no_game_notice_is_localized() {
+        assert_eq!(no_game_text(Language::PtBr).0, "Nenhum jogo sendo gravado");
+        assert_eq!(no_game_text(Language::En).0, "No game is being recorded");
     }
 
     #[test]

@@ -1,26 +1,52 @@
 //! On-demand window titles + Toolhelp filenames; no game process handles or polling.
+//!
+//! The picker shows "big" applications first: windows covering a good
+//! share of their monitor or processes with a heavy working set. Each
+//! entry carries the executable's real icon as a PNG data URL.
 use std::collections::HashMap;
 
 use encore_common::processes::{self, ProcessInfo};
 use serde::Serialize;
-use windows::Win32::Foundation::{HWND, LPARAM, RECT};
+use windows::core::PCWSTR;
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetMonitorInfoW,
+    MonitorFromWindow, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, MONITORINFO,
+    MONITOR_DEFAULTTOPRIMARY, RGBQUAD,
+};
+use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClientRect, GetWindow, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, GW_OWNER,
+    DestroyIcon, DrawIconEx, EnumWindows, GetClientRect, GetWindow, GetWindowTextW,
+    GetWindowThreadProcessId, IsWindowVisible, DI_NORMAL, GW_OWNER, HICON,
 };
 
 #[derive(Debug, Serialize)]
 pub struct CaptureApplication {
     exe: String,
     title: String,
+    memory_mb: u64,
+    fullscreen: bool,
+    big: bool,
+    icon: Option<String>,
 }
 
 struct Candidate {
     pid: u32,
     title: String,
     area: u64,
+    monitor_area: u64,
     owned: bool,
 }
+
+/// A window counts as fullscreen when it covers this share of its monitor.
+const FULLSCREEN_COVERAGE: f64 = 0.90;
+/// A window counts as "big" at this share of its monitor, or by memory.
+const BIG_COVERAGE: f64 = 0.35;
+const BIG_MEMORY_MB: u64 = 200;
 
 unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
     if !IsWindowVisible(hwnd).as_bool() {
@@ -42,21 +68,71 @@ unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::c
     let mut text = [0u16; 512];
     let len = GetWindowTextW(hwnd, &mut text);
     if len > 0 {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor_area = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let mon = info.rcMonitor;
+            (mon.right - mon.left).max(0) as u64 * (mon.bottom - mon.top).max(0) as u64
+        } else {
+            0
+        };
         let candidates = &mut *(data.0 as *mut Vec<Candidate>);
         candidates.push(Candidate {
             pid,
             title: String::from_utf16_lossy(&text[..len as usize]),
             area: (rect.right - rect.left) as u64 * (rect.bottom - rect.top) as u64,
+            monitor_area,
             owned: GetWindow(hwnd, GW_OWNER).is_ok(),
         });
     }
     true.into()
 }
 
+/// Working-set size in MB, summed per executable name (lowercase key).
+fn memory_by_exe(processes: &[ProcessInfo]) -> HashMap<String, u64> {
+    let mut totals: HashMap<String, u64> = HashMap::new();
+    for process in processes {
+        let bytes = process_working_set(process.pid);
+        if bytes > 0 {
+            *totals.entry(process.exe.to_ascii_lowercase()).or_default() += bytes;
+        }
+    }
+    totals
+        .into_iter()
+        .map(|(exe, bytes)| (exe, bytes / (1024 * 1024)))
+        .collect()
+}
+
+fn process_working_set(pid: u32) -> u64 {
+    unsafe {
+        let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
+            return 0;
+        };
+        let mut counters = PROCESS_MEMORY_COUNTERS {
+            cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
+            ..Default::default()
+        };
+        let ok = K32GetProcessMemoryInfo(handle, &mut counters, counters.cb).as_bool();
+        let _ = CloseHandle(handle);
+        if ok {
+            counters.WorkingSetSize as u64
+        } else {
+            0
+        }
+    }
+}
+
+/// Pure selection: dedupe by executable (preferring the main window),
+/// drop shells and ClipaAe itself, classify fullscreen/big, and sort
+/// fullscreen first, then by memory, then by title.
 fn select_applications(
     candidates: Vec<Candidate>,
     processes: &[ProcessInfo],
-) -> Vec<CaptureApplication> {
+    memory_mb: &HashMap<String, u64>,
+) -> Vec<(CaptureApplication, u32)> {
     let filenames: HashMap<_, _> = processes.iter().map(|p| (p.pid, &p.exe)).collect();
     let mut selected: HashMap<String, (String, Candidate)> = HashMap::new();
     for candidate in candidates {
@@ -69,6 +145,7 @@ fn select_applications(
             || matches!(
                 key.as_str(),
                 "encore-ui.exe"
+                    | "clipaae-ui.exe"
                     | "clipaae-recorder.exe"
                     | "msedgewebview2.exe"
                     | "explorer.exe"
@@ -88,14 +165,39 @@ fn select_applications(
             selected.insert(key, ((*exe).clone(), candidate));
         }
     }
-    let mut result: Vec<_> = selected
+    let mut result: Vec<(CaptureApplication, u32)> = selected
         .into_values()
-        .map(|(exe, window)| CaptureApplication {
-            exe,
-            title: window.title,
+        .map(|(exe, window)| {
+            let coverage = if window.monitor_area > 0 {
+                window.area as f64 / window.monitor_area as f64
+            } else {
+                0.0
+            };
+            let fullscreen = coverage >= FULLSCREEN_COVERAGE;
+            let memory = memory_mb
+                .get(&exe.to_ascii_lowercase())
+                .copied()
+                .unwrap_or(0);
+            let big = fullscreen || coverage >= BIG_COVERAGE || memory >= BIG_MEMORY_MB;
+            (
+                CaptureApplication {
+                    exe,
+                    title: window.title,
+                    memory_mb: memory,
+                    fullscreen,
+                    big,
+                    icon: None,
+                },
+                window.pid,
+            )
         })
         .collect();
-    result.sort_by_key(|app| (app.title.to_lowercase(), app.exe.to_ascii_lowercase()));
+    result.sort_by(|(a, _), (b, _)| {
+        b.fullscreen
+            .cmp(&a.fullscreen)
+            .then(b.memory_mb.cmp(&a.memory_mb))
+            .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
+    });
     result
 }
 
@@ -109,7 +211,236 @@ pub fn running_applications() -> Result<Vec<CaptureApplication>, String> {
         )
     }
     .map_err(|e| format!("Could not list running applications: {e}"))?;
-    Ok(select_applications(candidates, &processes))
+    let memory = memory_by_exe(&processes);
+    let mut icons: HashMap<String, Option<String>> = HashMap::new();
+    Ok(select_applications(candidates, &processes, &memory)
+        .into_iter()
+        .map(|(mut app, pid)| {
+            app.icon = icons
+                .entry(app.exe.to_ascii_lowercase())
+                .or_insert_with(|| icon_data_url(pid))
+                .clone();
+            app
+        })
+        .collect())
+}
+
+// --- Executable icons ------------------------------------------------------
+
+const ICON_SIZE: i32 = 32;
+
+/// The executable's icon as a PNG data URL, or `None` when it cannot be
+/// read (protected process, missing icon).
+fn icon_data_url(pid: u32) -> Option<String> {
+    let icon = load_icon(pid)?;
+    let rgba = render_icon_rgba(icon, ICON_SIZE);
+    unsafe {
+        let _ = DestroyIcon(icon);
+    }
+    let rgba = rgba?;
+    let png = encode_png_rgba(ICON_SIZE as u32, ICON_SIZE as u32, &rgba);
+    Some(format!("data:image/png;base64,{}", base64_encode(&png)))
+}
+
+fn load_icon(pid: u32) -> Option<HICON> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut path_buf = [0u16; 1024];
+        let mut len = path_buf.len() as u32;
+        let queried = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            windows::core::PWSTR(path_buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        queried.ok()?;
+        if len == 0 {
+            return None;
+        }
+        let mut info = SHFILEINFOW::default();
+        let result = SHGetFileInfoW(
+            PCWSTR(path_buf.as_ptr()),
+            windows::Win32::Storage::FileSystem::FILE_FLAGS_AND_ATTRIBUTES(0),
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if result == 0 || info.hIcon.is_invalid() {
+            None
+        } else {
+            Some(info.hIcon)
+        }
+    }
+}
+
+/// Render the icon over black and over white, then recover straight
+/// (unpremultiplied) RGBA: alpha = 255 - (white - black), colour =
+/// black / alpha. Works for both alpha icons and legacy mask icons.
+fn render_icon_rgba(icon: HICON, size: i32) -> Option<Vec<u8>> {
+    let on_black = render_icon_over(icon, size, 0)?;
+    let on_white = render_icon_over(icon, size, 255)?;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    for i in (0..rgba.len()).step_by(4) {
+        // DIB pixels are BGRA; alpha from the strongest channel difference.
+        let diff = (0..3)
+            .map(|c| on_white[i + c].saturating_sub(on_black[i + c]))
+            .max()
+            .unwrap_or(0);
+        let alpha = 255 - diff;
+        rgba[i + 3] = alpha;
+        if alpha > 0 {
+            for c in 0..3 {
+                // Unpremultiply: black render holds colour * alpha.
+                rgba[i + (2 - c)] = ((on_black[i + c] as u32 * 255) / alpha as u32).min(255) as u8;
+            }
+        }
+    }
+    Some(rgba)
+}
+
+fn render_icon_over(icon: HICON, size: i32, background: u8) -> Option<Vec<u8>> {
+    unsafe {
+        let screen_dc = GetDC(None);
+        let dc = CreateCompatibleDC(Some(screen_dc));
+        let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: size,
+                biHeight: -size,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: 0,
+                ..Default::default()
+            },
+            bmiColors: [RGBQUAD::default()],
+        };
+        let bitmap = CreateDIBSection(
+            Some(dc),
+            &info,
+            windows::Win32::Graphics::Gdi::DIB_RGB_COLORS,
+            &mut bits,
+            None,
+            0,
+        )
+        .ok()?;
+        let old = SelectObject(dc, bitmap.into());
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u8, (size * size * 4) as usize);
+        for px in pixels.chunks_exact_mut(4) {
+            px[0] = background;
+            px[1] = background;
+            px[2] = background;
+            px[3] = 255;
+        }
+        let drawn = DrawIconEx(dc, 0, 0, icon, size, size, 0, None, DI_NORMAL);
+        let bgra = pixels.to_vec();
+        SelectObject(dc, old);
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(None, screen_dc);
+        drawn.ok()?;
+        Some(bgra)
+    }
+}
+
+// --- Minimal PNG + base64 (no new dependencies) ---------------------------
+
+fn encode_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((width * height * 4 + height) as usize);
+    for y in 0..height as usize {
+        raw.push(0); // filter: none
+        let row = y * width as usize * 4;
+        raw.extend_from_slice(&rgba[row..row + width as usize * 4]);
+    }
+    let mut png = Vec::new();
+    png.extend_from_slice(&[137, 80, 78, 71, 13, 10, 26, 10]);
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&width.to_be_bytes());
+    ihdr.extend_from_slice(&height.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]); // 8-bit RGBA
+    write_chunk(&mut png, b"IHDR", &ihdr);
+    write_chunk(&mut png, b"IDAT", &zlib_store(&raw));
+    write_chunk(&mut png, b"IEND", &[]);
+    png
+}
+
+fn write_chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+    png.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    png.extend_from_slice(kind);
+    png.extend_from_slice(data);
+    let mut crc_data = Vec::with_capacity(4 + data.len());
+    crc_data.extend_from_slice(kind);
+    crc_data.extend_from_slice(data);
+    png.extend_from_slice(&crc32(&crc_data).to_be_bytes());
+}
+
+/// zlib stream of stored (uncompressed) deflate blocks.
+fn zlib_store(data: &[u8]) -> Vec<u8> {
+    let mut out = vec![0x78, 0x01];
+    let mut chunks = data.chunks(65535).peekable();
+    if data.is_empty() {
+        out.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+    }
+    while let Some(chunk) = chunks.next() {
+        let last = chunks.peek().is_none();
+        out.push(if last { 1 } else { 0 });
+        let len = chunk.len() as u16;
+        out.extend_from_slice(&len.to_le_bytes());
+        out.extend_from_slice(&(!len).to_le_bytes());
+        out.extend_from_slice(chunk);
+    }
+    out.extend_from_slice(&adler32(data).to_be_bytes());
+    out
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xffff_ffffu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(ALPHABET[(b[0] >> 2) as usize] as char);
+        out.push(ALPHABET[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
 }
 
 pub fn executable_filename(path: &std::path::Path) -> Result<String, String> {
@@ -126,6 +457,16 @@ pub fn executable_filename(path: &std::path::Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn window(pid: u32, title: &str, area: u64, monitor_area: u64, owned: bool) -> Candidate {
+        Candidate {
+            pid,
+            title: title.into(),
+            area,
+            monitor_area,
+            owned,
+        }
+    }
 
     #[test]
     fn picker_uses_real_filenames_deduplicates_and_prefers_the_main_window() {
@@ -146,25 +487,118 @@ mod tests {
                 exe: "explorer.exe".into(),
             },
         ];
-        let window = |pid, title: &str, area, owned| Candidate {
-            pid,
-            title: title.into(),
-            area,
-            owned,
-        };
+        let monitor = 1920 * 1080;
         let apps = select_applications(
             vec![
-                window(1, "Crash dialog", 100000, true),
-                window(1, "New Game", 50000, false),
-                window(2, "Splash", 10000, false),
-                window(3, "Downloads", 100000, false),
-                window(99, "Departed process", 100000, false),
+                window(1, "Crash dialog", 100000, monitor, true),
+                window(1, "New Game", 50000, monitor, false),
+                window(2, "Splash", 10000, monitor, false),
+                window(3, "Downloads", 100000, monitor, false),
+                window(99, "Departed process", 100000, monitor, false),
             ],
             &processes,
+            &HashMap::new(),
         );
         assert_eq!(apps.len(), 1);
-        assert_eq!(apps[0].exe, "NewGame-Win64-Shipping.exe");
-        assert_eq!(apps[0].title, "New Game");
+        assert_eq!(apps[0].0.exe, "NewGame-Win64-Shipping.exe");
+        assert_eq!(apps[0].0.title, "New Game");
+    }
+
+    #[test]
+    fn picker_classifies_fullscreen_and_big_and_sorts_them_first() {
+        let processes = vec![
+            ProcessInfo {
+                pid: 1,
+                parent: 0,
+                exe: "game.exe".into(),
+            },
+            ProcessInfo {
+                pid: 2,
+                parent: 0,
+                exe: "brave.exe".into(),
+            },
+            ProcessInfo {
+                pid: 3,
+                parent: 0,
+                exe: "notepad.exe".into(),
+            },
+            ProcessInfo {
+                pid: 4,
+                parent: 0,
+                exe: "heavy.exe".into(),
+            },
+        ];
+        let monitor = 1920 * 1080;
+        let memory = HashMap::from([
+            ("game.exe".to_string(), 1200),
+            ("brave.exe".to_string(), 800),
+            ("notepad.exe".to_string(), 12),
+            ("heavy.exe".to_string(), 450),
+        ]);
+        let apps = select_applications(
+            vec![
+                window(3, "Notes", 400 * 300, monitor, false),
+                window(2, "YouTube - Brave", 1280 * 720, monitor, false),
+                window(1, "Game", monitor, monitor, false),
+                window(4, "Heavy Tool", 500 * 400, monitor, false),
+            ],
+            &processes,
+            &memory,
+        );
+        let exes: Vec<&str> = apps.iter().map(|(a, _)| a.exe.as_str()).collect();
+        assert_eq!(exes, ["game.exe", "brave.exe", "heavy.exe", "notepad.exe"]);
+        assert!(apps[0].0.fullscreen && apps[0].0.big);
+        assert!(
+            !apps[1].0.fullscreen && apps[1].0.big,
+            "large window counts as big"
+        );
+        assert!(apps[2].0.big, "memory alone counts as big");
+        assert!(!apps[3].0.big, "small light app is not big");
+    }
+
+    #[test]
+    fn png_encoder_writes_a_valid_stored_stream() {
+        // 2x1: opaque red, transparent black.
+        let rgba = [255, 0, 0, 255, 0, 0, 0, 0];
+        let png = encode_png_rgba(2, 1, &rgba);
+        assert_eq!(&png[..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+        // Walk chunks, verify CRCs, and inflate the stored IDAT by hand.
+        let mut pos = 8;
+        let mut idat = Vec::new();
+        let mut saw_iend = false;
+        while pos < png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let kind = &png[pos + 4..pos + 8];
+            let data = &png[pos + 8..pos + 8 + len];
+            let crc = u32::from_be_bytes(png[pos + 8 + len..pos + 12 + len].try_into().unwrap());
+            let mut crc_data = kind.to_vec();
+            crc_data.extend_from_slice(data);
+            assert_eq!(crc, crc32(&crc_data), "chunk CRC");
+            if kind == b"IDAT" {
+                idat.extend_from_slice(data);
+            }
+            if kind == b"IEND" {
+                saw_iend = true;
+            }
+            pos += 12 + len;
+        }
+        assert!(saw_iend);
+        assert_eq!(&idat[..2], &[0x78, 0x01]);
+        assert_eq!(idat[2], 1, "single final stored block");
+        let stored_len = u16::from_le_bytes(idat[3..5].try_into().unwrap()) as usize;
+        let raw = &idat[7..7 + stored_len];
+        assert_eq!(raw, &[0, 255, 0, 0, 255, 0, 0, 0, 0]);
+        let adler = u32::from_be_bytes(idat[7 + stored_len..11 + stored_len].try_into().unwrap());
+        assert_eq!(adler, adler32(raw));
+    }
+
+    #[test]
+    fn base64_matches_known_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
     }
 
     #[test]

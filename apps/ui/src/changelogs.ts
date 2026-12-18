@@ -1,0 +1,91 @@
+/**
+ * Per-version "What's new" notes shown once after an update.
+ *
+ * Release checklist: add the new version's entry here before tagging
+ * (see docs/RELEASE.md). Versions without an entry show nothing.
+ */
+export interface ChangelogItem {
+  /** lucide-react icon name, resolved in WhatsNewModal. */
+  icon?: string;
+  pt: string;
+  en: string;
+}
+
+export interface ChangelogEntry {
+  items: ChangelogItem[];
+}
+
+export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.1.5': {
+    items: [
+      {
+        icon: 'BellRing',
+        pt: 'Jogo fora da lista? Agora o ClipaAe avisa na tela e começa a gravar com um clique',
+        en: 'Game not on the list? ClipaAe now tells you on screen and starts recording with one click',
+      },
+      {
+        icon: 'Keyboard',
+        pt: 'Atalho de clip sem jogo aberto agora avisa, em vez de ficar em silêncio',
+        en: 'Pressing the clip hotkey with no game running now tells you, instead of staying silent',
+      },
+      {
+        icon: 'Gamepad2',
+        pt: 'Seletor de jogos renovado: só os apps grandes, com ícone e consumo de RAM',
+        en: 'New game picker: only the big apps, with icons and RAM usage',
+      },
+      {
+        icon: 'Sparkles',
+        pt: 'Mais jogos detectados de cara: Silksong, Elden Ring, Cyberpunk 2077 e outros',
+        en: 'More games detected out of the box: Silksong, Elden Ring, Cyberpunk 2077 and more',
+      },
+    ],
+  },
+};
+
+export interface WhatsNewDecision {
+  /** Show the modal for the current version. */
+  show: boolean;
+  /** Record the current version as seen right away (silently). */
+  markSeen: boolean;
+  /** The changelog entry to display when `show` is true. */
+  entry?: ChangelogEntry;
+}
+
+/** Numeric dotted-version compare: negative, zero, or positive. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/**
+ * Decide whether to show the "What's new" modal on startup.
+ *
+ * - Fresh install (`lastSeenVersion` empty, onboarding not done): the
+ *   onboarding covers the welcome, so record the version silently.
+ * - Config from before this feature (`lastSeenVersion` empty, onboarding
+ *   done): treat as an update and show the current version's notes.
+ * - Same or older version than last seen: nothing.
+ * - Newer version without a changelog entry: record silently.
+ */
+export function whatsNewDecision(
+  currentVersion: string,
+  lastSeenVersion: string,
+  onboardingDone: boolean,
+  changelogs: Record<string, ChangelogEntry> = CHANGELOGS,
+): WhatsNewDecision {
+  if (!lastSeenVersion) {
+    if (!onboardingDone) return { show: false, markSeen: true };
+    const entry = changelogs[currentVersion];
+    return entry ? { show: true, markSeen: false, entry } : { show: false, markSeen: true };
+  }
+  if (compareVersions(currentVersion, lastSeenVersion) <= 0) {
+    return { show: false, markSeen: false };
+  }
+  const entry = changelogs[currentVersion];
+  return entry ? { show: true, markSeen: false, entry } : { show: false, markSeen: true };
+}

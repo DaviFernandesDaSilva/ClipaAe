@@ -36,6 +36,8 @@ pub struct IpcShared {
     pub control_ack: ControlAck,
     pub config: Arc<Mutex<Config>>,
     pub screen: Mutex<ScreenRecorder>,
+    /// Decisions about undetected games, applied by the supervisor.
+    pub game_actions: mpsc::Sender<crate::prompt::GameAction>,
 }
 
 fn window_control(hwnd: isize, message: u32, parameter: usize, ack: &ControlAck) -> IpcResponse {
@@ -158,6 +160,26 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         crate::sound::play_clip_sound(sound);
                         IpcResponse::Ok
                     }
+                    Ok(IpcRequest::AddGame(exe)) => {
+                        if encore_common::processes::valid_executable(&exe) {
+                            let _ = shared.game_actions.send(crate::prompt::GameAction::AddGame(exe));
+                            IpcResponse::Ok
+                        } else {
+                            IpcResponse::Err("Enter an executable filename such as Game.exe".into())
+                        }
+                    }
+                    Ok(IpcRequest::IgnoreGame(exe)) => {
+                        if encore_common::processes::valid_executable(&exe) {
+                            let _ = shared.game_actions.send(crate::prompt::GameAction::IgnoreGame(exe));
+                            IpcResponse::Ok
+                        } else {
+                            IpcResponse::Err("Enter an executable filename such as Game.exe".into())
+                        }
+                    }
+                    Ok(IpcRequest::UseScreenCapture) => {
+                        let _ = shared.game_actions.send(crate::prompt::GameAction::UseScreenCapture);
+                        IpcResponse::Ok
+                    }
                     Ok(IpcRequest::PreviewOverlay) => {
                         let cfg = shared.config.lock().unwrap().clone();
                         let newest_clip = std::fs::read_dir(&cfg.clips_dir).ok().and_then(|entries| {
@@ -254,6 +276,7 @@ mod tests {
                 clipper_enabled: None,
                 screen_recording: Default::default(),
             perf: None,
+            undetected_game: None,
         }));
         let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let shared = Arc::new(IpcShared {
@@ -262,6 +285,7 @@ mod tests {
             control_ack: Mutex::new(None),
             config: Arc::new(Mutex::new(Config::default())),
             screen: Mutex::new(ScreenRecorder::new(screen)),
+            game_actions: mpsc::channel().0,
         });
         let stop = Arc::new(AtomicBool::new(false));
         let p_srv = pipe.clone();

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { ClipRecord, Config, PerfStats, RecorderStatus } from '../src/types';
+import type { CaptureApplication, ClipRecord, Config, PerfStats, RecorderStatus } from '../src/types';
 
 export const config: Config = {
   mode: 'GameDetection',
@@ -32,6 +32,11 @@ export const config: Config = {
   onboarding_done: true,
   clips_dir: 'C:\\Videos\\Encore',
   games: ['RocketLeague.exe', 'cs2.exe'],
+  ignored_games: [],
+  defaults_version: 1,
+  // Far-future version: the "What's new" modal never shows by default,
+  // whatever the app version becomes. Specs override it when needed.
+  last_seen_version: '999.0.0',
 };
 const now = Math.floor(Date.now() / 1000);
 export const clips: ClipRecord[] = [
@@ -77,9 +82,9 @@ declare global {
 export async function mockDesktop(
   page: Page,
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
-    captureApplications?: { exe: string; title: string }[]; captureApplicationsError?: boolean; pickedGame?: string | null;
+    captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -117,6 +122,7 @@ export async function mockDesktop(
             last_clip: null,
             error: null,
             perf: options.perf ?? null,
+            undetected_game: options.undetectedGame ?? null,
           };
       let permissions: Record<string, unknown> = {
         running: true, bundle_id: 'com.encore.recorder', app_name: 'Encore Recorder', screen: 'granted',
@@ -190,8 +196,9 @@ export async function mockDesktop(
             case 'list_capture_applications':
               if (options.captureApplicationsError) throw new Error('Window enumeration failed');
               return options.captureApplications ?? [
-                { exe: 'RocketLeague.exe', title: 'Rocket League' },
-                { exe: 'NewGame-Win64-Shipping.exe', title: 'My New Game' },
+                { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1400, fullscreen: true, big: true, icon: null },
+                { exe: 'NewGame-Win64-Shipping.exe', title: 'My New Game', memory_mb: 900, fullscreen: false, big: true, icon: null },
+                { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
               ];
             case 'pick_game_executable':
               return options.pickedGame === undefined ? 'OfflineGame.exe' : options.pickedGame;
@@ -211,6 +218,14 @@ export async function mockDesktop(
               return;
             case 'export_diagnostics':
               return 'C:\\Users\\Test\\Downloads\\clipaae-diagnostico-20261216-2330.zip';
+            case 'add_game_to_recorder':
+              if (status) status = { ...status, undetected_game: null };
+              cfg = { ...cfg, games: [...cfg.games, args.exe] };
+              return;
+            case 'ignore_game_in_recorder':
+              if (status) status = { ...status, undetected_game: null };
+              cfg = { ...cfg, ignored_games: [...(cfg.ignored_games ?? []), args.exe] };
+              return;
             case 'preview_overlay':
               (window as any).__overlayPreviews = ((window as any).__overlayPreviews ?? 0) + 1;
               return;

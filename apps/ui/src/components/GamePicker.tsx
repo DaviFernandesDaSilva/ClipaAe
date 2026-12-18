@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
-import { Check, FolderOpen, Gamepad2, Plus, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, FolderOpen, Gamepad2, Plus, RefreshCw } from 'lucide-react';
 import { listCaptureApplications, pickGameExecutable } from '../api';
 import type { CaptureApplication } from '../types';
 import { usePlatform } from '../platform';
 import { useT } from '../i18n';
+import { knownGameName, prettyGameName } from '../prettyGameName';
 
 export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: string) => void }) {
   const t = useT();
@@ -15,6 +16,7 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [search, setSearch] = useState('');
+  const [showAll, setShowAll] = useState(false);
   const [manual, setManual] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [addedMessage, setAddedMessage] = useState<string | null>(null);
@@ -71,7 +73,16 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
     setManual('');
   };
 
-  const filtered = applications.filter((app) => `${app.title} ${app.exe}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const query = search.trim().toLowerCase();
+  // Searching looks at every application; browsing shows only the big
+  // ones (fullscreen, large window, or heavy) until "show all" is on.
+  const visible = applications.filter((app) => {
+    if (query) {
+      return `${app.title} ${app.exe} ${prettyGameName(app.exe)}`.toLowerCase().includes(query);
+    }
+    return showAll || app.big;
+  });
+  const hiddenCount = applications.filter((app) => !app.big).length;
 
   return (
     <div className="game-picker">
@@ -94,15 +105,28 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
           </button>
         </div>
         {loading ? <p className="capture-mode-help" role="status">{t('gamepicker.loadingApps')}</p>
-          : !error && filtered.length === 0 ? <p className="capture-mode-help" role="status">
+          : !error && visible.length === 0 ? <p className="capture-mode-help" role="status">
             {applications.length === 0 ? t('gamepicker.noWindows')
               : t('gamepicker.noMatches')}
           </p>
           : <ul className="running-games">
-            {filtered.map((app) => {
+            {visible.map((app) => {
               const added = hasGame(app.exe);
+              const displayName = knownGameName(app.exe) ?? app.title;
               return <li key={app.exe.toLowerCase()}>
-                <div><strong>{app.title}</strong><span className="mono">{app.exe}</span></div>
+                <span className="running-game-icon" aria-hidden="true">
+                  {app.icon
+                    ? <img src={app.icon} alt="" width={28} height={28} />
+                    : <Gamepad2 size={20} />}
+                </span>
+                <div className="running-game-info">
+                  <strong>{displayName}</strong>
+                  <span className="running-game-meta">
+                    <span className="mono">{app.exe}</span>
+                    {app.fullscreen && <span className="app-badge">{t('gamepicker.fullscreen')}</span>}
+                    {app.memory_mb > 0 && <span className="app-badge">{t('gamepicker.memoryMb', { mb: app.memory_mb })}</span>}
+                  </span>
+                </div>
                 <button type="button" className="btn-secondary" disabled={added}
                   aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => add(app.exe)}>
                   {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
@@ -110,6 +134,13 @@ export function GamePicker({ games, onAdd }: { games: string[]; onAdd: (exe: str
               </li>;
             })}
           </ul>}
+        {!loading && !query && hiddenCount > 0 && (
+          <button type="button" className="btn-secondary game-picker-show-all" aria-expanded={showAll}
+            onClick={() => setShowAll(!showAll)}>
+            {showAll ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            {showAll ? t('gamepicker.showBigOnly') : t('gamepicker.showAll')}
+          </button>
+        )}
       </div>}
       {error && <p className="update-error" role="alert">{error}</p>}
       <p className="capture-mode-help game-picker-feedback" role="status">{addedMessage}</p>

@@ -39,7 +39,7 @@ test('Linux first run explains how to open existing clips', async ({ page }) => 
 
 test('native macOS settings preserve application identifiers and Command shortcuts', async ({ page }) => {
   const errors = await mockDesktop(page, { platform: 'macos', nativeRecording: true,
-    captureApplications: [{ exe: 'com.example.game', title: 'My Mac Game' }],
+    captureApplications: [{ exe: 'com.example.game', title: 'My Mac Game', memory_mb: 0, fullscreen: false, big: true, icon: null }],
     audioApplications: ['com.example.game', 'com.hnc.Discord'] });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const clipPanel = page.locator('#settings-panel-clipping');

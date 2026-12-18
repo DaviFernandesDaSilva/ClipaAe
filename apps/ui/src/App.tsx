@@ -1,12 +1,14 @@
 import { usePlatform } from './platform';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
+  addGameToRecorder,
   buildMontage,
   copyClipToClipboard,
   deleteClip,
   exportVertical,
   getConfig,
   getRecorderStatus,
+  ignoreGameInRecorder,
   pauseScreenRecording,
   revealInExplorer,
   saveConfig,
@@ -25,6 +27,11 @@ import { LibraryView } from './components/LibraryView';
 import { MontageModal } from './components/MontageModal';
 import { SettingsModal } from './components/SettingsModal';
 import { OnboardingModal } from './components/OnboardingModal';
+import { WhatsNewModal } from './components/WhatsNewModal';
+import { whatsNewDecision, type ChangelogEntry } from './changelogs';
+import { prettyGameName } from './prettyGameName';
+import { version as APP_VERSION } from '../package.json';
+import { BellRing } from 'lucide-react';
 import { TopBar } from './components/TopBar';
 import { useTheme } from './theme';
 import { useLanguage, useT } from './i18n';
@@ -357,6 +364,71 @@ export function App() {
     });
   }, [performSaveConfig]);
 
+  // "What's new" popup: once per version, after an update. Fresh
+  // installs record the version silently (onboarding is the welcome).
+  const [whatsNew, setWhatsNew] = useState<ChangelogEntry | null>(null);
+  const whatsNewCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!config || whatsNewCheckedRef.current) return;
+    whatsNewCheckedRef.current = true;
+    const decision = whatsNewDecision(APP_VERSION, config.last_seen_version ?? '', config.onboarding_done);
+    if (decision.show && decision.entry) {
+      setWhatsNew(decision.entry);
+    } else if (decision.markSeen) {
+      void handleSaveConfig({ ...config, last_seen_version: APP_VERSION }).catch(() => {});
+    }
+  }, [config, handleSaveConfig]);
+
+  const closeWhatsNew = useCallback(() => {
+    setWhatsNew(null);
+    if (configRef.current) {
+      void handleSaveConfig({ ...configRef.current, last_seen_version: APP_VERSION }).catch(() => {});
+    }
+  }, [handleSaveConfig]);
+
+  // The recorder can change the config itself (undetected-game prompt,
+  // tray actions). Refetch when its prompt resolves or the mode drifts,
+  // so a later settings save does not overwrite those changes.
+  const previousUndetectedRef = useRef<string | null>(null);
+  useEffect(() => {
+    const current = status?.undetected_game ?? null;
+    const resolved = previousUndetectedRef.current !== null && current === null;
+    previousUndetectedRef.current = current;
+    const modeDrift = !!status && !!config && status.mode !== config.mode;
+    if ((!resolved && !modeDrift) || settingsOpen) return;
+    getConfig()
+      .then((fresh) => {
+        configRef.current = fresh;
+        setConfig(fresh);
+      })
+      .catch(() => {});
+  }, [status?.undetected_game, status?.mode, config?.mode, settingsOpen]);
+
+  const [undetectedBusy, setUndetectedBusy] = useState(false);
+  const handleUndetected = async (action: 'add' | 'ignore') => {
+    const exe = status?.undetected_game;
+    if (!exe || undetectedBusy) return;
+    setUndetectedBusy(true);
+    try {
+      if (action === 'add') await addGameToRecorder(exe);
+      else await ignoreGameInRecorder(exe);
+      pushToast('success', t(action === 'add' ? 'undetected.added' : 'undetected.ignored', { game: prettyGameName(exe) }));
+      const [freshStatus, freshConfig] = await Promise.all([
+        getRecorderStatus().catch(() => null),
+        getConfig().catch(() => null),
+      ]);
+      if (freshStatus) setStatus(freshStatus);
+      if (freshConfig) {
+        configRef.current = freshConfig;
+        setConfig(freshConfig);
+      }
+    } catch {
+      pushToast('error', t('undetected.actionError'));
+    } finally {
+      setUndetectedBusy(false);
+    }
+  };
+
   // New-clip badges: a clip stays "new" until the user interacts with
   // it, 20 minutes pass with the library open, or the app closes
   // (closing marks everything seen on the Rust side).
@@ -581,6 +653,23 @@ export function App() {
 
       <UpdateNotice updater={updater} />
 
+      {status?.undetected_game && (
+        <div className="undetected-banner" role="status">
+          <BellRing size={16} aria-hidden="true" />
+          <p>{t('undetected.banner', { game: prettyGameName(status.undetected_game) })}</p>
+          <div className="undetected-banner-actions">
+            <button type="button" className="btn-primary" disabled={undetectedBusy}
+              onClick={() => void handleUndetected('add')}>
+              {t('undetected.add')}
+            </button>
+            <button type="button" className="btn-ghost" disabled={undetectedBusy}
+              onClick={() => void handleUndetected('ignore')}>
+              {t('undetected.ignore')}
+            </button>
+          </div>
+        </div>
+      )}
+
       {activeClip ? (
         <EditorView
           theme={theme.resolved}
@@ -627,7 +716,7 @@ export function App() {
           onFinish={(next) => {
             void (async () => {
               try {
-                await handleSaveConfig({ ...next, onboarding_done: true });
+                await handleSaveConfig({ ...next, onboarding_done: true, last_seen_version: APP_VERSION });
                 if (next.start_clipper_on_launch && platform.recording) {
                   await startRecorder().catch(() => {});
                 }
@@ -637,6 +726,10 @@ export function App() {
             })();
           }}
         />
+      )}
+
+      {whatsNew && config?.onboarding_done && (
+        <WhatsNewModal version={APP_VERSION} entry={whatsNew} onClose={closeWhatsNew} />
       )}
 
       {settingsOpen && config && (

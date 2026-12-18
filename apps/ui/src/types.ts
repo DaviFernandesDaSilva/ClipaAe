@@ -45,6 +45,12 @@ export interface Config {
   onboarding_done: boolean;
   clips_dir: string;
   games: string[];
+  /** Executables the undetected-game prompt must never offer again. */
+  ignored_games?: string[];
+  /** Defaults-merge version; round-tripped so removed games stay removed. */
+  defaults_version?: number;
+  /** Last app version whose "What's new" notes were seen ('' = never). */
+  last_seen_version?: string;
   recording?: RecordingProfile;
 }
 
@@ -93,6 +99,8 @@ export interface RecorderStatus {
   audio_warnings?: (string | null)[];
   screen_recording?: ScreenRecordingStatus;
   perf?: PerfStats | null;
+  /** Executable of a fullscreen app that is not in the games list yet. */
+  undetected_game?: string | null;
 }
 
 export interface ApplicationAudioOptions {
@@ -103,6 +111,14 @@ export interface ApplicationAudioOptions {
 export interface CaptureApplication {
   exe: string;
   title: string;
+  /** Summed working set of the executable's processes, in MB. */
+  memory_mb: number;
+  /** Window covers at least 90% of its monitor. */
+  fullscreen: boolean;
+  /** Shown by default in the picker: fullscreen, large window, or heavy. */
+  big: boolean;
+  /** The executable's icon as a PNG data URL, when readable. */
+  icon?: string | null;
 }
 
 export interface AudioDeviceInfo {

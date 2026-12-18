@@ -19,6 +19,7 @@ import {
 import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
 import { assumedWidth, estimateClipBytes, formatMB, formatMbps, formatSecs, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
+import { prettyGameName } from '../prettyGameName';
 
 const FEEDBACK_WHATSAPP = '5588992597379';
 import type {
@@ -1325,8 +1326,8 @@ export function SettingsModal({
                     <h3>{t('settings.games.title', { count: draft.games.length })}</h3>
                     <div className="games-chips">
                       {draft.games.map((g) => (
-                        <span key={g} className="game-chip mono">
-                          {g}
+                        <span key={g} className="game-chip" title={g}>
+                          {prettyGameName(g)}
                           <button
                             type="button"
                             title={t('settings.games.remove', { game: g })}

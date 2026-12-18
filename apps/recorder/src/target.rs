@@ -2,8 +2,9 @@
 //!
 //! - `GameDetection`: stays attached to a known game's main window across focus changes.
 //! - `ScreenCapture`: records the primary display independently of focus.
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -12,11 +13,16 @@ use encore_common::{pretty_game_name, CaptureMode, Config};
 use windows_capture::window::Window;
 use windows_capture::monitor::Monitor;
 use windows::Win32::Foundation::{HWND, RECT};
-use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindow, IsIconic, GW_OWNER};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetClientRect, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, GW_OWNER,
+};
 
 use crate::encoder::Err;
 use crate::notify::SaveNotifier;
 use crate::procs;
+use crate::prompt::{self, GameAction, PromptRequest};
 use crate::recorder::{self, CaptureControl, CaptureTarget};
 
 /// Include PID so a handle reused by another process changes the capture target.
@@ -45,6 +51,211 @@ struct CaptureSelection {
 /// Pure decision: does `exe` match one of the configured game names?
 pub fn is_game(exe: &str, games: &[String]) -> bool {
     games.iter().any(|g| g.eq_ignore_ascii_case(exe))
+}
+
+/// Executables the undetected-game prompt never offers: browsers (a
+/// fullscreen video is not a game), Windows shells and ClipaAe itself.
+const PROMPT_DENYLIST: [&str; 21] = [
+    "brave.exe",
+    "chrome.exe",
+    "firefox.exe",
+    "msedge.exe",
+    "opera.exe",
+    "opera_gx.exe",
+    "vivaldi.exe",
+    "arc.exe",
+    "explorer.exe",
+    "dwm.exe",
+    "SearchHost.exe",
+    "ShellExperienceHost.exe",
+    "StartMenuExperienceHost.exe",
+    "TextInputHost.exe",
+    "ApplicationFrameHost.exe",
+    "SystemSettings.exe",
+    "LockApp.exe",
+    "msedgewebview2.exe",
+    "clipaae-ui.exe",
+    "clipaae-recorder.exe",
+    "encore-ui.exe",
+];
+
+/// Polls of sustained fullscreen focus before the prompt appears (~6 s).
+const PROMPT_STREAK_POLLS: u32 = 3;
+/// Polls away from the prompted game before the prompt clears (~10 s).
+const PROMPT_ABSENT_POLLS: u32 = 5;
+
+#[derive(Debug, PartialEq, Eq)]
+enum WatchEvent {
+    None,
+    Show,
+    Clear,
+}
+
+/// Pure state machine for the undetected-game prompt: feed it the
+/// foreground candidate each poll and it decides when to show or clear.
+#[derive(Default)]
+struct UndetectedWatch {
+    candidate: Option<String>,
+    streak: u32,
+    prompted: Option<String>,
+    absent: u32,
+    dismissed: HashSet<String>,
+}
+
+impl UndetectedWatch {
+    fn observe(&mut self, candidate: Option<&str>) -> WatchEvent {
+        let candidate = candidate.filter(|exe| !self.dismissed.contains(&exe.to_lowercase()));
+        match candidate {
+            Some(exe) => {
+                if self.prompted.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(exe)) {
+                    self.absent = 0;
+                    return WatchEvent::None;
+                }
+                if self.candidate.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(exe)) {
+                    self.streak += 1;
+                } else {
+                    self.candidate = Some(exe.to_string());
+                    self.streak = 1;
+                }
+                if self.prompted.is_some() {
+                    self.absent += 1;
+                    if self.absent > PROMPT_ABSENT_POLLS {
+                        self.prompted = None;
+                        self.absent = 0;
+                        return WatchEvent::Clear;
+                    }
+                    return WatchEvent::None;
+                }
+                if self.streak >= PROMPT_STREAK_POLLS {
+                    self.prompted = Some(exe.to_string());
+                    self.absent = 0;
+                    return WatchEvent::Show;
+                }
+                WatchEvent::None
+            }
+            None => {
+                self.candidate = None;
+                self.streak = 0;
+                if self.prompted.is_some() {
+                    self.absent += 1;
+                    if self.absent > PROMPT_ABSENT_POLLS {
+                        self.prompted = None;
+                        self.absent = 0;
+                        return WatchEvent::Clear;
+                    }
+                }
+                WatchEvent::None
+            }
+        }
+    }
+
+    /// The pending game was resolved (added, ignored, or mode switched).
+    fn resolved(&mut self) {
+        self.prompted = None;
+        self.candidate = None;
+        self.streak = 0;
+        self.absent = 0;
+    }
+
+    fn dismissed(&mut self, exe: &str) {
+        self.dismissed.insert(exe.to_lowercase());
+        self.resolved();
+    }
+}
+
+/// The foreground app when it looks like an unlisted fullscreen game:
+/// visible, not minimized, covering at least 90% of its monitor, and not
+/// a known game, an ignored executable, or a denylisted shell/browser.
+fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_invalid() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+            return None;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return None;
+        }
+        let processes = procs::snapshot();
+        let exe = processes.get(&pid)?;
+        if !encore_common::processes::valid_executable(exe)
+            || is_game(exe, &cfg.games)
+            || cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(exe))
+            || PROMPT_DENYLIST.iter().any(|d| d.eq_ignore_ascii_case(exe))
+        {
+            return None;
+        }
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).ok()?;
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return None;
+        }
+        let win_area = (rect.right - rect.left).max(0) as f64 * (rect.bottom - rect.top).max(0) as f64;
+        let mon = info.rcMonitor;
+        let mon_area = (mon.right - mon.left).max(0) as f64 * (mon.bottom - mon.top).max(0) as f64;
+        if mon_area <= 0.0 || win_area / mon_area < 0.90 {
+            return None;
+        }
+        Some((exe.clone(), pid))
+    }
+}
+
+/// Apply a prompt/tray/IPC decision about an undetected game: persist the
+/// config change, reload capture, and clear the pending prompt.
+fn apply_game_action(
+    action: GameAction,
+    cfg: &Mutex<Config>,
+    reload: &AtomicBool,
+    status: &Mutex<RecorderStatus>,
+    watch: &mut UndetectedWatch,
+    on_status_change: &Arc<dyn Fn() + Send + Sync>,
+) {
+    match action {
+        GameAction::AddGame(exe) => {
+            let mut c = cfg.lock().unwrap();
+            if !is_game(&exe, &c.games) {
+                c.games.push(exe);
+            }
+            let _ = c.save();
+            drop(c);
+            reload.store(true, Ordering::Relaxed);
+        }
+        GameAction::UseScreenCapture => {
+            let mut c = cfg.lock().unwrap();
+            c.mode = CaptureMode::ScreenCapture;
+            let _ = c.save();
+            drop(c);
+            reload.store(true, Ordering::Relaxed);
+        }
+        GameAction::IgnoreGame(exe) => {
+            let mut c = cfg.lock().unwrap();
+            if !c.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(&exe)) {
+                c.ignored_games.push(exe);
+            }
+            let _ = c.save();
+        }
+        GameAction::Dismissed(exe) => {
+            watch.dismissed(&exe);
+            status.lock().unwrap().undetected_game = None;
+            on_status_change();
+            return;
+        }
+    }
+    watch.resolved();
+    let mode = cfg.lock().unwrap().mode;
+    {
+        let mut st = status.lock().unwrap();
+        st.undetected_game = None;
+        st.mode = mode;
+    }
+    prompt::hide();
+    on_status_change();
 }
 
 /// Stay with the selected game. Prefer a main window over dialogs/splash screens.
@@ -150,13 +361,18 @@ pub fn supervise(
     hotkey_error: Arc<Mutex<Option<String>>>,
     on_status_change: Arc<dyn Fn() + Send + Sync>,
     notifier: SaveNotifier,
+    game_actions: mpsc::Receiver<GameAction>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
         let mut last_perf_key: Option<(bool, Option<(CaptureTarget, Option<Target>)>)> = None;
         let mut preferred = None;
         let mut announced_wait = false;
+        let mut watch = UndetectedWatch::default();
         while !stop.load(Ordering::Relaxed) {
+            while let Ok(action) = game_actions.try_recv() {
+                apply_game_action(action, &cfg, &reload, &status, &mut watch, &on_status_change);
+            }
             let cfg_snap = cfg.lock().unwrap().clone();
             let reloaded = reload.swap(false, Ordering::Relaxed);
             if reloaded {
@@ -169,6 +385,36 @@ pub fn supervise(
             // Keep the minimized game selected, but stop capture until restoration.
             // The new session starts a fresh replay history.
             let want = selected.filter(|w| !w.minimized);
+            // Undetected-game watch: only while nothing is being captured
+            // in game-detection mode.
+            if enabled && cfg_snap.mode == CaptureMode::GameDetection && want.is_none() {
+                let candidate = foreground_candidate(&cfg_snap);
+                match watch.observe(candidate.as_ref().map(|(exe, _)| exe.as_str())) {
+                    WatchEvent::Show => {
+                        let exe = watch.prompted.clone().unwrap_or_default();
+                        let pid = candidate.as_ref().map(|(_, pid)| *pid).unwrap_or(0);
+                        status.lock().unwrap().undetected_game = Some(exe.clone());
+                        on_status_change();
+                        prompt::show(PromptRequest {
+                            exe,
+                            pid,
+                            language: cfg_snap.language,
+                            accent_color: cfg_snap.accent_color.clone(),
+                        });
+                    }
+                    WatchEvent::Clear => {
+                        status.lock().unwrap().undetected_game = None;
+                        on_status_change();
+                        prompt::hide();
+                    }
+                    WatchEvent::None => {}
+                }
+            } else if watch.prompted.is_some() {
+                watch.resolved();
+                status.lock().unwrap().undetected_game = None;
+                on_status_change();
+                prompt::hide();
+            }
             let same = !reloaded && match (&current, &want) {
                 (Some((c, game, ctl)), Some(w)) => *c == w.target && *game == w.game_window && !ctl.is_finished(),
                 (None, None) => true,
@@ -198,6 +444,7 @@ pub fn supervise(
                     {
                         let mut st = status.lock().unwrap();
                         st.state = RecorderState::Recording;
+                        st.mode = cfg_snap.mode;
                         st.target = Some(name.clone());
                         st.error = if enabled { hotkey_error.lock().unwrap().clone() } else { None };
                     }
@@ -219,6 +466,7 @@ pub fn supervise(
                     {
                         let mut st = status.lock().unwrap();
                         st.state = RecorderState::Idle;
+                        st.mode = cfg_snap.mode;
                         st.target = None;
                         st.error = hotkey_error.lock().unwrap().clone();
                     }
@@ -247,6 +495,56 @@ pub fn supervise(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undetected_watch_prompts_after_sustained_focus() {
+        let mut watch = UndetectedWatch::default();
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::Show);
+        // Staying on the prompted game keeps the prompt without re-showing.
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        assert_eq!(watch.prompted.as_deref(), Some("Silksong.exe"));
+    }
+
+    #[test]
+    fn undetected_watch_resets_streak_when_candidate_changes() {
+        let mut watch = UndetectedWatch::default();
+        assert_eq!(watch.observe(Some("a.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("a.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("b.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("b.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("b.exe")), WatchEvent::Show);
+    }
+
+    #[test]
+    fn undetected_watch_clears_after_absence_and_can_prompt_again() {
+        let mut watch = UndetectedWatch::default();
+        for _ in 0..3 {
+            watch.observe(Some("Silksong.exe"));
+        }
+        for _ in 0..PROMPT_ABSENT_POLLS {
+            assert_eq!(watch.observe(None), WatchEvent::None);
+        }
+        assert_eq!(watch.observe(None), WatchEvent::Clear);
+        // Returning later prompts again (absence is not a dismissal).
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::Show);
+    }
+
+    #[test]
+    fn undetected_watch_never_prompts_a_dismissed_game() {
+        let mut watch = UndetectedWatch::default();
+        for _ in 0..3 {
+            watch.observe(Some("Silksong.exe"));
+        }
+        watch.dismissed("Silksong.exe");
+        for _ in 0..5 {
+            assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
+        }
+        assert!(watch.prompted.is_none());
+    }
 
     #[test]
     fn games_recording_never_falls_back_to_the_desktop() {

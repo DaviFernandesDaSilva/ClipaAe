@@ -56,6 +56,12 @@ auto-update de novo — só instalando na mão. Nunca commite a privada.
    - Feature: `node scripts/bump-version.mjs minor`
 3. **Escreve as notas** em `docs/releases/vX.Y.Z.md` (o script cria o
    esqueleto): o que mudou, em português, pensando em quem vai testar.
+   - Adiciona a entrada da versão em `apps/ui/src/changelogs.ts`
+     (bullets curtos PT/EN com ícone): é o popup "O que mudou" que o
+     app mostra uma vez depois de atualizar. Sem entrada, o popup não
+     aparece. Pra testar antes de publicar: com a versão nova já
+     instalada, edita `%APPDATA%\ClipaAe\config.json`, seta
+     `"last_seen_version": "X.Y.Z-anterior"` e reabre o app.
 4. **Confere e commita**:
    - `node scripts/check-version.mjs`
    - `git diff` pra revisar, depois commit + push. Espera o CI ficar verde.

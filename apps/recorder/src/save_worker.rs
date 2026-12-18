@@ -144,6 +144,7 @@ mod tests {
             clipper_enabled: None,
             screen_recording: Default::default(),
             perf: None,
+            undetected_game: None,
         }));
         let (started_tx, started_rx) = mpsc::channel();
         let (permit_tx, permit_rx) = mpsc::channel();
@@ -199,6 +200,7 @@ mod tests {
             clipper_enabled: None,
             screen_recording: Default::default(),
             perf: None,
+            undetected_game: None,
         }));
         let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

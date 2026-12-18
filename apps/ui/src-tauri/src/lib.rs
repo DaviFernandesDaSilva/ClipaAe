@@ -480,6 +480,44 @@ async fn preview_clip_sound(sound: encore_common::ClipSound) -> Result<(), Strin
 }
 
 #[tauri::command]
+async fn add_game_to_recorder(exe: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        run_blocking(move || match ipc::send_request(&IpcRequest::AddGame(exe)) {
+            Ok(IpcResponse::Ok) => Ok(()),
+            Ok(IpcResponse::Err(e)) => Err(e),
+            Err(e) => Err(format!("Recorder is offline: {e}")),
+            _ => Err("unexpected response".into()),
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        Err("Game detection prompts are only available on Windows".into())
+    }
+}
+
+#[tauri::command]
+async fn ignore_game_in_recorder(exe: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        run_blocking(move || match ipc::send_request(&IpcRequest::IgnoreGame(exe)) {
+            Ok(IpcResponse::Ok) => Ok(()),
+            Ok(IpcResponse::Err(e)) => Err(e),
+            Err(e) => Err(format!("Recorder is offline: {e}")),
+            _ => Err("unexpected response".into()),
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = exe;
+        Err("Game detection prompts are only available on Windows".into())
+    }
+}
+
+#[tauri::command]
 async fn preview_overlay() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -1184,6 +1222,8 @@ pub fn run() {
             trigger_save_clip,
             preview_clip_sound,
             preview_overlay,
+            add_game_to_recorder,
+            ignore_game_in_recorder,
             set_screen_recording,
             pause_screen_recording,
             list_audio_devices,

@@ -21,6 +21,8 @@ pub(crate) mod packet_sink;
 pub(crate) mod perf;
 #[path = "procs.rs"]
 pub(crate) mod procs;
+#[path = "prompt.rs"]
+pub(crate) mod prompt;
 #[path = "recorder.rs"]
 pub(crate) mod recorder;
 #[path = "save_worker.rs"]
@@ -45,7 +47,7 @@ pub(crate) mod tray;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use encore_common::ipc::{RecorderState, RecorderStatus, ScreenRecordingState};
 use encore_common::tray_icon::TrayBadge;
@@ -87,6 +89,45 @@ fn apply_cli_overrides(cfg: &mut Config, args: &[String]) {
     }
     if let Some(h) = args.iter().skip_while(|a| *a != "--height").nth(1).and_then(|s| s.parse::<u32>().ok()) {
         cfg.height = h;
+    }
+}
+
+/// Ask for a clip save. With no capture session running the request used
+/// to vanish silently; now it answers with the failure sound and the
+/// on-screen notice (throttled so hotkey spam cannot stack notices).
+fn request_save(save: &AtomicBool, status: &Mutex<RecorderStatus>, cfg: &Mutex<Config>) {
+    let recording = matches!(
+        status.lock().unwrap().state,
+        RecorderState::Recording | RecorderState::Saving
+    );
+    if recording {
+        save.store(true, Ordering::Relaxed);
+        return;
+    }
+    static LAST_NOTICE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+    {
+        let mut last = LAST_NOTICE.lock().unwrap();
+        if last.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
+            return;
+        }
+        *last = Some(std::time::Instant::now());
+    }
+    let cfg = cfg.lock().unwrap();
+    if cfg.notify_on_clip_saved {
+        sound::play_save_sound(false, cfg.clip_sound);
+    }
+    if cfg.overlay_enabled {
+        let (title, body) = notify::no_game_text(cfg.language);
+        overlay::show(overlay::OverlayRequest {
+            title,
+            body,
+            success: false,
+            clip_path: None,
+            position: cfg.overlay_position,
+            duration_secs: cfg.overlay_duration_secs,
+            show_thumbnail: false,
+            accent_color: cfg.accent_color.clone(),
+        });
     }
 }
 
@@ -319,6 +360,7 @@ pub fn main() {
             ..Default::default()
         },
         perf: None,
+        undetected_game: None,
     }));
     let cfg_shared = Arc::new(Mutex::new(initial_cfg.clone()));
     let save = Arc::new(AtomicBool::new(false));
@@ -349,6 +391,10 @@ pub fn main() {
         })
     };
     let perf = Arc::new(perf::PerfShared::new());
+    // Decisions about undetected games (prompt buttons, tray menu, IPC)
+    // converge on this channel; the supervisor applies them.
+    let (game_action_tx, game_action_rx) = mpsc::channel::<prompt::GameAction>();
+    prompt::init(game_action_tx.clone());
     let supervisor = target::supervise(
         perf.clone(),
         cfg_shared.clone(),
@@ -359,6 +405,7 @@ pub fn main() {
         hotkey_error.clone(),
         on_status_change.clone(),
         save_notifier.clone(),
+        game_action_rx,
     );
 
     let screen = screen_recording::ScreenSession::new(
@@ -372,6 +419,7 @@ pub fn main() {
         control_ack: Mutex::new(None),
         config: cfg_shared.clone(),
         screen: Mutex::new(screen_recording::ScreenRecorder::new(screen)),
+        game_actions: game_action_tx.clone(),
     });
     ipc::start(hwnd, ipc_shared.clone(), stop.clone());
 
@@ -391,12 +439,12 @@ pub fn main() {
                     tray_icon.retry(&format_status_text(&st, cfg_shared.lock().unwrap().language).0, badge_for_status(&st));
                 }
                 WM_TRAY_EVENT | tray::WM_TRAY_CALLBACK => {
-                    let (menu_status, hk, screen_state) = {
+                    let (menu_status, hk, screen_state, undetected) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st, cfg_shared.lock().unwrap().language).1, st.hotkey.clone(), st.screen_recording.state)
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).1, st.hotkey.clone(), st.screen_recording.state, st.undetected_game.clone())
                     };
                     let recording_key = cfg_shared.lock().unwrap().recording_hotkey.clone();
-                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key, cfg_shared.lock().unwrap().language) {
+                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key, cfg_shared.lock().unwrap().language, undetected.as_deref()) {
                         let _ = PostMessageW(Some(hwnd), WM_TRAY_CMD, WPARAM(cmd), LPARAM(0));
                     }
                 }
@@ -405,7 +453,17 @@ pub fn main() {
                     match cmd {
                         tray::CMD_SAVE_CLIP if clipper_enabled => {
                             println!("Saving clip (tray)...");
-                            save.store(true, Ordering::Relaxed);
+                            request_save(&save, &status, &cfg_shared);
+                        }
+                        tray::CMD_ADD_GAME => {
+                            if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
+                                let _ = game_action_tx.send(prompt::GameAction::AddGame(exe));
+                            }
+                        }
+                        tray::CMD_IGNORE_GAME => {
+                            if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
+                                let _ = game_action_tx.send(prompt::GameAction::IgnoreGame(exe));
+                            }
                         }
                         tray::CMD_TOGGLE_RECORDING => {
                             let config = cfg_shared.lock().unwrap().clone();
@@ -485,7 +543,7 @@ pub fn main() {
                     tray_icon.set_visible(msg.wParam.0 != 0, &tip, badge);
                 }
                 ipc::WM_IPC_SAVE => {
-                    if clipper_enabled { save.store(true, Ordering::Relaxed); }
+                    if clipper_enabled { request_save(&save, &status, &cfg_shared); }
                 }
                 ipc::WM_IPC_SET_CLIPPER => {
                     let Some(ack) = ipc::take_window_reply(&ipc_shared.control_ack, msg.lParam) else { continue };
@@ -612,7 +670,7 @@ pub fn main() {
                     ipc_shared.screen.lock().unwrap().toggle(&config);
                 } else if current_hotkey.is_some_and(|hk| ev.id == hk.id()) {
                     println!("Saving clip...");
-                    save.store(true, Ordering::Relaxed);
+                    request_save(&save, &status, &cfg_shared);
                 }
             }
         }

@@ -334,6 +334,8 @@ fn run() -> Result<(), String> {
         audio_warnings: Default::default(),
         clipper_enabled: None,
         screen_recording: Default::default(),
+        perf: None,
+        undetected_game: None,
     }));
     let server = Arc::new(ipc::LocalServer::bind(ipc::PIPE_NAME)?);
     eprintln!("ClipaAe recorder: initializing native runtime at {}", runtime.display());

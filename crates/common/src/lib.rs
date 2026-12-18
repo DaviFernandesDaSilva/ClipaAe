@@ -301,6 +301,17 @@ pub struct Config {
     pub clips_dir: PathBuf,
     /// Executable names that count as games in `GameDetection` mode (case-insensitive).
     pub games: Vec<String>,
+    /// Executable names the undetected-game prompt must never offer again.
+    #[serde(default)]
+    pub ignored_games: Vec<String>,
+    /// Version of `default_games()` already merged into `games`. Older
+    /// configs gain newer default games once, without losing edits.
+    #[serde(default)]
+    pub defaults_version: u32,
+    /// Last app version whose "What's new" notes the user has seen.
+    /// Empty means never recorded (fresh install or pre-0.1.5 config).
+    #[serde(default)]
+    pub last_seen_version: String,
     /// Per-recording overrides for full screen/game recordings.
     pub recording: RecordingProfile,
 }
@@ -339,6 +350,9 @@ impl Default for Config {
             onboarding_done: false,
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
+            ignored_games: Vec::new(),
+            defaults_version: CURRENT_DEFAULTS_VERSION,
+            last_seen_version: String::new(),
             recording: RecordingProfile::default(),
         }
     }
@@ -364,6 +378,25 @@ pub fn pretty_game_name(exe: &str) -> String {
         "brawlhalla.exe" => "Brawlhalla".into(),
         "le mans ultimate.exe" => "Le Mans Ultimate".into(),
         "acs.exe" | "assettocorsa.exe" => "Assetto Corsa".into(),
+        "hollow knight silksong.exe" => "Hollow Knight: Silksong".into(),
+        "hollow knight.exe" => "Hollow Knight".into(),
+        "eldenring.exe" => "Elden Ring".into(),
+        "cyberpunk2077.exe" => "Cyberpunk 2077".into(),
+        "bg3.exe" | "bg3_dx11.exe" => "Baldur's Gate 3".into(),
+        "rdr2.exe" => "Red Dead Redemption 2".into(),
+        "witcher3.exe" => "The Witcher 3".into(),
+        "stardew valley.exe" => "Stardew Valley".into(),
+        "terraria.exe" => "Terraria".into(),
+        "hades2.exe" => "Hades II".into(),
+        "risk of rain 2.exe" => "Risk of Rain 2".into(),
+        "palworld-win64-shipping.exe" => "Palworld".into(),
+        "helldivers2.exe" => "Helldivers 2".into(),
+        "b1-win64-shipping.exe" => "Black Myth: Wukong".into(),
+        "minecraft.windows.exe" => "Minecraft".into(),
+        "dead cells.exe" => "Dead Cells".into(),
+        "celeste.exe" => "Celeste".into(),
+        "gta5_enhanced.exe" => "GTA V Enhanced".into(),
+        "deadbydaylight-win64-shipping.exe" => "Dead by Daylight".into(),
         _ => exe.strip_suffix(".exe").or_else(|| exe.strip_suffix(".EXE")).unwrap_or(exe).to_string(),
     }
 }
@@ -387,10 +420,50 @@ pub fn default_games() -> Vec<String> {
         "Le Mans Ultimate.exe",
         "acs.exe",
         "AssettoCorsa.exe",
+        "Hollow Knight Silksong.exe",
+        "Hollow Knight.exe",
+        "eldenring.exe",
+        "Cyberpunk2077.exe",
+        "bg3.exe",
+        "bg3_dx11.exe",
+        "RDR2.exe",
+        "witcher3.exe",
+        "Stardew Valley.exe",
+        "Terraria.exe",
+        "Hades2.exe",
+        "Risk of Rain 2.exe",
+        "Palworld-Win64-Shipping.exe",
+        "helldivers2.exe",
+        "b1-Win64-Shipping.exe",
+        "Minecraft.Windows.exe",
+        "Dead Cells.exe",
+        "Celeste.exe",
+        "GTA5_Enhanced.exe",
+        "Overwatch.exe",
+        "DeadByDaylight-Win64-Shipping.exe",
     ]
     .iter()
     .map(|s| s.to_string())
     .collect()
+}
+
+/// Bump when `default_games()` grows so existing configs merge the new
+/// entries once (see `apply_defaults_migration`).
+pub const CURRENT_DEFAULTS_VERSION: u32 = 1;
+
+/// Merge default games added since the config was written. Runs once per
+/// version: entries the user removed afterwards stay removed, because the
+/// bumped version is persisted on the next config save.
+fn apply_defaults_migration(cfg: &mut Config) {
+    if cfg.defaults_version >= CURRENT_DEFAULTS_VERSION {
+        return;
+    }
+    for game in default_games() {
+        if !cfg.games.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
+            cfg.games.push(game);
+        }
+    }
+    cfg.defaults_version = CURRENT_DEFAULTS_VERSION;
 }
 
 /// The pre-0.1.0 default list. Configs still carrying exactly this set
@@ -497,6 +570,10 @@ impl Config {
             cfg.games = default_games();
             let _ = cfg.save();
         }
+        // Default games added after this config was written join the list
+        // once. Not saved here: the merge is idempotent and the bumped
+        // version persists on the next config save.
+        apply_defaults_migration(&mut cfg);
         // The WhatsApp share preset grew from 15 MB to 49 MB; move anyone
         // who had picked the old preset to the new one.
         if cfg.share_target_mb == 15 {
@@ -924,6 +1001,39 @@ mod tests {
 
 
     #[test]
+    fn defaults_migration_appends_missing_games_once() {
+        let mut cfg = Config {
+            games: vec!["cs2.exe".into(), "my custom game.exe".into()],
+            defaults_version: 0,
+            ..Config::default()
+        };
+        apply_defaults_migration(&mut cfg);
+        assert_eq!(cfg.defaults_version, CURRENT_DEFAULTS_VERSION);
+        // Custom entries survive, missing defaults join, nothing duplicates.
+        assert!(cfg.games.iter().any(|g| g == "my custom game.exe"));
+        assert!(cfg.games.iter().any(|g| g == "Hollow Knight Silksong.exe"));
+        assert_eq!(cfg.games.iter().filter(|g| g.eq_ignore_ascii_case("cs2.exe")).count(), 1);
+        let count = cfg.games.len();
+        // A game removed after the migration stays removed.
+        cfg.games.retain(|g| g != "Hollow Knight Silksong.exe");
+        apply_defaults_migration(&mut cfg);
+        assert_eq!(cfg.games.len(), count - 1);
+        assert!(!cfg.games.iter().any(|g| g == "Hollow Knight Silksong.exe"));
+    }
+
+    #[test]
+    fn pretty_names_cover_the_new_default_games() {
+        assert_eq!(pretty_game_name("Hollow Knight Silksong.exe"), "Hollow Knight: Silksong");
+        assert_eq!(pretty_game_name("b1-Win64-Shipping.exe"), "Black Myth: Wukong");
+        assert_eq!(pretty_game_name("Minecraft.Windows.exe"), "Minecraft");
+        assert_eq!(pretty_game_name("DeadByDaylight-Win64-Shipping.exe"), "Dead by Daylight");
+        assert_eq!(pretty_game_name("bg3_dx11.exe"), "Baldur's Gate 3");
+        for game in default_games() {
+            assert!(!pretty_game_name(&game).to_lowercase().ends_with(".exe"), "{game}");
+        }
+    }
+
+    #[test]
     fn move_dir_contents_merges_without_overwriting() {
         let base = std::env::temp_dir().join(format!("clipaae_move_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -984,7 +1094,7 @@ mod tests {
     #[test]
     fn default_games_cover_the_curated_list() {
         let games = Config::default().games;
-        assert_eq!(games.len(), 16);
+        assert_eq!(games.len(), 37);
         for expected in [
             "League of Legends.exe",
             "cs2.exe",
@@ -1001,13 +1111,33 @@ mod tests {
             "Le Mans Ultimate.exe",
             "acs.exe",
             "AssettoCorsa.exe",
+            "Hollow Knight Silksong.exe",
+            "Hollow Knight.exe",
+            "eldenring.exe",
+            "Cyberpunk2077.exe",
+            "bg3.exe",
+            "bg3_dx11.exe",
+            "RDR2.exe",
+            "witcher3.exe",
+            "Stardew Valley.exe",
+            "Terraria.exe",
+            "Hades2.exe",
+            "Risk of Rain 2.exe",
+            "Palworld-Win64-Shipping.exe",
+            "helldivers2.exe",
+            "b1-Win64-Shipping.exe",
+            "Minecraft.Windows.exe",
+            "Dead Cells.exe",
+            "Celeste.exe",
+            "GTA5_Enhanced.exe",
+            "Overwatch.exe",
+            "DeadByDaylight-Win64-Shipping.exe",
         ] {
             assert!(
                 games.iter().any(|g| g.eq_ignore_ascii_case(expected)),
                 "missing {expected}"
             );
         }
-        assert!(!games.iter().any(|g| g.eq_ignore_ascii_case("Overwatch.exe")));
     }
 
     #[test]

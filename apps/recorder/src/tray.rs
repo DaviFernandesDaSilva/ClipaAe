@@ -29,6 +29,8 @@ pub const CMD_OPEN_UI: usize = 1003;
 pub const CMD_OPEN_FOLDER: usize = 1004;
 pub const CMD_QUIT: usize = 1005;
 pub const CMD_TOGGLE_RECORDING: usize = 1006;
+pub const CMD_ADD_GAME: usize = 1007;
+pub const CMD_IGNORE_GAME: usize = 1008;
 
 fn encode_tip(text: &str) -> [u16; 128] {
     encode_fixed(text)
@@ -233,7 +235,7 @@ impl TrayIcon {
         }
     }
 
-    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str, language: encore_common::Language) -> Option<usize> {
+    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str, language: encore_common::Language, undetected_game: Option<&str>) -> Option<usize> {
         let msg = (lparam.0 as u32) & 0xffff;
         if msg == WM_LBUTTONDBLCLK {
             return Some(CMD_OPEN_UI);
@@ -254,6 +256,23 @@ impl TrayIcon {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             if clipper_enabled {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE_CLIP, PCWSTR(save_h.as_ptr()));
+            }
+            if let Some(exe) = undetected_game {
+                // Backup path for the undetected-game prompt (e.g. it was
+                // missed over an exclusive-fullscreen game).
+                let pretty = encore_common::pretty_game_name(exe);
+                let add_h = HSTRING::from(if pt {
+                    format!("Adicionar {pretty} aos jogos")
+                } else {
+                    format!("Add {pretty} to games")
+                });
+                let _ = AppendMenuW(menu, MF_STRING, CMD_ADD_GAME, PCWSTR(add_h.as_ptr()));
+                let ignore_h = HSTRING::from(if pt {
+                    format!("Ignorar {pretty}")
+                } else {
+                    format!("Ignore {pretty}")
+                });
+                let _ = AppendMenuW(menu, MF_STRING, CMD_IGNORE_GAME, PCWSTR(ignore_h.as_ptr()));
             }
             let recording = if screen == ScreenRecordingState::Idle {
                 if pt { "Iniciar gravação" } else { "Start Recording" }
@@ -452,6 +471,7 @@ mod tests {
             true,
             "Ctrl+Alt+R",
             encore_common::Language::PtBr,
+            None,
         );
         assert_eq!(click, Some(CMD_OPEN_FOLDER));
         drop(tray);

@@ -38,6 +38,12 @@ export const previewClipSound = (sound: ClipSound): Promise<void> =>
 
 export const previewOverlay = (): Promise<void> => invoke<void>('preview_overlay');
 
+export const addGameToRecorder = (exe: string): Promise<void> =>
+  invoke<void>('add_game_to_recorder', { exe });
+
+export const ignoreGameInRecorder = (exe: string): Promise<void> =>
+  invoke<void>('ignore_game_in_recorder', { exe });
+
 export const setScreenRecording = (enabled: boolean): Promise<void> =>
   invoke<void>('set_screen_recording', { enabled });
 

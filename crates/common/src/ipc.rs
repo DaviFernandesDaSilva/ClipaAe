@@ -68,6 +68,10 @@ pub struct RecorderStatus {
     /// `None` when no capture session is active (or from an older recorder).
     #[serde(default)]
     pub perf: Option<PerfStats>,
+    /// Executable of a fullscreen app the undetected-game prompt is
+    /// offering to add; `None` when no prompt is pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undetected_game: Option<String>,
 }
 
 /// Live recorder performance snapshot, filled while a capture session runs.
@@ -112,6 +116,15 @@ pub enum IpcRequest {
     /// Play a clip confirmation sound once so Settings can preview it.
     #[cfg(windows)]
     PreviewClipSound(crate::ClipSound),
+    /// Add an executable to the games list and start capturing it.
+    #[cfg(windows)]
+    AddGame(String),
+    /// Never offer this executable in the undetected-game prompt again.
+    #[cfg(windows)]
+    IgnoreGame(String),
+    /// Switch capture to the primary display (full screen).
+    #[cfg(windows)]
+    UseScreenCapture,
     PreviewOverlay,
     SetTrayVisible(bool),
     Shutdown,

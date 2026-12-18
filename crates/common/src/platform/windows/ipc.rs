@@ -160,6 +160,7 @@ mod tests {
             clipper_enabled: None,
             screen_recording: Default::default(),
             perf: None,
+            undetected_game: None,
         });
         let s = serde_json::to_string(&resp).unwrap();
         let r2: IpcResponse = serde_json::from_str(&s).unwrap();

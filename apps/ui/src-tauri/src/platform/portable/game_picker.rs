@@ -4,6 +4,20 @@ use std::path::Path;
 pub struct CaptureApplication {
     pub exe: String,
     pub title: String,
+    #[serde(default)]
+    pub memory_mb: u64,
+    #[serde(default)]
+    pub fullscreen: bool,
+    /// The native runtime does not classify applications by size yet, so
+    /// everything counts as "big" and stays visible in the picker.
+    #[serde(default = "default_big")]
+    pub big: bool,
+    #[serde(default)]
+    pub icon: Option<String>,
+}
+
+fn default_big() -> bool {
+    true
 }
 
 pub fn running_applications() -> Result<Vec<CaptureApplication>, String> {
