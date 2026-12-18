@@ -303,3 +303,92 @@ test('icon backfill retries on the 30s cooldown instead of scanning in a loop', 
   await page.clock.fastForward(10_000);
   expect(await calls(page, 'list_capture_applications')).toHaveLength(2);
 });
+
+const fortniteAdmin = {
+  name: 'Fortnite',
+  exe: 'FortniteClient-Win64-Shipping.exe',
+  likely: false,
+  ignore_key: 'fortniteclient-win64-shipping.exe',
+};
+
+test('admin game banner names the game, hides Add game and restarts as administrator', async ({ page }) => {
+  const errors = await mockDesktop(page, { idle: true, adminGame: fortniteAdmin });
+  await expect(page.getByText('Game running as administrator', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fortnite is running as administrator. With regular ClipaAe, the hotkey and capture do not work in this game.')).toBeVisible();
+  await expect(page.getByText('Fortnite is running as administrator', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Restart as administrator', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'restart_as_administrator')).length).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('likely admin game banner uses the softer wording', async ({ page }) => {
+  await mockDesktop(page, { idle: true, adminGame: { ...fortniteAdmin, likely: true } });
+  await expect(page.getByText('Fortnite looks like it is running as administrator. With regular ClipaAe, the hotkey and capture may not work in this game.')).toBeVisible();
+});
+
+test('cancelling the admin restart shows a calm toast and keeps the banner', async ({ page }) => {
+  await mockDesktop(page, { idle: true, adminGame: fortniteAdmin, adminRestartCancelled: true });
+  await page.getByRole('button', { name: 'Restart as administrator', exact: true }).click();
+  await expect(page.getByText('You cancelled \u2014 ClipaAe stays regular.')).toBeVisible();
+  await expect(page.getByText('Game running as administrator', { exact: true })).toBeVisible();
+});
+
+test('ignoring an admin game persists the ignore key and clears the banner', async ({ page }) => {
+  await mockDesktop(page, { idle: true, adminGame: fortniteAdmin });
+  await page.getByRole('button', { name: 'Ignore', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.ignored_admin_games).toContain('fortniteclient-win64-shipping.exe');
+  await expect.poll(async () => (await calls(page, 'ignore_admin_game_in_recorder')).length).toBe(1);
+  await expect(page.getByText('Game running as administrator', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Fortnite ignored. ClipaAe will not warn about it again.')).toBeVisible();
+});
+
+test('elevated recorder shows the admin badge in the status pill', async ({ page }) => {
+  await mockDesktop(page, { elevated: true });
+  const badge = page.locator('.status-pill .admin-badge');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveText('admin');
+  await expect(badge).toHaveAttribute('aria-label', 'Running as administrator');
+});
+
+test('blocked publish banner shows the cause, the saved path and both actions', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    publishBlocked: { path: 'C:\\Users\\Test\\AppData\\Local\\ClipaAe\\pending\\clip.mp4', likely_admin: true },
+  });
+  await expect(page.getByText("Couldn't save the clip", { exact: true })).toBeVisible();
+  await expect(page.getByText(/Windows denied writing to the clips folder/)).toBeVisible();
+  await expect(page.getByText(/Your clip was saved at C:\\Users\\Test\\AppData\\Local\\ClipaAe\\pending\\clip\.mp4\./)).toBeVisible();
+  await page.getByRole('button', { name: 'Restart as administrator', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'restart_as_administrator')).length).toBe(1);
+  expect(errors).toEqual([]);
+});
+
+test('blocked publish banner opens settings on the library tab', async ({ page }) => {
+  await mockDesktop(page, { publishBlocked: { path: null, likely_admin: true } });
+  await page.getByRole('button', { name: 'Open settings', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('tab', { name: 'Library', exact: true })).toHaveAttribute('aria-selected', 'true');
+});
+
+test('blocked publish banner can be dismissed', async ({ page }) => {
+  await mockDesktop(page, { publishBlocked: { path: null, likely_admin: false } });
+  await expect(page.getByText("Couldn't save the clip", { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(page.getByText("Couldn't save the clip", { exact: true })).toHaveCount(0);
+});
+
+test('legacy raw publish error is translated, never shown raw', async ({ page }) => {
+  await mockDesktop(page, { statusError: 'Falha ao salvar o clip \u2014 publishing replay MP4: Acesso negado. (os error 5)' });
+  await expect(page.getByText("Couldn't save the clip", { exact: true })).toBeVisible();
+  await expect(page.getByText('Could not save the clip: Windows denied writing to the clips folder.')).toBeVisible();
+  await expect(page.getByText(/publishing replay MP4/)).toHaveCount(0);
+  await expect(page.getByText(/os error 5/)).toHaveCount(0);
+});
+
+test('config problem banner shows the human text and dismisses', async ({ page }) => {
+  await mockDesktop(page, { configProblem: 'Your settings file could not be read. ClipaAe is using defaults for now.' });
+  await expect(page.getByText('Your settings file could not be read. ClipaAe is using defaults for now.')).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
+  await expect(page.getByText('Your settings file could not be read. ClipaAe is using defaults for now.')).toHaveCount(0);
+});

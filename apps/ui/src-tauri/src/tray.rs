@@ -24,7 +24,10 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
 
     // An exiting UI can still hold the singleton briefly. Retry so a tray click is
     // not lost between its final wake acknowledgement and the OS closing the process.
-    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    // The elevated successor of an admin restart waits longer and never sends
+    // "show": the regular instance is on its way out, not hiding in the tray.
+    let admin_relaunch = std::env::args().any(|arg| arg == crate::ADMIN_RELAUNCH_ARG);
+    let deadline = std::time::Instant::now() + Duration::from_secs(if admin_relaunch { 15 } else { 2 });
     while std::time::Instant::now() < deadline {
         unsafe {
             let handle = CreateMutexW(None, false, w!("Local\\ClipaAeUiSingleton")).ok()?;
@@ -33,7 +36,7 @@ pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
             }
             let _ = CloseHandle(handle);
         }
-        if ipc::send_ui_command("show").unwrap_or(false) {
+        if !admin_relaunch && ipc::send_ui_command("show").unwrap_or(false) {
             return None;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -89,6 +92,17 @@ pub fn start_wake_listener(app: AppHandle) {
                 let accepted = match ipc::read_message(&mut stream).as_deref().map(str::trim) {
                     Ok("show") => show_main_window(&app),
                     Ok("quit") => { close_library(&app); true },
+                    // Ack immediately: the UAC prompt outlives the recorder's
+                    // short wake timeout, so the restart runs on its own thread.
+                    Ok("restart-admin") => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if let Err(error) = crate::restart_as_administrator_internal(&app) {
+                                crate::log_ui(&format!("Admin restart from recorder wake failed: {error}"));
+                            }
+                        });
+                        true
+                    }
                     _ => false,
                 };
                 let _ = writeln!(stream, "{}", if accepted { "ok" } else { "closing" });
@@ -169,6 +183,17 @@ pub fn start_wake_listener(app: AppHandle) {
                     "show" => show_main_window(&app),
                     "quit" => {
                         close_library(&app);
+                        true
+                    }
+                    // Ack immediately: the UAC prompt outlives the recorder's
+                    // short wake timeout, so the restart runs on its own thread.
+                    "restart-admin" => {
+                        let app = app.clone();
+                        std::thread::spawn(move || {
+                            if let Err(error) = crate::restart_as_administrator_internal(&app) {
+                                crate::log_ui(&format!("Admin restart from recorder wake failed: {error}"));
+                            }
+                        });
                         true
                     }
                     _ => false,

@@ -280,3 +280,16 @@ test('clip file name pattern previews and saves', async ({ page }) => {
   const saves = await calls(page, 'save_config');
   expect(saves[saves.length - 1].args.cfg.clip_filename_pattern).toBe('MeuClip_{jogo}_{dia}-{mes}{segundo}');
 });
+
+test('open as administrator toggle saves open_as_administrator', async ({ page }) => {
+  const errors = await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Startup', exact: true }).click();
+  const toggle = page.getByRole('button', { name: 'Open ClipaAe as administrator', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByText('Asks for UAC on every launch. Dragging files from Explorer into the window stops working.')).toBeVisible();
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await calls(page, 'save_config')).at(-1)?.args.cfg.open_as_administrator).toBe(true);
+  expect(errors).toEqual([]);
+});

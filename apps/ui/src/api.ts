@@ -44,6 +44,22 @@ export const addGameToRecorder = (exe: string): Promise<void> =>
 export const ignoreGameInRecorder = (exe: string): Promise<void> =>
   invoke<void>('ignore_game_in_recorder', { exe });
 
+export const restartAsAdministrator = (): Promise<void> =>
+  invoke<void>('restart_as_administrator');
+
+export const ignoreAdminGameInRecorder = (ignoreKey: string): Promise<void> =>
+  invoke<void>('ignore_admin_game_in_recorder', { ignoreKey });
+
+/**
+ * Legacy recorder builds surface a blocked clip publish as a raw OS error
+ * ("publishing replay MP4: Acesso negado. (os error 5)"). The UI never shows
+ * that text; it translates it into the human publish-blocked message.
+ */
+export const isLegacyPublishError = (error?: string | null): boolean =>
+  !!error &&
+  (/publishing replay mp4/i.test(error) ||
+    (/os error 5/i.test(error) && /(acesso negado|access is denied)/i.test(error)));
+
 export const setScreenRecording = (enabled: boolean): Promise<void> =>
   invoke<void>('set_screen_recording', { enabled });
 

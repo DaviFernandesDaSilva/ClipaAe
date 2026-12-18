@@ -32,6 +32,17 @@ pub enum SaveOutcome {
     /// just begun, so the notice tells the user to clip again in a bit
     /// instead of pretending the press saved anything.
     GameAutoAdded(String),
+    /// A fullscreen game runs elevated while ClipaAe does not, so the
+    /// hotkey and capture cannot reach it. Announced instead of the
+    /// silent no-game failure; the prompt panel is the overlay for
+    /// this outcome, so the platform layer shows only the balloon.
+    AdminGame { name: String, likely: bool },
+    /// The finished clip could not be published into the clips
+    /// folder. The file was kept; `kept_path` says where.
+    /// `likely_admin` is true when the OS denied the write (error 5),
+    /// which usually means the folder was created by an elevated
+    /// instance.
+    PublishBlocked { kept_path: Option<PathBuf>, likely_admin: bool },
 }
 
 impl SaveOutcome {
@@ -78,6 +89,60 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
         SaveOutcome::NoGame => no_game_text(language),
         SaveOutcome::RecordingStarted(game) => recording_started_text(game, language),
         SaveOutcome::GameAutoAdded(game) => game_auto_added_text(game, language),
+        SaveOutcome::AdminGame { name, likely } => admin_game_text(name, *likely, language),
+        SaveOutcome::PublishBlocked { kept_path, likely_admin } => {
+            publish_blocked_text(kept_path.as_deref(), *likely_admin, language)
+        }
+    }
+}
+
+/// Title and body for the "game runs as administrator" notice.
+pub fn admin_game_text(name: &str, likely: bool, language: Language) -> (String, String) {
+    if language.is_pt_br() {
+        (
+            "Jogo como administrador".into(),
+            if likely {
+                format!("{name} parece rodar como administrador. Com o ClipaAe comum, o atalho e a captura podem não funcionar nesse jogo. Reinicia o ClipaAe como administrador pra clipar.")
+            } else {
+                format!("{name} roda como administrador. Com o ClipaAe comum, o atalho e a captura não funcionam nesse jogo. Reinicia o ClipaAe como administrador pra clipar.")
+            },
+        )
+    } else {
+        (
+            "Game running as administrator".into(),
+            if likely {
+                format!("{name} seems to be running as administrator. With ClipaAe running normally, the hotkey and capture may not work in this game. Restart ClipaAe as administrator to clip it.")
+            } else {
+                format!("{name} is running as administrator. With ClipaAe running normally, the hotkey and capture won't work in this game. Restart ClipaAe as administrator to clip it.")
+            },
+        )
+    }
+}
+
+/// Title and body for the "clip could not be published" notice: the
+/// probable cause and the next step, plus where the clip was kept.
+pub fn publish_blocked_text(kept_path: Option<&Path>, likely_admin: bool, language: Language) -> (String, String) {
+    let kept = kept_path.map(|p| p.display().to_string());
+    if language.is_pt_br() {
+        let mut body = if likely_admin {
+            "O Windows negou a escrita na pasta de clips. Ela pode ter sido criada com o ClipaAe como administrador. Reinicia como administrador ou troca a pasta nas configurações.".to_string()
+        } else {
+            "Não consegui publicar o clip na pasta de clips.".to_string()
+        };
+        if let Some(path) = kept {
+            body.push_str(&format!(" Teu clip ficou salvo em {path}."));
+        }
+        ("Não consegui salvar o clip".into(), body)
+    } else {
+        let mut body = if likely_admin {
+            "Windows denied writing to the clips folder. It may have been created with ClipaAe running as administrator. Restart as administrator or change the folder in Settings.".to_string()
+        } else {
+            "The clip could not be published into the clips folder.".to_string()
+        };
+        if let Some(path) = kept {
+            body.push_str(&format!(" Your clip was kept at {path}."));
+        }
+        ("Couldn't save the clip".into(), body)
     }
 }
 
@@ -345,6 +410,50 @@ mod tests {
                 assert!(!body.to_lowercase().contains("buffer"), "{body}");
             }
         }
+    }
+
+    #[test]
+    fn admin_game_notice_names_the_game_and_the_fix() {
+        let confirmed = SaveOutcome::AdminGame { name: "Fortnite".into(), likely: false };
+        assert!(!confirmed.is_success());
+        let (title, body) = notification_text(&confirmed, Language::PtBr);
+        assert_eq!(title, "Jogo como administrador");
+        assert!(body.contains("Fortnite roda como administrador"), "{body}");
+        assert!(body.contains("Reinicia o ClipaAe como administrador"), "{body}");
+        let likely = SaveOutcome::AdminGame { name: "Fortnite".into(), likely: true };
+        let (_, body) = notification_text(&likely, Language::PtBr);
+        assert!(body.contains("parece rodar como administrador"), "{body}");
+        let (title, body) = notification_text(&confirmed, Language::En);
+        assert_eq!(title, "Game running as administrator");
+        assert!(body.contains("Fortnite is running as administrator"), "{body}");
+        let (_, body) = notification_text(&likely, Language::En);
+        assert!(body.contains("seems to be running as administrator"), "{body}");
+    }
+
+    #[test]
+    fn publish_blocked_notice_is_human_and_names_the_kept_clip() {
+        let kept = PathBuf::from("Videos").join("ClipaAe").join(".tmp_clip_ready.mp4");
+        let outcome = SaveOutcome::PublishBlocked { kept_path: Some(kept.clone()), likely_admin: true };
+        assert!(!outcome.is_success());
+        let (title, body) = notification_text(&outcome, Language::PtBr);
+        assert_eq!(title, "Não consegui salvar o clip");
+        assert!(body.contains("O Windows negou a escrita na pasta de clips"), "{body}");
+        assert!(body.contains("Reinicia como administrador ou troca a pasta nas configurações"), "{body}");
+        assert!(body.contains(&format!("Teu clip ficou salvo em {}.", kept.display())), "{body}");
+        assert!(!body.contains("publishing replay MP4"), "{body}");
+        assert!(!body.contains("os error 5"), "{body}");
+        let (title, body) = notification_text(&outcome, Language::En);
+        assert_eq!(title, "Couldn't save the clip");
+        assert!(body.contains("Your clip was kept at"), "{body}");
+        // Without a kept file the body still gives cause and next step.
+        let no_file = SaveOutcome::PublishBlocked { kept_path: None, likely_admin: true };
+        let (_, body) = notification_text(&no_file, Language::PtBr);
+        assert!(!body.contains("ficou salvo em"), "{body}");
+        // A non-permission publish failure stays generic but human.
+        let generic = SaveOutcome::PublishBlocked { kept_path: Some(kept), likely_admin: false };
+        let (_, body) = notification_text(&generic, Language::PtBr);
+        assert!(body.contains("Não consegui publicar o clip"), "{body}");
+        assert!(body.contains("Teu clip ficou salvo em"), "{body}");
     }
 
     #[test]

@@ -336,6 +336,11 @@ fn run() -> Result<(), String> {
         screen_recording: Default::default(),
         perf: None,
         undetected_game: None,
+        elevated: false,
+        admin_game: None,
+        publish_blocked: None,
+        config_problem: None,
+        storage_problem: None,
     }));
     let server = Arc::new(ipc::LocalServer::bind(ipc::PIPE_NAME)?);
     eprintln!("ClipaAe recorder: initializing native runtime at {}", runtime.display());

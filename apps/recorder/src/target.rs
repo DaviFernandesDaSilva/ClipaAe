@@ -8,21 +8,22 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use encore_common::ipc::{RecorderState, RecorderStatus};
+use encore_common::ipc::{AdminGameStatus, RecorderState, RecorderStatus};
+use encore_common::processes::{current_process_elevated, process_elevation, ProcessElevation};
 use encore_common::{pretty_game_name, CaptureMode, Config};
 use windows_capture::window::Window;
 use windows_capture::monitor::Monitor;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowThreadProcessId,
-    IsIconic, IsWindowVisible, GW_OWNER,
+    GetClientRect, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GW_OWNER,
 };
 
 use crate::encoder::Err;
 use crate::notify::{SaveNotifier, SaveOutcome};
 use crate::procs;
-use crate::prompt::{self, GameAction, PromptRequest};
+use crate::prompt::{self, GameAction, PromptKind, PromptRequest};
 use crate::recorder::{self, CaptureControl, CaptureTarget};
 
 /// Include PID so a handle reused by another process changes the capture target.
@@ -241,17 +242,22 @@ impl UndetectedWatch {
 }
 
 /// Raw facts about the foreground window, before any policy is applied:
-/// which executable owns it and how much of its monitor it covers.
+/// which executable owns it, how much of its monitor it covers, its
+/// title, and whether its process token is elevated.
+#[derive(Debug, Clone)]
 struct ForegroundFacts {
-    exe: String,
+    exe: Option<String>,
     pid: u32,
     coverage: f64,
+    title: String,
+    elevation: ProcessElevation,
 }
 
-/// The foreground window's executable and monitor coverage, when the
-/// window is visible, not minimized, belongs to another process, and
-/// has a plausible executable name. Policy (denylist, ignored, listed,
-/// coverage threshold) lives in [`decide_no_session_clip`].
+/// The foreground window's facts, when the window is visible, not
+/// minimized, and belongs to another process. The executable is `None`
+/// when the process snapshot cannot name it (the admin classifier can
+/// still key on the window title). Policy (denylist, ignored, listed,
+/// coverage threshold) lives in the classifiers below.
 fn foreground_facts() -> Option<ForegroundFacts> {
     unsafe {
         let hwnd = GetForegroundWindow();
@@ -263,11 +269,18 @@ fn foreground_facts() -> Option<ForegroundFacts> {
         if pid == 0 || pid == std::process::id() {
             return None;
         }
+        let mut title_buf = [0u16; 512];
+        let title_len = GetWindowTextW(hwnd, &mut title_buf);
+        let title = if title_len > 0 {
+            String::from_utf16_lossy(&title_buf[..(title_len as usize).min(title_buf.len())])
+        } else {
+            String::new()
+        };
         let processes = procs::snapshot();
-        let exe = processes.get(&pid)?;
-        if !encore_common::processes::valid_executable(exe) {
-            return None;
-        }
+        let exe = processes
+            .get(&pid)
+            .filter(|exe| encore_common::processes::valid_executable(exe))
+            .cloned();
         let mut rect = RECT::default();
         GetWindowRect(hwnd, &mut rect).ok()?;
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
@@ -285,9 +298,11 @@ fn foreground_facts() -> Option<ForegroundFacts> {
             return None;
         }
         Some(ForegroundFacts {
-            exe: exe.clone(),
+            exe,
             pid,
             coverage: win_area / mon_area,
+            title,
+            elevation: process_elevation(pid),
         })
     }
 }
@@ -295,20 +310,198 @@ fn foreground_facts() -> Option<ForegroundFacts> {
 /// Decide what the foreground facts mean under the current config.
 fn foreground_decision(cfg: &Config, facts: &ForegroundFacts) -> NoSessionClipDecision {
     decide_no_session_clip(
-        Some(&facts.exe),
+        facts.exe.as_deref(),
         Some(facts.coverage),
-        is_denylisted(&facts.exe),
-        cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(&facts.exe)),
-        is_game(&facts.exe, &cfg.games),
+        facts.exe.as_deref().is_some_and(is_denylisted),
+        facts
+            .exe
+            .as_deref()
+            .is_some_and(|exe| cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(exe))),
+        facts.exe.as_deref().is_some_and(|exe| is_game(exe, &cfg.games)),
     )
+}
+
+/// Normalized title for ignore keys: trimmed, lowercased, whitespace
+/// collapsed, so the same window title keys identically across polls.
+fn normalize_title(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// Key persisted in `Config::ignored_admin_games` for a candidate:
+/// the lowercase executable, or `title:<normalized title>` when the
+/// executable could not be identified.
+fn admin_ignore_key(exe: Option<&str>, title: &str) -> Option<String> {
+    match exe {
+        Some(exe) => Some(exe.to_lowercase()),
+        None => {
+            let normalized = normalize_title(title);
+            (!normalized.is_empty()).then(|| format!("title:{normalized}"))
+        }
+    }
+}
+
+/// A fullscreen game running elevated while the recorder is not, so
+/// the hotkey and capture cannot reach it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AdminGameCandidate {
+    pub name: String,
+    pub exe: Option<String>,
+    pub likely: bool,
+    pub ignore_key: String,
+    pub pid: u32,
+}
+
+impl AdminGameCandidate {
+    fn status(&self) -> AdminGameStatus {
+        AdminGameStatus {
+            name: self.name.clone(),
+            exe: self.exe.clone(),
+            likely: self.likely,
+            ignore_key: self.ignore_key.clone(),
+        }
+    }
+}
+
+/// Pure classifier: is the foreground app an elevated game this
+/// non-elevated recorder cannot capture? A working capture session
+/// for the same pid suppresses the candidate (capture reaching the
+/// game proves there is nothing to warn about); a listed game whose
+/// session failed to start still counts. Listed games are candidates
+/// too — Fortnite is the real case.
+pub(crate) fn admin_game_candidate(
+    facts: &ForegroundFacts,
+    cfg: &Config,
+    recorder_elevated: bool,
+    session_pid: Option<u32>,
+) -> Option<AdminGameCandidate> {
+    if recorder_elevated || facts.coverage < FULLSCREEN_COVERAGE {
+        return None;
+    }
+    if session_pid == Some(facts.pid) {
+        return None;
+    }
+    let likely = match facts.elevation {
+        ProcessElevation::Elevated => false,
+        ProcessElevation::AccessDenied => true,
+        ProcessElevation::NotElevated | ProcessElevation::Unknown => return None,
+    };
+    if let Some(exe) = &facts.exe {
+        if is_denylisted(exe)
+            || cfg.ignored_games.iter().any(|g| g.eq_ignore_ascii_case(exe))
+        {
+            return None;
+        }
+    }
+    let ignore_key = admin_ignore_key(facts.exe.as_deref(), &facts.title)?;
+    if cfg.ignored_admin_games.iter().any(|k| k.eq_ignore_ascii_case(&ignore_key)) {
+        return None;
+    }
+    let name = match &facts.exe {
+        Some(exe) => pretty_game_name(exe),
+        None => {
+            let title: String = facts.title.trim().chars().take(80).collect();
+            if title.is_empty() {
+                return None;
+            }
+            title
+        }
+    };
+    Some(AdminGameCandidate { name, exe: facts.exe.clone(), likely, ignore_key, pid: facts.pid })
+}
+
+/// Minimum gap between two admin-game balloon notices (the prompt
+/// panel and the status banner stay up regardless).
+const ADMIN_NOTICE_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// Check-and-stamp gate for admin-game balloon notices: true (and
+/// stamped) when a notice may go out now.
+pub(crate) fn admin_notice_due(gate: &Mutex<Option<Instant>>) -> bool {
+    let mut gate = gate.lock().unwrap();
+    let due = gate.map_or(true, |shown| shown.elapsed() >= ADMIN_NOTICE_COOLDOWN);
+    if due {
+        *gate = Some(Instant::now());
+    }
+    due
+}
+
+/// Pure state machine for the admin-game prompt, mirroring
+/// [`UndetectedWatch`]: 3 polls of sustained candidacy show it, 5
+/// absent polls clear it, a dismissal silences the key for the
+/// session.
+#[derive(Default)]
+struct AdminWatch {
+    candidate: Option<AdminGameCandidate>,
+    streak: u32,
+    prompted: Option<AdminGameCandidate>,
+    absent: u32,
+    dismissed: HashSet<String>,
+}
+
+impl AdminWatch {
+    fn observe(&mut self, candidate: Option<&AdminGameCandidate>) -> WatchEvent {
+        let candidate = candidate.filter(|c| !self.dismissed.contains(&c.ignore_key));
+        match candidate {
+            Some(candidate) => {
+                if self.prompted.as_ref().is_some_and(|p| p.ignore_key == candidate.ignore_key) {
+                    self.absent = 0;
+                    return WatchEvent::None;
+                }
+                if self.candidate.as_ref().is_some_and(|c| c.ignore_key == candidate.ignore_key) {
+                    self.streak += 1;
+                } else {
+                    self.candidate = Some(candidate.clone());
+                    self.streak = 1;
+                }
+                if self.prompted.is_some() {
+                    self.absent += 1;
+                    if self.absent > PROMPT_ABSENT_POLLS {
+                        self.prompted = None;
+                        self.absent = 0;
+                        return WatchEvent::Clear;
+                    }
+                    return WatchEvent::None;
+                }
+                if self.streak >= PROMPT_STREAK_POLLS {
+                    self.prompted = Some(candidate.clone());
+                    self.absent = 0;
+                    return WatchEvent::Show;
+                }
+                WatchEvent::None
+            }
+            None => {
+                self.candidate = None;
+                self.streak = 0;
+                if self.prompted.is_some() {
+                    self.absent += 1;
+                    if self.absent > PROMPT_ABSENT_POLLS {
+                        self.prompted = None;
+                        self.absent = 0;
+                        return WatchEvent::Clear;
+                    }
+                }
+                WatchEvent::None
+            }
+        }
+    }
+
+    fn resolved(&mut self) {
+        self.prompted = None;
+        self.candidate = None;
+        self.streak = 0;
+        self.absent = 0;
+    }
+
+    fn dismissed(&mut self, ignore_key: &str) {
+        self.dismissed.insert(ignore_key.to_lowercase());
+        self.resolved();
+    }
 }
 
 /// The foreground app when it looks like an unlisted fullscreen game:
 /// visible, not minimized, covering at least 90% of its monitor, and not
 /// a known game, an ignored executable, or a denylisted shell/browser.
-fn foreground_candidate(cfg: &Config) -> Option<(String, u32)> {
-    let facts = foreground_facts()?;
-    match foreground_decision(cfg, &facts) {
+fn foreground_candidate_from(cfg: &Config, facts: &ForegroundFacts) -> Option<(String, u32)> {
+    match foreground_decision(cfg, facts) {
         NoSessionClipDecision::AutoAdd(exe) => Some((exe, facts.pid)),
         NoSessionClipDecision::NoGame => None,
     }
@@ -323,10 +516,26 @@ pub(crate) fn auto_add_candidate(cfg: &Config) -> Option<String> {
         return None;
     }
     let facts = foreground_facts()?;
+    // An elevated game must never be auto-added: adding it changes
+    // nothing while the recorder cannot reach it. The admin notice
+    // covers this press instead.
+    if admin_game_candidate(&facts, cfg, current_process_elevated(), None).is_some() {
+        return None;
+    }
     match foreground_decision(cfg, &facts) {
         NoSessionClipDecision::AutoAdd(exe) => Some(exe),
         NoSessionClipDecision::NoGame => None,
     }
+}
+
+/// The elevated-game candidate in focus right now, for a clip press
+/// with no capture session. `None` outside game-detection mode.
+pub(crate) fn admin_candidate_now(cfg: &Config) -> Option<AdminGameCandidate> {
+    if cfg.mode != CaptureMode::GameDetection {
+        return None;
+    }
+    let facts = foreground_facts()?;
+    admin_game_candidate(&facts, cfg, current_process_elevated(), None)
 }
 
 /// Apply a prompt/tray/IPC decision about an undetected game: persist the
@@ -337,6 +546,7 @@ fn apply_game_action(
     reload: &AtomicBool,
     status: &Mutex<RecorderStatus>,
     watch: &mut UndetectedWatch,
+    admin_watch: &mut AdminWatch,
     on_status_change: &Arc<dyn Fn() + Send + Sync>,
 ) {
     match action {
@@ -366,6 +576,33 @@ fn apply_game_action(
         GameAction::Dismissed(exe) => {
             watch.dismissed(&exe);
             status.lock().unwrap().undetected_game = None;
+            on_status_change();
+            return;
+        }
+        GameAction::RestartAsAdmin => {
+            // Deliberately unresolved: if the UAC prompt is declined
+            // the banner and status must still say the game is
+            // unreachable. On success the elevated UI replaces this
+            // recorder anyway.
+            crate::tray::request_admin_restart();
+            return;
+        }
+        GameAction::IgnoreAdminGame(key) => {
+            let mut c = cfg.lock().unwrap();
+            if !c.ignored_admin_games.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
+                c.ignored_admin_games.push(key);
+            }
+            let _ = c.save();
+            drop(c);
+            admin_watch.resolved();
+            status.lock().unwrap().admin_game = None;
+            prompt::hide();
+            on_status_change();
+            return;
+        }
+        GameAction::AdminDismissed(key) => {
+            admin_watch.dismissed(&key);
+            status.lock().unwrap().admin_game = None;
             on_status_change();
             return;
         }
@@ -527,6 +764,7 @@ pub fn supervise(
     notifier: SaveNotifier,
     game_actions: mpsc::Receiver<GameAction>,
     recording_notice_gate: Arc<Mutex<Option<Instant>>>,
+    admin_notice_gate: Arc<Mutex<Option<Instant>>>,
 ) -> thread::JoinHandle<()> {
     thread::spawn(move || {
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
@@ -534,10 +772,11 @@ pub fn supervise(
         let mut preferred = None;
         let mut announced_wait = false;
         let mut watch = UndetectedWatch::default();
+        let mut admin_watch = AdminWatch::default();
         let mut follow = crate::focus::FocusFollow::new();
         while !stop.load(Ordering::Relaxed) {
             while let Ok(action) = game_actions.try_recv() {
-                apply_game_action(action, &cfg, &reload, &status, &mut watch, &on_status_change);
+                apply_game_action(action, &cfg, &reload, &status, &mut watch, &mut admin_watch, &on_status_change);
             }
             let cfg_snap = cfg.lock().unwrap().clone();
             let reloaded = reload.swap(false, Ordering::Relaxed);
@@ -545,11 +784,12 @@ pub fn supervise(
                 preferred = None;
                 follow.reset();
             }
-            let (enabled, saving) = {
+            let (enabled, saving, recorder_elevated) = {
                 let st = status.lock().unwrap();
                 (
                     st.clipper_enabled.unwrap_or(true),
                     st.state == RecorderState::Saving,
+                    st.elevated,
                 )
             };
             let selected = if !enabled {
@@ -564,10 +804,69 @@ pub fn supervise(
             // Keep the minimized game selected, but stop capture until restoration.
             // The new session starts a fresh replay history.
             let want = selected.filter(|w| !w.minimized);
+            // Foreground facts are computed once per poll and shared by
+            // the admin-game and undetected-game watches.
+            let in_scope = enabled && cfg_snap.mode == CaptureMode::GameDetection;
+            let facts = if in_scope { foreground_facts() } else { None };
+            // A working session for the foreground pid suppresses the
+            // admin candidate: capture reaching the game proves there
+            // is nothing to warn about. A listed game whose session
+            // failed to start has no working session and still counts.
+            let session_pid = current
+                .as_ref()
+                .filter(|(_, _, ctl)| !ctl.is_finished())
+                .and_then(|(_, game, _)| game.map(|t| t.pid));
+            let admin_cand = facts
+                .as_ref()
+                .and_then(|f| admin_game_candidate(f, &cfg_snap, recorder_elevated, session_pid));
+            // The admin prompt takes precedence: while an elevated
+            // game is the candidate, the undetected prompt for the
+            // same app must not compete with it.
+            if admin_cand.is_some() && watch.prompted.is_some() {
+                watch.resolved();
+                status.lock().unwrap().undetected_game = None;
+                on_status_change();
+                prompt::hide();
+            }
+            if in_scope && !recorder_elevated {
+                match admin_watch.observe(admin_cand.as_ref()) {
+                    WatchEvent::Show => {
+                        let candidate = admin_watch.prompted.clone().expect("show implies prompted");
+                        status.lock().unwrap().admin_game = Some(candidate.status());
+                        on_status_change();
+                        prompt::show(PromptRequest {
+                            kind: PromptKind::Admin { likely: candidate.likely },
+                            exe: candidate.exe.clone().unwrap_or_default(),
+                            name: candidate.name.clone(),
+                            ignore_key: candidate.ignore_key.clone(),
+                            pid: candidate.pid,
+                            language: cfg_snap.language,
+                            accent_color: cfg_snap.accent_color.clone(),
+                        });
+                        if admin_notice_due(&admin_notice_gate) {
+                            notifier(SaveOutcome::AdminGame {
+                                name: candidate.name.clone(),
+                                likely: candidate.likely,
+                            });
+                        }
+                    }
+                    WatchEvent::Clear => {
+                        status.lock().unwrap().admin_game = None;
+                        on_status_change();
+                        prompt::hide();
+                    }
+                    WatchEvent::None => {}
+                }
+            } else if admin_watch.prompted.is_some() {
+                admin_watch.resolved();
+                status.lock().unwrap().admin_game = None;
+                on_status_change();
+                prompt::hide();
+            }
             // Undetected-game watch: only while nothing is being captured
-            // in game-detection mode.
-            if enabled && cfg_snap.mode == CaptureMode::GameDetection && want.is_none() {
-                let candidate = foreground_candidate(&cfg_snap);
+            // in game-detection mode, and never against an admin candidate.
+            if in_scope && want.is_none() && admin_cand.is_none() {
+                let candidate = facts.as_ref().and_then(|f| foreground_candidate_from(&cfg_snap, f));
                 match watch.observe(candidate.as_ref().map(|(exe, _)| exe.as_str())) {
                     WatchEvent::Show => {
                         let exe = watch.prompted.clone().unwrap_or_default();
@@ -575,6 +874,9 @@ pub fn supervise(
                         status.lock().unwrap().undetected_game = Some(exe.clone());
                         on_status_change();
                         prompt::show(PromptRequest {
+                            kind: PromptKind::Undetected,
+                            name: pretty_game_name(&exe),
+                            ignore_key: exe.to_lowercase(),
                             exe,
                             pid,
                             language: cfg_snap.language,
@@ -862,6 +1164,139 @@ mod tests {
             assert_eq!(watch.observe(Some("Silksong.exe")), WatchEvent::None);
         }
         assert!(watch.prompted.is_none());
+    }
+
+    fn admin_facts(elevation: ProcessElevation) -> ForegroundFacts {
+        ForegroundFacts {
+            exe: Some("FortniteClient-Win64-Shipping.exe".into()),
+            pid: 4242,
+            coverage: 1.0,
+            title: "Fortnite".into(),
+            elevation,
+        }
+    }
+
+    #[test]
+    fn admin_candidate_confirmed_elevated_game() {
+        let cfg = Config::default();
+        let candidate =
+            admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, None)
+                .expect("elevated listed game is a candidate");
+        assert_eq!(candidate.name, "Fortnite");
+        assert!(!candidate.likely);
+        assert_eq!(candidate.ignore_key, "fortniteclient-win64-shipping.exe");
+        assert_eq!(candidate.pid, 4242);
+    }
+
+    #[test]
+    fn admin_candidate_access_denied_is_likely() {
+        let cfg = Config::default();
+        let candidate =
+            admin_game_candidate(&admin_facts(ProcessElevation::AccessDenied), &cfg, false, None)
+                .expect("access-denied game is a likely candidate");
+        assert!(candidate.likely);
+    }
+
+    #[test]
+    fn admin_candidate_normal_and_unknown_elevation_are_none() {
+        let cfg = Config::default();
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::NotElevated), &cfg, false, None).is_none());
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Unknown), &cfg, false, None).is_none());
+    }
+
+    #[test]
+    fn admin_candidate_ignored_game_is_none() {
+        let mut cfg = Config::default();
+        cfg.ignored_admin_games.push("fortniteclient-win64-shipping.exe".into());
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, None).is_none());
+        // The undetected prompt's ignore list suppresses it too.
+        let mut cfg = Config::default();
+        cfg.ignored_games.push("FortniteClient-Win64-Shipping.exe".into());
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, None).is_none());
+    }
+
+    #[test]
+    fn admin_candidate_denylisted_and_windowed_are_none() {
+        let cfg = Config::default();
+        let mut facts = admin_facts(ProcessElevation::Elevated);
+        facts.exe = Some("chrome.exe".into());
+        assert!(admin_game_candidate(&facts, &cfg, false, None).is_none());
+        let mut facts = admin_facts(ProcessElevation::Elevated);
+        facts.coverage = 0.5;
+        assert!(admin_game_candidate(&facts, &cfg, false, None).is_none());
+        facts.coverage = FULLSCREEN_COVERAGE;
+        assert!(admin_game_candidate(&facts, &cfg, false, None).is_some());
+    }
+
+    #[test]
+    fn admin_candidate_suppressed_when_recorder_elevated_or_session_works() {
+        let cfg = Config::default();
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, true, None).is_none());
+        // A working session for the same pid suppresses the warning...
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, Some(4242)).is_none());
+        // ...but a session for another game does not.
+        assert!(admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, Some(777)).is_some());
+    }
+
+    #[test]
+    fn admin_candidate_title_key_when_exe_unknown() {
+        let cfg = Config::default();
+        let mut facts = admin_facts(ProcessElevation::Elevated);
+        facts.exe = None;
+        facts.title = "  Some   Game  ".into();
+        let candidate = admin_game_candidate(&facts, &cfg, false, None).expect("title-keyed candidate");
+        assert_eq!(candidate.ignore_key, "title:some game");
+        assert_eq!(candidate.name, "Some   Game");
+        assert!(candidate.exe.is_none());
+        // No exe and no title: nothing to name or ignore by.
+        facts.title = "   ".into();
+        assert!(admin_game_candidate(&facts, &cfg, false, None).is_none());
+        // A title-keyed ignore suppresses it.
+        let mut cfg = Config::default();
+        cfg.ignored_admin_games.push("title:some game".into());
+        facts.title = "Some Game".into();
+        assert!(admin_game_candidate(&facts, &cfg, false, None).is_none());
+    }
+
+    #[test]
+    fn admin_watch_prompts_after_streak_and_respects_dismissal() {
+        let cfg = Config::default();
+        let candidate =
+            admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, None).unwrap();
+        let mut watch = AdminWatch::default();
+        assert_eq!(watch.observe(Some(&candidate)), WatchEvent::None);
+        assert_eq!(watch.observe(Some(&candidate)), WatchEvent::None);
+        assert_eq!(watch.observe(Some(&candidate)), WatchEvent::Show);
+        assert_eq!(watch.observe(Some(&candidate)), WatchEvent::None);
+        watch.dismissed(&candidate.ignore_key);
+        for _ in 0..5 {
+            assert_eq!(watch.observe(Some(&candidate)), WatchEvent::None);
+        }
+        assert!(watch.prompted.is_none());
+    }
+
+    #[test]
+    fn admin_watch_clears_after_absence() {
+        let cfg = Config::default();
+        let candidate =
+            admin_game_candidate(&admin_facts(ProcessElevation::Elevated), &cfg, false, None).unwrap();
+        let mut watch = AdminWatch::default();
+        for _ in 0..3 {
+            watch.observe(Some(&candidate));
+        }
+        for _ in 0..PROMPT_ABSENT_POLLS {
+            assert_eq!(watch.observe(None), WatchEvent::None);
+        }
+        assert_eq!(watch.observe(None), WatchEvent::Clear);
+    }
+
+    #[test]
+    fn admin_notice_gate_stamps_once_per_cooldown() {
+        let gate = Mutex::new(None);
+        assert!(admin_notice_due(&gate));
+        assert!(!admin_notice_due(&gate));
+        *gate.lock().unwrap() = Some(Instant::now() - ADMIN_NOTICE_COOLDOWN);
+        assert!(admin_notice_due(&gate));
     }
 
     #[test]

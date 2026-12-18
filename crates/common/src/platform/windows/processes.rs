@@ -93,3 +93,189 @@ mod tests {
         }
     }
 }
+
+// --- Elevation -------------------------------------------------------------
+
+/// Argument appended when ClipaAe relaunches itself elevated, so the new
+/// instance knows to wait for the previous one to release the singleton.
+pub const ADMIN_RELAUNCH_ARG: &str = "--clipaae-admin-relaunch";
+/// Set by the UI when the user declines the UAC prompt at startup; the
+/// recorder must not try to elevate itself again in that case.
+pub const ADMIN_RELAUNCH_DECLINED_ENV: &str = "CLIPAAE_ADMIN_RELAUNCH_DECLINED";
+
+/// Whether a process token is elevated, as far as a non-elevated caller
+/// can tell. `AccessDenied` is the UIPI wall: the target is almost
+/// certainly elevated (or protected), but its token could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessElevation {
+    Elevated,
+    NotElevated,
+    AccessDenied,
+    Unknown,
+}
+
+fn token_elevation(token: windows::Win32::Foundation::HANDLE) -> ProcessElevation {
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION};
+    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut returned = 0u32;
+    let result = unsafe {
+        GetTokenInformation(
+            token,
+            TokenElevation,
+            Some(&mut elevation as *mut TOKEN_ELEVATION as *mut std::ffi::c_void),
+            std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+            &mut returned,
+        )
+    };
+    match result {
+        Ok(()) => {
+            if elevation.TokenIsElevated != 0 {
+                ProcessElevation::Elevated
+            } else {
+                ProcessElevation::NotElevated
+            }
+        }
+        Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => ProcessElevation::AccessDenied,
+        Err(_) => ProcessElevation::Unknown,
+    }
+}
+
+/// Whether the current process runs elevated (administrator). Cached:
+/// a process token never changes elevation during its lifetime.
+pub fn current_process_elevated() -> bool {
+    use windows::Win32::Security::{OpenProcessToken, TOKEN_QUERY};
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    static ELEVATED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ELEVATED.get_or_init(|| unsafe {
+        // GetCurrentProcess returns a pseudo-handle that must not be closed.
+        let mut token = windows::Win32::Foundation::HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
+            return false;
+        }
+        let elevated = token_elevation(token) == ProcessElevation::Elevated;
+        let _ = CloseHandle(token);
+        elevated
+    })
+}
+
+/// Elevation of another process. Any `ERROR_ACCESS_DENIED` along the
+/// way (opening the process or its token) maps to `AccessDenied`; a
+/// process that vanished or any other failure maps to `Unknown`.
+pub fn process_elevation(pid: u32) -> ProcessElevation {
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::Win32::Security::{OpenProcessToken, TOKEN_QUERY};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    if pid == 0 {
+        return ProcessElevation::Unknown;
+    }
+    if pid == std::process::id() {
+        return if current_process_elevated() {
+            ProcessElevation::Elevated
+        } else {
+            ProcessElevation::NotElevated
+        };
+    }
+    unsafe {
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(handle) => handle,
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => {
+                return ProcessElevation::AccessDenied;
+            }
+            Err(_) => return ProcessElevation::Unknown,
+        };
+        let mut token = windows::Win32::Foundation::HANDLE::default();
+        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut token);
+        let _ = CloseHandle(process);
+        match opened {
+            Ok(()) => {
+                let elevation = token_elevation(token);
+                let _ = CloseHandle(token);
+                elevation
+            }
+            Err(e) if e.code() == ERROR_ACCESS_DENIED.to_hresult() => ProcessElevation::AccessDenied,
+            Err(_) => ProcessElevation::Unknown,
+        }
+    }
+}
+
+/// Why an elevated relaunch did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminRelaunchError {
+    /// The user declined the UAC prompt (ERROR_CANCELLED).
+    Cancelled,
+    Failed(String),
+}
+
+/// Quote one argument for a Windows command line (CommandLineToArgvW
+/// rules): backslashes are literal except before a quote, where they
+/// double; a quote itself is backslash-escaped.
+fn quote_argument(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        return arg.to_string();
+    }
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                out.extend(std::iter::repeat('\\').take(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            }
+            _ => {
+                out.extend(std::iter::repeat('\\').take(backslashes));
+                backslashes = 0;
+                out.push(c);
+            }
+        }
+    }
+    out.extend(std::iter::repeat('\\').take(backslashes * 2));
+    out.push('"');
+    out
+}
+
+/// Relaunch `exe` elevated through the UAC prompt (`runas` verb).
+/// `Cancelled` means the user said no; nothing was started.
+pub fn relaunch_as_administrator(
+    exe: &std::path::Path,
+    args: &[String],
+) -> Result<(), AdminRelaunchError> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
+    use windows::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
+    use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+    let file = HSTRING::from(exe.as_os_str());
+    let verb = HSTRING::from("runas");
+    let params = HSTRING::from(
+        args.iter().map(|a| quote_argument(a)).collect::<Vec<_>>().join(" "),
+    );
+    let dir = exe.parent().map(|p| HSTRING::from(p.as_os_str()));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: PCWSTR(verb.as_ptr()),
+        lpFile: PCWSTR(file.as_ptr()),
+        lpParameters: if args.is_empty() { PCWSTR::null() } else { PCWSTR(params.as_ptr()) },
+        lpDirectory: dir.as_ref().map_or(PCWSTR::null(), |d| PCWSTR(d.as_ptr())),
+        nShow: SW_SHOWNORMAL.0,
+        ..Default::default()
+    };
+    let result = unsafe { ShellExecuteExW(&mut info) };
+    if !info.hProcess.is_invalid() {
+        let _ = unsafe { CloseHandle(info.hProcess) };
+    }
+    match result {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let last = unsafe { GetLastError() };
+            if e.code() == ERROR_CANCELLED.to_hresult() || last == ERROR_CANCELLED {
+                Err(AdminRelaunchError::Cancelled)
+            } else {
+                Err(AdminRelaunchError::Failed(e.to_string()))
+            }
+        }
+    }
+}

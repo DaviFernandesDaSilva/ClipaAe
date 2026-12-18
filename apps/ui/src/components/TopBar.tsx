@@ -17,6 +17,7 @@ import {
 import type { RecordingTelemetry } from '../recordingTelemetry';
 import type { CaptureMode, Config, RecorderStatus } from '../types';
 import { prettyGameName } from '../prettyGameName';
+import { isLegacyPublishError } from '../api';
 import { useT } from '../i18n';
 
 interface TopBarProps {
@@ -135,7 +136,13 @@ export function TopBar({
     const label = paused ? t('topbar.recordingPaused') : t('topbar.recording');
     statusText = screenSaving ? t('topbar.savingRecording') : screenState === 'Starting' ? t('topbar.startingRecording') : target ? t('topbar.recordingTarget', { label, target }) : label;
   } else if (clipperOn && status) {
-    if (status.state === 'Recording') {
+    if (status.admin_game) {
+      // An elevated game the regular recorder cannot reach: name it and
+      // do not offer "Add game" — adding it would not fix elevation.
+      dotClass = 'no-game';
+      statusText = t('topbar.adminGame', { name: status.admin_game.name });
+      showAddGame = false;
+    } else if (status.state === 'Recording') {
       dotClass = 'recording';
       statusText = status.target
         ? t('topbar.readyToCaptureGame', { target: prettyGameName(status.target) })
@@ -242,9 +249,14 @@ export function TopBar({
           </>
         ))}
 
-        <div className={`status-pill ${dotClass}`} role="status" title={(screenActive ? (recording?.error ?? recording?.capture_method) : status?.error) ?? statusText}>
+        <div className={`status-pill ${dotClass}`} role="status" title={isLegacyPublishError(status?.error) ? t('publish.legacyError') : ((screenActive ? (recording?.error ?? recording?.capture_method) : status?.error) ?? statusText)}>
           <span className={`status-dot ${dotClass}`} />
           <span className="status-label">{statusText}</span>
+          {status?.elevated && (
+            <span className="admin-badge" aria-label={t('topbar.adminBadgeLabel')} title={t('topbar.adminBadgeLabel')}>
+              {t('topbar.adminBadge')}
+            </span>
+          )}
         </div>
 
         {showAddGame && (

@@ -304,6 +304,15 @@ pub struct Config {
     /// Executable names the undetected-game prompt must never offer again.
     #[serde(default)]
     pub ignored_games: Vec<String>,
+    /// Start ClipaAe elevated (administrator) so games running elevated
+    /// (e.g. Fortnite with EAC) can be captured. Off by default.
+    #[serde(default)]
+    pub open_as_administrator: bool,
+    /// Keys of elevated games the admin-game prompt must never offer
+    /// again: lowercase executable name, or `title:<normalized title>`
+    /// when the executable could not be identified.
+    #[serde(default)]
+    pub ignored_admin_games: Vec<String>,
     /// Cached real icons for configured games: lowercase exe name to a
     /// 32x32 PNG data URL, extracted by the UI from the running app.
     /// Purely cosmetic; missing entries fall back to a generic icon.
@@ -356,6 +365,8 @@ impl Default for Config {
             clips_dir: videos.join("ClipaAe"),
             games: default_games(),
             ignored_games: Vec::new(),
+            open_as_administrator: false,
+            ignored_admin_games: Vec::new(),
             game_icons: std::collections::HashMap::new(),
             defaults_version: CURRENT_DEFAULTS_VERSION,
             last_seen_version: String::new(),
@@ -572,18 +583,44 @@ impl Config {
     }
 
     /// Load the config, writing the defaults on first run.
+    ///
+    /// Mixed-elevation safety: a config file that exists but cannot be
+    /// read or parsed (e.g. created by an administrator instance) is
+    /// never overwritten or reset. Defaults are used in memory and the
+    /// problem is exposed through [`config_load_problem`] so the UI can
+    /// warn instead of failing silently.
     pub fn load() -> Self {
-        let mut cfg = match std::fs::read_to_string(Self::path()) {
-            Ok(s) => serde_json::from_str(&s).unwrap_or_default(),
-            Err(_) => {
+        set_config_load_problem(None);
+        let (mut cfg, writable) = match std::fs::read_to_string(Self::path()) {
+            Ok(s) => match serde_json::from_str(&s) {
+                Ok(cfg) => (cfg, true),
+                Err(_) => {
+                    set_config_load_problem(Some(
+                        "Teu arquivo de configurações está ilegível e foi mantido como está. O ClipaAe está usando os padrões por enquanto.".into(),
+                    ));
+                    (Self::default(), false)
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let c = Self::default();
-                let _ = c.save();
-                c
+                note_config_save_result(c.save());
+                (c, true)
+            }
+            Err(e) => {
+                set_config_load_problem(Some(if e.kind() == std::io::ErrorKind::PermissionDenied {
+                    "Não consegui ler tuas configurações (acesso negado). O arquivo foi mantido e o ClipaAe está usando os padrões por enquanto. Reinicia como administrador ou confere as permissões da pasta.".into()
+                } else {
+                    format!("Não consegui ler tuas configurações ({e}). O arquivo foi mantido e o ClipaAe está usando os padrões por enquanto.")
+                }));
+                (Self::default(), false)
             }
         };
+        if !writable {
+            return cfg;
+        }
         if is_legacy_default_games(&cfg.games) {
             cfg.games = default_games();
-            let _ = cfg.save();
+            note_config_save_result(cfg.save());
         }
         // Default games added after this config was written join the list
         // once. Not saved here: the merge is idempotent and the bumped
@@ -593,11 +630,11 @@ impl Config {
         // who had picked the old preset to the new one.
         if cfg.share_target_mb == 15 {
             cfg.share_target_mb = 49;
-            let _ = cfg.save();
+            note_config_save_result(cfg.save());
         }
         if cfg.clip_filename_pattern == LEGACY_FILENAME_PATTERN {
             cfg.clip_filename_pattern = default_clip_filename_pattern();
-            let _ = cfg.save();
+            note_config_save_result(cfg.save());
         }
         // Ctrl+Alt+R was the old recording default, but the NVIDIA overlay
         // grabs that combination, so registration failed for GeForce users.
@@ -605,14 +642,14 @@ impl Config {
         // a shortcut the user picked themselves is never rewritten.
         if cfg.recording_hotkey.eq_ignore_ascii_case(LEGACY_RECORDING_HOTKEY) {
             cfg.recording_hotkey = "Alt+Shift+S".into();
-            let _ = cfg.save();
+            note_config_save_result(cfg.save());
         }
         // Configs migrated from Encore still point the clips folder at the
         // old Videos\\Encore default. Move only that untouched legacy
         // default; a folder the user picked themselves is never rewritten.
         if let Some(moved) = migrated_clips_dir(&cfg.clips_dir, &platform::videos_dir()) {
             cfg.clips_dir = moved;
-            let _ = cfg.save();
+            note_config_save_result(cfg.save());
         }
         cfg
     }
@@ -620,10 +657,45 @@ impl Config {
 
     pub fn save(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(Self::dir())?;
-        std::fs::write(Self::path(), serde_json::to_string_pretty(self).unwrap())
+        let text = serde_json::to_string_pretty(self).unwrap();
+        // Write to a unique sibling and rename over the target, so a
+        // failed write (e.g. the existing file belongs to an elevated
+        // instance) never truncates or destroys the previous config.
+        let tmp = Self::dir().join(format!("config.json.tmp-{}", std::process::id()));
+        std::fs::write(&tmp, text)?;
+        match std::fs::rename(&tmp, Self::path()) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(e)
+            }
+        }
     }
 }
 
+
+/// Human-readable problem from the last [`Config::load`], if any:
+/// an unreadable/unparseable config file that was preserved, or a
+/// migration save the OS refused. `None` when the config loaded cleanly.
+pub fn config_load_problem() -> Option<String> {
+    CONFIG_LOAD_PROBLEM.lock().unwrap().clone()
+}
+
+static CONFIG_LOAD_PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn set_config_load_problem(problem: Option<String>) {
+    *CONFIG_LOAD_PROBLEM.lock().unwrap() = problem;
+}
+
+fn note_config_save_result(result: std::io::Result<()>) {
+    if let Err(e) = result {
+        set_config_load_problem(Some(if e.kind() == std::io::ErrorKind::PermissionDenied {
+            "Não consegui salvar as configurações (acesso negado). Reinicia como administrador ou confere as permissões da pasta.".into()
+        } else {
+            format!("Não consegui salvar as configurações ({e}).")
+        }));
+    }
+}
 
 /// Move `from` to `to`, merging without overwriting: an absent target is a
 /// plain rename; an existing target receives only non-colliding entries and

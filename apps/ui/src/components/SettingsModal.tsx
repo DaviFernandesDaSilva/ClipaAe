@@ -54,6 +54,8 @@ import { ACCENT_PRESETS, applyAccentColor, normalizeAccent } from '../accent';
 import type { Language } from '../types';
 
 interface SettingsModalProps {
+  /** Settings tab to open on (e.g. 'library' from the publish banner). */
+  initialTab?: string;
   updater: Updater;
   themePreference: ThemePreference;
   onThemeChange: (preference: ThemePreference) => void;
@@ -244,6 +246,7 @@ function normalizeInitialDraft(config: Config): Config {
     audio_mode: config.audio_mode ?? 'Devices',
     game_audio_enabled: config.game_audio_enabled ?? true,
     chat_application: config.chat_application ?? null,
+    open_as_administrator: config.open_as_administrator ?? false,
     games: [...config.games],
     recording: config.recording ? { ...config.recording } : undefined,
   };
@@ -646,6 +649,7 @@ function AudioRoutingSection({
 }
 
 export function SettingsModal({
+  initialTab,
   updater,
   themePreference,
   onThemeChange,
@@ -696,7 +700,7 @@ export function SettingsModal({
     }
   };
 
-  const [activeTab, setActiveTab] = useState('clipping');
+  const [activeTab, setActiveTab] = useState(initialTab ?? 'clipping');
   const bodyRef = useRef<HTMLDivElement>(null);
   const categories = [
     ...(platform.recording
@@ -1867,6 +1871,30 @@ export function SettingsModal({
                     }
                     aria-pressed={draft.start_with_windows}
                     aria-label={platform.os === 'windows' ? t('settings.startup.ariaWindows') : t('settings.startup.ariaLogin')}
+                  >
+                    <span className="switch-thumb" />
+                  </button>
+                </div>
+                )}
+                {platform.os === 'windows' && (
+                <div className="toggle-row">
+                  <div>
+                    <div style={{ fontWeight: 600 }}>{t('settings.startup.admin')}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                      {t('settings.startup.adminHelp')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={`switch-btn ${draft.open_as_administrator ? 'on' : ''}`}
+                    onClick={() =>
+                      updateDraft((d) => ({
+                        ...d,
+                        open_as_administrator: !(d.open_as_administrator ?? false),
+                      }))
+                    }
+                    aria-pressed={draft.open_as_administrator ?? false}
+                    aria-label={t('settings.startup.adminAria')}
                   >
                     <span className="switch-thumb" />
                   </button>

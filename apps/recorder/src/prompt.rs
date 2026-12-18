@@ -11,7 +11,7 @@
 use std::sync::mpsc;
 use std::sync::OnceLock;
 
-use encore_common::{pretty_game_name, Language};
+use encore_common::Language;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
@@ -48,7 +48,7 @@ const TIMER_ID: usize = 1;
 const TICK_MS: u32 = 16;
 const AUTO_DISMISS_MS: u64 = 30_000;
 
-/// What the user (or another surface) decided about an undetected game.
+/// What the user (or another surface) decided about a prompted game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GameAction {
     AddGame(String),
@@ -56,10 +56,36 @@ pub enum GameAction {
     IgnoreGame(String),
     /// The prompt timed out without a choice; do not ask again this session.
     Dismissed(String),
+    /// Restart ClipaAe as administrator (admin-game prompt).
+    RestartAsAdmin,
+    /// Never offer this elevated game again (payload: ignore key).
+    IgnoreAdminGame(String),
+    /// The admin prompt timed out; do not ask again this session
+    /// (payload: ignore key).
+    AdminDismissed(String),
+}
+
+/// Which prompt the panel shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptKind {
+    /// Fullscreen app missing from the games list (3 buttons).
+    Undetected,
+    /// Game running elevated while ClipaAe is not (2 buttons).
+    /// `likely` when elevation is inferred from an access-denied
+    /// token check instead of confirmed.
+    Admin { likely: bool },
 }
 
 pub struct PromptRequest {
+    pub kind: PromptKind,
+    /// Executable file name; empty when it could not be identified
+    /// (admin prompt for a title-only candidate).
     pub exe: String,
+    /// Display name shown in the panel body.
+    pub name: String,
+    /// Admin ignore key (lowercase exe or `title:<normalized>`);
+    /// unused by the undetected prompt.
+    pub ignore_key: String,
     pub pid: u32,
     pub language: Language,
     /// The user's accent colour (`#rrggbb`); paints the accent bar and
@@ -120,30 +146,49 @@ pub fn hide() {
     }
 }
 
-/// Title, body and button labels for the prompt, in the user's language.
-fn prompt_texts(language: Language, pretty: &str) -> (String, String, [String; 3]) {
-    if language.is_pt_br() {
-        (
-            "Jogo não detectado".into(),
-            format!(
-                "{pretty} não está na lista de jogos do ClipaAe. Adicionar e começar a gravar?"
-            ),
-            [
-                "Adicionar e gravar".into(),
-                "Gravar tela toda".into(),
-                "Ignorar".into(),
-            ],
-        )
-    } else {
-        (
-            "Game not detected".into(),
-            format!("{pretty} is not in ClipaAe's games list. Add it and start recording?"),
-            [
-                "Add & record".into(),
-                "Record full screen".into(),
-                "Ignore".into(),
-            ],
-        )
+/// Title, body and button labels for the prompt, in the user's
+/// language. The undetected prompt has 3 buttons; the admin prompt 2.
+fn prompt_texts(language: Language, kind: PromptKind, name: &str) -> (String, String, Vec<String>) {
+    let pt = language.is_pt_br();
+    match kind {
+        PromptKind::Undetected => {
+            if pt {
+                (
+                    "Jogo não detectado".into(),
+                    format!("{name} não está na lista de jogos do ClipaAe. Adicionar e começar a gravar?"),
+                    vec!["Adicionar e gravar".into(), "Gravar tela toda".into(), "Ignorar".into()],
+                )
+            } else {
+                (
+                    "Game not detected".into(),
+                    format!("{name} is not in ClipaAe's games list. Add it and start recording?"),
+                    vec!["Add & record".into(), "Record full screen".into(), "Ignore".into()],
+                )
+            }
+        }
+        PromptKind::Admin { likely } => {
+            if pt {
+                (
+                    "Jogo como administrador".into(),
+                    if likely {
+                        format!("{name} parece rodar como administrador. Com o ClipaAe comum, o atalho e a captura podem não funcionar nesse jogo.")
+                    } else {
+                        format!("{name} roda como administrador. Com o ClipaAe comum, o atalho e a captura não funcionam nesse jogo.")
+                    },
+                    vec!["Reiniciar como administrador".into(), "Ignorar".into()],
+                )
+            } else {
+                (
+                    "Game running as administrator".into(),
+                    if likely {
+                        format!("{name} seems to be running as administrator. With ClipaAe running normally, the hotkey and capture may not work in this game.")
+                    } else {
+                        format!("{name} is running as administrator. With ClipaAe running normally, the hotkey and capture won't work in this game.")
+                    },
+                    vec!["Restart as administrator".into(), "Ignore".into()],
+                )
+            }
+        }
     }
 }
 
@@ -195,7 +240,9 @@ struct PromptState {
     pixels: Vec<u8>,
     buttons: [BtnRect; 3],
     hover: Option<usize>,
+    kind: PromptKind,
     exe: String,
+    ignore_key: String,
     request: Option<PromptRequest>,
     icon: Option<IconImage>,
     scale: f32,
@@ -213,7 +260,9 @@ impl PromptState {
             pixels: Vec::new(),
             buttons: [BtnRect::default(); 3],
             hover: None,
+            kind: PromptKind::Undetected,
             exe: String::new(),
+            ignore_key: String::new(),
             request: None,
             icon: None,
             scale: 1.0,
@@ -366,11 +415,16 @@ unsafe extern "system" fn prompt_wndproc(
                         let x = (lparam.0 & 0xffff) as i16 as i32;
                         let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
                         if let Some(index) = state.buttons.iter().position(|b| b.contains(x, y)) {
-                            let exe = state.exe.clone();
-                            let action = match index {
-                                0 => GameAction::AddGame(exe),
-                                1 => GameAction::UseScreenCapture,
-                                _ => GameAction::IgnoreGame(exe),
+                            let action = match state.kind {
+                                PromptKind::Undetected => match index {
+                                    0 => GameAction::AddGame(state.exe.clone()),
+                                    1 => GameAction::UseScreenCapture,
+                                    _ => GameAction::IgnoreGame(state.exe.clone()),
+                                },
+                                PromptKind::Admin { .. } => match index {
+                                    0 => GameAction::RestartAsAdmin,
+                                    _ => GameAction::IgnoreAdminGame(state.ignore_key.clone()),
+                                },
                             };
                             send_action(action);
                             state.phase = Phase::FadeOut;
@@ -397,7 +451,9 @@ unsafe fn present(hwnd: HWND, state: &mut PromptState, req: PromptRequest) {
         state.scale = dpi_scale();
         let icon_size = (48.0 * state.scale) as i32;
         state.icon = load_icon(req.pid, icon_size.max(16));
+        state.kind = req.kind;
         state.exe = req.exe.clone();
+        state.ignore_key = req.ignore_key.clone();
         state.request = Some(req);
         state.hover = None;
         state.rerender();
@@ -442,7 +498,12 @@ unsafe fn tick(hwnd: HWND, state: &mut PromptState) {
             }
             Phase::Hold => {
                 if now_ms() >= state.deadline_ms {
-                    send_action(GameAction::Dismissed(state.exe.clone()));
+                    send_action(match state.kind {
+                        PromptKind::Undetected => GameAction::Dismissed(state.exe.clone()),
+                        PromptKind::Admin { .. } => {
+                            GameAction::AdminDismissed(state.ignore_key.clone())
+                        }
+                    });
                     state.phase = Phase::FadeOut;
                 }
             }
@@ -683,8 +744,7 @@ fn render_prompt(
     hover: Option<usize>,
     scale: f32,
 ) -> (Vec<u8>, i32, i32, [BtnRect; 3]) {
-    let pretty = pretty_game_name(&req.exe);
-    let (title, body, labels) = prompt_texts(req.language, &pretty);
+    let (title, body, labels) = prompt_texts(req.language, req.kind, &req.name);
     let accent = parse_accent(&req.accent_color);
 
     // Measure buttons first; the panel grows to fit them.
@@ -694,7 +754,7 @@ fn render_prompt(
         .iter()
         .map(|label| measure_text_width(label, 13.0 * scale, true) + btn_pad * 2.0)
         .collect();
-    let row_w: f32 = btn_widths.iter().sum::<f32>() + gap * 2.0;
+    let row_w: f32 = btn_widths.iter().sum::<f32>() + gap * labels.len().saturating_sub(1) as f32;
     let w = ((row_w + PAD * scale * 2.0).max(480.0 * scale)) as i32;
     let h = (PAD * scale + ICON_BOX * scale + 14.0 * scale + BTN_H * scale + PAD * scale) as i32;
 
@@ -733,7 +793,8 @@ fn render_prompt(
     match icon {
         Some(icon) => draw_icon(&mut buf, w, icon, icon_x, icon_y, icon_box, 10.0 * scale),
         None => {
-            let letter = pretty
+            let letter = req
+                .name
                 .chars()
                 .find(|c| c.is_alphanumeric())
                 .unwrap_or('?')
@@ -1170,20 +1231,43 @@ mod tests {
 
     #[test]
     fn prompt_texts_are_localized_with_the_game_name() {
-        let (title, body, buttons) = prompt_texts(Language::PtBr, "Hollow Knight: Silksong");
+        let (title, body, buttons) =
+            prompt_texts(Language::PtBr, PromptKind::Undetected, "Hollow Knight: Silksong");
         assert_eq!(title, "Jogo não detectado");
         assert!(body.contains("Hollow Knight: Silksong"));
+        assert_eq!(buttons.len(), 3);
         assert_eq!(buttons[0], "Adicionar e gravar");
-        let (title, body, buttons) = prompt_texts(Language::En, "Elden Ring");
+        let (title, body, buttons) = prompt_texts(Language::En, PromptKind::Undetected, "Elden Ring");
         assert_eq!(title, "Game not detected");
         assert!(body.contains("Elden Ring"));
         assert_eq!(buttons[2], "Ignore");
     }
 
     #[test]
+    fn admin_prompt_texts_are_localized_with_two_buttons() {
+        let (title, body, buttons) =
+            prompt_texts(Language::PtBr, PromptKind::Admin { likely: false }, "Fortnite");
+        assert_eq!(title, "Jogo como administrador");
+        assert!(body.contains("Fortnite roda como administrador"), "{body}");
+        assert_eq!(buttons, vec!["Reiniciar como administrador", "Ignorar"]);
+        let (_, body, _) = prompt_texts(Language::PtBr, PromptKind::Admin { likely: true }, "Fortnite");
+        assert!(body.contains("parece rodar como administrador"), "{body}");
+        let (title, body, buttons) =
+            prompt_texts(Language::En, PromptKind::Admin { likely: false }, "Fortnite");
+        assert_eq!(title, "Game running as administrator");
+        assert!(body.contains("Fortnite is running as administrator"), "{body}");
+        assert_eq!(buttons, vec!["Restart as administrator", "Ignore"]);
+        let (_, body, _) = prompt_texts(Language::En, PromptKind::Admin { likely: true }, "Fortnite");
+        assert!(body.contains("seems to be running as administrator"), "{body}");
+    }
+
+    #[test]
     fn prompt_renders_opaque_panel_with_three_buttons() {
         let req = PromptRequest {
+            kind: PromptKind::Undetected,
             exe: "Hollow Knight Silksong.exe".into(),
+            name: "Hollow Knight: Silksong".into(),
+            ignore_key: "hollow knight silksong.exe".into(),
             pid: 0,
             language: Language::PtBr,
             accent_color: "#c20114".into(),
@@ -1199,5 +1283,26 @@ mod tests {
         // Buttons do not overlap.
         assert!(buttons[0].x + buttons[0].w <= buttons[1].x);
         assert!(buttons[1].x + buttons[1].w <= buttons[2].x);
+    }
+
+    #[test]
+    fn admin_prompt_renders_two_buttons_and_an_empty_third_slot() {
+        let req = PromptRequest {
+            kind: PromptKind::Admin { likely: false },
+            exe: "FortniteClient-Win64-Shipping.exe".into(),
+            name: "Fortnite".into(),
+            ignore_key: "fortniteclient-win64-shipping.exe".into(),
+            pid: 0,
+            language: Language::PtBr,
+            accent_color: "#c20114".into(),
+        };
+        let (buf, w, h, buttons) = render_prompt(&req, None, None, 1.0);
+        assert_eq!(buf.len(), (w * h * 4) as usize);
+        assert!(buttons[0].w > 40 && buttons[0].h > 20);
+        assert!(buttons[1].w > 40 && buttons[1].h > 20);
+        assert!(buttons[0].x + buttons[0].w <= buttons[1].x);
+        // The unused third slot hit-tests nothing.
+        assert_eq!((buttons[2].w, buttons[2].h), (0, 0));
+        assert!(!buttons[2].contains(buttons[2].x, buttons[2].y));
     }
 }

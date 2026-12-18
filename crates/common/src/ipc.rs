@@ -72,6 +72,56 @@ pub struct RecorderStatus {
     /// offering to add; `None` when no prompt is pending.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undetected_game: Option<String>,
+    /// Whether this recorder process itself runs elevated
+    /// (administrator). The UI uses it to know a restart is needed.
+    #[serde(default)]
+    pub elevated: bool,
+    /// A fullscreen game that runs elevated while this recorder does
+    /// not, so capture/hotkey cannot reach it. `None` when no such
+    /// game is pending. The UI shows a banner with
+    /// "Reiniciar como administrador" / ignore actions from this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub admin_game: Option<AdminGameStatus>,
+    /// The last clip could not be published into the clips folder
+    /// (e.g. the folder was created by an elevated instance). The clip
+    /// file was kept; `path` says where. Cleared by the next
+    /// successful save. The UI shows a banner with
+    /// "Reiniciar como administrador" / "Abrir configurações".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publish_blocked: Option<PublishBlockedStatus>,
+    /// Human-readable config problem (unreadable/unwritable
+    /// config.json under mixed elevation); the file was preserved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_problem: Option<String>,
+    /// Human-readable storage problem (e.g. clipaae.db not writable
+    /// under mixed elevation); the library may be unavailable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage_problem: Option<String>,
+}
+
+/// An elevated game the non-elevated recorder cannot capture.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminGameStatus {
+    /// Display name (pretty game name or window title).
+    pub name: String,
+    /// Executable file name when it could be identified.
+    pub exe: Option<String>,
+    /// True when elevation is inferred from an access-denied token
+    /// check instead of a confirmed elevated token.
+    pub likely: bool,
+    /// Key to persist in `Config::ignored_admin_games` when the user
+    /// ignores this game (lowercase exe, or `title:<normalized>`).
+    pub ignore_key: String,
+}
+
+/// A clip that could not be published into the clips folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishBlockedStatus {
+    /// Full path where the clip file was kept, when it exists.
+    pub path: Option<String>,
+    /// True when the OS denied the write (error 5), which usually
+    /// means the clips folder was created by an elevated instance.
+    pub likely_admin: bool,
 }
 
 /// Live recorder performance snapshot, filled while a capture session runs.
@@ -122,6 +172,12 @@ pub enum IpcRequest {
     /// Never offer this executable in the undetected-game prompt again.
     #[cfg(windows)]
     IgnoreGame(String),
+    /// Never offer this elevated game in the admin-game prompt again.
+    /// The payload is an ignore key (lowercase exe, or
+    /// `title:<normalized title>`), persisted to
+    /// `Config::ignored_admin_games`.
+    #[cfg(windows)]
+    IgnoreAdminGame(String),
     /// Switch capture to the primary display (full screen).
     #[cfg(windows)]
     UseScreenCapture,

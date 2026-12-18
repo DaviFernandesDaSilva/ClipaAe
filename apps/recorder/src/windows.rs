@@ -138,6 +138,7 @@ fn request_save(
     cfg: &Mutex<Config>,
     game_actions: &mpsc::Sender<prompt::GameAction>,
     recording_notice_gate: &Mutex<Option<std::time::Instant>>,
+    admin_notice_gate: &Mutex<Option<std::time::Instant>>,
 ) {
     static LAST_NOTICE: Mutex<Option<std::time::Instant>> = Mutex::new(None);
     let state = status.lock().unwrap().state;
@@ -147,6 +148,18 @@ fn request_save(
         SaveRequest::NotifyNoGame => {
             *LAST_NOTICE.lock().unwrap() = Some(std::time::Instant::now());
             let cfg_snap = cfg.lock().unwrap().clone();
+            // An elevated game in focus explains the missing session:
+            // name it (respecting the 60 s notice gate) instead of the
+            // generic no-game failure, and never auto-add it.
+            if let Some(candidate) = target::admin_candidate_now(&cfg_snap) {
+                if target::admin_notice_due(admin_notice_gate) {
+                    notifier(notify::SaveOutcome::AdminGame {
+                        name: candidate.name,
+                        likely: candidate.likely,
+                    });
+                }
+                return;
+            }
             match target::auto_add_candidate(&cfg_snap) {
                 Some(exe) => {
                     let pretty = pretty_game_name(&exe);
@@ -325,7 +338,42 @@ fn replay_config_changed(old: &Config, new: &Config) -> bool {
     normalized.recording_hotkey = old.recording_hotkey.clone();
     normalized.start_with_windows = old.start_with_windows;
     normalized.hotkey = old.hotkey.clone();
+    // Elevation preferences never restart capture by themselves.
+    normalized.open_as_administrator = old.open_as_administrator;
+    normalized.ignored_admin_games = old.ignored_admin_games.clone();
     *old != normalized
+}
+
+/// Pure decision: should this recorder relaunch itself elevated at
+/// startup? Only when the user opted in, this instance is not already
+/// elevated, it is not itself the relaunch, and the user did not
+/// decline the UAC prompt when the UI opened.
+fn should_self_elevate(
+    open_as_administrator: bool,
+    elevated: bool,
+    has_relaunch_arg: bool,
+    declined_env: bool,
+) -> bool {
+    open_as_administrator && !elevated && !has_relaunch_arg && !declined_env
+}
+
+/// Probe the clip library database for mixed-elevation write access.
+/// The recorder never opens the DB itself; this only surfaces a
+/// permission problem in the status instead of letting the library
+/// fail silently. Opening read+write without create/truncate and
+/// closing immediately does not disturb SQLite.
+fn probe_storage_problem() -> Option<String> {
+    let db = Config::dir().join("clipaae.db");
+    if !db.exists() {
+        return None;
+    }
+    match std::fs::OpenOptions::new().read(true).write(true).open(&db) {
+        Ok(_) => None,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Some(
+            "A biblioteca de clips (clipaae.db) está sem permissão de escrita. Ela pode ter sido criada com o ClipaAe como administrador. Reinicia como administrador ou confere as permissões da pasta.".into(),
+        ),
+        Err(_) => None,
+    }
 }
 
 pub fn main() {
@@ -338,18 +386,65 @@ pub fn main() {
         return;
     }
 
-    // Single-instance lock so two recorders don't fight over the hotkey and IPC pipe.
-    let _singleton = unsafe {
-        let h = CreateMutexW(None, false, w!("Local\\ClipaAeRecorderSingleton")).ok();
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            eprintln!("ClipaAe recorder is already running.");
-            return;
-        }
-        h
-    };
-
+    // Load the config before the singleton: an opted-in elevated
+    // start must relaunch (and exit) without ever claiming the lock.
     let mut initial_cfg = Config::load();
+    let config_problem = encore_common::config_load_problem();
+    let has_relaunch_arg = args.iter().any(|a| a == encore_common::processes::ADMIN_RELAUNCH_ARG);
+    let declined_env = std::env::var(encore_common::processes::ADMIN_RELAUNCH_DECLINED_ENV)
+        .is_ok_and(|v| v == "1");
+    if should_self_elevate(
+        initial_cfg.open_as_administrator,
+        encore_common::processes::current_process_elevated(),
+        has_relaunch_arg,
+        declined_env,
+    ) {
+        match std::env::current_exe() {
+            Ok(exe) => {
+                let mut relaunch_args: Vec<String> = args.iter().skip(1).cloned().collect();
+                relaunch_args.push(encore_common::processes::ADMIN_RELAUNCH_ARG.to_string());
+                match encore_common::processes::relaunch_as_administrator(&exe, &relaunch_args) {
+                    Ok(()) => {
+                        eprintln!("ClipaAe recorder: relaunched as administrator");
+                        return;
+                    }
+                    Err(encore_common::processes::AdminRelaunchError::Cancelled) => {
+                        eprintln!("ClipaAe recorder: administrator start declined; continuing normally");
+                    }
+                    Err(encore_common::processes::AdminRelaunchError::Failed(error)) => {
+                        eprintln!("ClipaAe recorder: administrator start failed ({error}); continuing normally");
+                    }
+                }
+            }
+            Err(error) => {
+                eprintln!("ClipaAe recorder: cannot locate own executable ({error}); continuing normally");
+            }
+        }
+    }
     apply_cli_overrides(&mut initial_cfg, &args);
+
+    // Single-instance lock so two recorders don't fight over the hotkey and IPC pipe.
+    // A relaunched (elevated) instance waits up to ~10 s for the
+    // previous instance to release the lock while it exits.
+    let _singleton = unsafe {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let h = CreateMutexW(None, false, w!("Local\\ClipaAeRecorderSingleton")).ok();
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                break h;
+            }
+            // Holding our handle would keep the mutex alive forever;
+            // close it before waiting for the other instance to exit.
+            if let Some(handle) = h {
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+            if !has_relaunch_arg || std::time::Instant::now() >= deadline {
+                eprintln!("ClipaAe recorder is already running.");
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+    };
     let res_label = if initial_cfg.height == 0 { "native".to_string() } else { format!("{}p", initial_cfg.height) };
     println!(
         "ClipaAe recorder - mode {:?}, hotkey {}, clip length {}s, {}, {} fps",
@@ -394,6 +489,11 @@ pub fn main() {
         },
         perf: None,
         undetected_game: None,
+        elevated: encore_common::processes::current_process_elevated(),
+        admin_game: None,
+        publish_blocked: None,
+        config_problem,
+        storage_problem: probe_storage_problem(),
     }));
     let cfg_shared = Arc::new(Mutex::new(initial_cfg.clone()));
     let save = Arc::new(AtomicBool::new(false));
@@ -444,6 +544,9 @@ pub fn main() {
     // reads it for the RecordingStarted cooldown, and the clip-press
     // auto-add stamps it so its own session does not announce twice.
     let recording_notice_gate = Arc::new(Mutex::new(None::<std::time::Instant>));
+    // Shared 60 s gate for admin-game balloon notices: the supervisor
+    // stamps it when the prompt shows, clip presses respect it.
+    let admin_notice_gate = Arc::new(Mutex::new(None::<std::time::Instant>));
     let supervisor = target::supervise(
         perf.clone(),
         cfg_shared.clone(),
@@ -456,6 +559,7 @@ pub fn main() {
         save_notifier.clone(),
         game_action_rx,
         recording_notice_gate.clone(),
+        admin_notice_gate.clone(),
     );
     eprintln!("ClipaAe boot: supervisor started");
 
@@ -493,12 +597,12 @@ pub fn main() {
                     tray_icon.retry_notification();
                 }
                 WM_TRAY_EVENT | tray::WM_TRAY_CALLBACK => {
-                    let (menu_status, hk, screen_state, undetected) = {
+                    let (menu_status, hk, screen_state, undetected, admin_game) = {
                         let st = status.lock().unwrap();
-                        (format_status_text(&st, cfg_shared.lock().unwrap().language).1, st.hotkey.clone(), st.screen_recording.state, st.undetected_game.clone())
+                        (format_status_text(&st, cfg_shared.lock().unwrap().language).1, st.hotkey.clone(), st.screen_recording.state, st.undetected_game.clone(), st.admin_game.clone())
                     };
                     let recording_key = cfg_shared.lock().unwrap().recording_hotkey.clone();
-                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key, cfg_shared.lock().unwrap().language, undetected.as_deref()) {
+                    if let Some(cmd) = tray_icon.handle_callback(msg.lParam, &menu_status, &hk, screen_state, clipper_enabled, &recording_key, cfg_shared.lock().unwrap().language, undetected.as_deref(), admin_game.as_ref()) {
                         let _ = PostMessageW(Some(hwnd), WM_TRAY_CMD, WPARAM(cmd), LPARAM(0));
                     }
                 }
@@ -507,7 +611,7 @@ pub fn main() {
                     match cmd {
                         tray::CMD_SAVE_CLIP if clipper_enabled => {
                             println!("Saving clip (tray)...");
-                            request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate);
+                            request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate, &admin_notice_gate);
                         }
                         tray::CMD_ADD_GAME => {
                             if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
@@ -517,6 +621,14 @@ pub fn main() {
                         tray::CMD_IGNORE_GAME => {
                             if let Some(exe) = status.lock().unwrap().undetected_game.clone() {
                                 let _ = game_action_tx.send(prompt::GameAction::IgnoreGame(exe));
+                            }
+                        }
+                        tray::CMD_RESTART_ADMIN => {
+                            tray::request_admin_restart();
+                        }
+                        tray::CMD_IGNORE_ADMIN_GAME => {
+                            if let Some(admin) = status.lock().unwrap().admin_game.clone() {
+                                let _ = game_action_tx.send(prompt::GameAction::IgnoreAdminGame(admin.ignore_key));
                             }
                         }
                         tray::CMD_TOGGLE_RECORDING => {
@@ -573,14 +685,27 @@ pub fn main() {
                     };
                     let (overlay_enabled, overlay_position, overlay_duration_secs, overlay_show_thumbnail, accent_color) = overlay_cfg;
                     for outcome in &outcomes {
+                        // The admin-game prompt panel is this outcome's
+                        // overlay and it carries its own buttons: only
+                        // the balloon (click opens the UI banner), no
+                        // generic overlay and no sound.
+                        let is_admin_game = matches!(outcome, notify::SaveOutcome::AdminGame { .. });
+                        let opens_ui = is_admin_game
+                            || matches!(outcome, notify::SaveOutcome::PublishBlocked { .. });
                         let mut tray_ok = true;
                         if notify {
                             let (title, body) = notify::notification_text(outcome, language);
-                            tray_ok = tray_icon.show_notification(&title, &body);
-                            sound::play_save_sound(outcome.is_success(), clip_sound);
+                            tray_ok = if opens_ui {
+                                tray_icon.show_notification_open_ui(&title, &body)
+                            } else {
+                                tray_icon.show_notification(&title, &body)
+                            };
+                            if !is_admin_game {
+                                sound::play_save_sound(outcome.is_success(), clip_sound);
+                            }
                         }
                         let mut overlay_ok = true;
-                        if overlay_enabled {
+                        if overlay_enabled && !is_admin_game {
                             let (title, body) = notify::overlay_text(outcome, language);
                             let clip_path = match outcome {
                                 notify::SaveOutcome::ClipSaved { path, .. }
@@ -640,7 +765,7 @@ pub fn main() {
                     tray_icon.set_visible(msg.wParam.0 != 0, &tip, badge);
                 }
                 ipc::WM_IPC_SAVE => {
-                    if clipper_enabled { request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate); }
+                    if clipper_enabled { request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate, &admin_notice_gate); }
                 }
                 ipc::WM_IPC_SET_CLIPPER => {
                     let Some(ack) = ipc::take_window_reply(&ipc_shared.control_ack, msg.lParam) else { continue };
@@ -740,6 +865,8 @@ pub fn main() {
                             st.buffer_secs = new_cfg.buffer_secs;
                             st.hotkey = new_cfg.hotkey;
                             st.error = None;
+                            st.config_problem = encore_common::config_load_problem();
+                            st.storage_problem = probe_storage_problem();
                             st.screen_recording.shortcut_error = None;
                         }
                         if should_reload {
@@ -767,7 +894,7 @@ pub fn main() {
                     ipc_shared.screen.lock().unwrap().toggle(&config);
                 } else if current_hotkey.is_some_and(|hk| ev.id == hk.id()) {
                     println!("Saving clip...");
-                    request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate);
+                    request_save(&save, &status, &save_notifier, &cfg_shared, &game_action_tx, &recording_notice_gate, &admin_notice_gate);
                 }
             }
         }
@@ -797,6 +924,21 @@ mod reload_tests {
         let mut clip_fps_changed = old.clone();
         clip_fps_changed.fps = 120;
         assert!(replay_config_changed(&old, &clip_fps_changed));
+
+        // Elevation preferences alone never restart capture.
+        let mut admin_changed = old.clone();
+        admin_changed.open_as_administrator = true;
+        admin_changed.ignored_admin_games.push("fortniteclient-win64-shipping.exe".into());
+        assert!(!replay_config_changed(&old, &admin_changed));
+    }
+
+    #[test]
+    fn self_elevate_only_when_opted_in_and_not_declined() {
+        assert!(should_self_elevate(true, false, false, false));
+        assert!(!should_self_elevate(false, false, false, false), "opt-in required");
+        assert!(!should_self_elevate(true, true, false, false), "already elevated");
+        assert!(!should_self_elevate(true, false, true, false), "this is the relaunch");
+        assert!(!should_self_elevate(true, false, false, true), "UAC declined at UI open");
     }
 
     #[test]

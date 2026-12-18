@@ -35,3 +35,41 @@ pub fn application_audio_options() -> ApplicationAudioOptions {
             .filter_map(|item| item["value"].as_str().map(str::to_owned)).collect(),
     }
 }
+
+/// Argument appended when ClipaAe relaunches itself elevated (Windows).
+pub const ADMIN_RELAUNCH_ARG: &str = "--clipaae-admin-relaunch";
+/// Set by the UI when the user declines the UAC prompt at startup.
+pub const ADMIN_RELAUNCH_DECLINED_ENV: &str = "CLIPAAE_ADMIN_RELAUNCH_DECLINED";
+
+/// Whether a process token is elevated (Windows concept; portable stub).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessElevation {
+    Elevated,
+    NotElevated,
+    AccessDenied,
+    Unknown,
+}
+
+pub fn current_process_elevated() -> bool {
+    false
+}
+
+pub fn process_elevation(_pid: u32) -> ProcessElevation {
+    ProcessElevation::Unknown
+}
+
+/// Why an elevated relaunch did not happen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdminRelaunchError {
+    Cancelled,
+    Failed(String),
+}
+
+pub fn relaunch_as_administrator(
+    _exe: &std::path::Path,
+    _args: &[String],
+) -> Result<(), AdminRelaunchError> {
+    Err(AdminRelaunchError::Failed(
+        "administrator relaunch is only available on Windows".into(),
+    ))
+}

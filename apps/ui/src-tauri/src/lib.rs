@@ -174,9 +174,23 @@ fn launch_recorder_with_args(res_dir: Option<&Path>, args: &[&str]) -> Result<()
     if !encore_common::platform::capabilities().recording {
         return Err(encore_common::platform::RECORDING_UNAVAILABLE.into());
     }
-    if matches!(ipc::send_request(&IpcRequest::GetStatus), Ok(IpcResponse::Status(_))) {
-        let _ = ipc::send_request(&IpcRequest::SetTrayVisible(true));
-        return Ok(());
+    if let Ok(IpcResponse::Status(status)) = ipc::send_request(&IpcRequest::GetStatus) {
+        // An elevated UI must not keep an unelevated recorder: it cannot
+        // capture elevated games nor write into admin-created folders.
+        // Replace it with an elevated child (it inherits our token). An
+        // elevated recorder under a regular UI is kept as-is.
+        #[cfg(windows)]
+        let replace_recorder = !status.elevated && encore_common::processes::current_process_elevated();
+        #[cfg(not(windows))]
+        let replace_recorder = false;
+        #[cfg(not(windows))]
+        let _ = &status;
+        if replace_recorder {
+            stop_recorder_blocking();
+        } else {
+            let _ = ipc::send_request(&IpcRequest::SetTrayVisible(true));
+            return Ok(());
+        }
     }
     let exe = find_recorder_exe(res_dir)
         .ok_or_else(|| "Could not find the ClipaAe recorder helper".to_string())?;
@@ -514,6 +528,104 @@ async fn ignore_game_in_recorder(exe: String) -> Result<(), String> {
     {
         let _ = exe;
         Err("Game detection prompts are only available on Windows".into())
+    }
+}
+
+/// Relaunch argument marking the elevated successor of an admin restart,
+/// and the env var set when the user declined the startup UAC prompt (so
+/// this process and anything it spawns does not ask again in a loop).
+pub use encore_common::processes::{ADMIN_RELAUNCH_ARG, ADMIN_RELAUNCH_DECLINED_ENV};
+/// Sentinel error the frontend translates into a calm "you cancelled" toast.
+#[cfg(windows)]
+const ADMIN_RESTART_CANCELLED: &str = "admin_restart_cancelled";
+
+#[cfg(windows)]
+fn has_admin_relaunch_arg() -> bool {
+    std::env::args().any(|arg| arg == ADMIN_RELAUNCH_ARG)
+}
+
+/// Restart the whole app elevated. Already-elevated UI: only the recorder
+/// is relaunched (the child inherits our token). Regular UI: relaunch
+/// ourselves through UAC, then exit so the elevated instance can take the
+/// single-instance mutex. Shared by the Tauri command and the recorder's
+/// "restart-admin" wake command.
+pub fn restart_as_administrator_internal(app: &AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use encore_common::processes::{current_process_elevated, relaunch_as_administrator, AdminRelaunchError};
+        if current_process_elevated() {
+            stop_recorder_blocking();
+            let res_dir = app.path().resource_dir().ok();
+            return launch_recorder_with_args(res_dir.as_deref(), clipper_launch_args());
+        }
+        let exe = std::env::current_exe().map_err(|e| format!("Could not locate the ClipaAe executable: {e}"))?;
+        match relaunch_as_administrator(&exe, &[ADMIN_RELAUNCH_ARG.to_string()]) {
+            Ok(()) => {
+                stop_recorder_blocking();
+                app.exit(0);
+                Ok(())
+            }
+            Err(AdminRelaunchError::Cancelled) => Err(ADMIN_RESTART_CANCELLED.into()),
+            Err(AdminRelaunchError::Failed(message)) => Err(message),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("Restarting as administrator is only available on Windows".into())
+    }
+}
+
+#[tauri::command]
+async fn restart_as_administrator(app: AppHandle) -> Result<(), String> {
+    run_blocking(move || restart_as_administrator_internal(&app)).await
+}
+
+#[tauri::command]
+async fn ignore_admin_game_in_recorder(ignore_key: String) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        run_blocking(move || match ipc::send_request(&IpcRequest::IgnoreAdminGame(ignore_key)) {
+            Ok(IpcResponse::Ok) => Ok(()),
+            Ok(IpcResponse::Err(e)) => Err(e),
+            Err(e) => Err(format!("Recorder is offline: {e}")),
+            _ => Err("unexpected response".into()),
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = ignore_key;
+        Err("Game detection prompts are only available on Windows".into())
+    }
+}
+
+/// Honor "open as administrator" before taking the single-instance mutex:
+/// relaunch elevated and exit, or continue regular when the user declines
+/// the UAC prompt (marked so nothing asks again this session).
+#[cfg(windows)]
+fn maybe_relaunch_as_administrator_on_startup() {
+    use encore_common::processes::{current_process_elevated, relaunch_as_administrator, AdminRelaunchError};
+    if std::env::var_os(ADMIN_RELAUNCH_DECLINED_ENV).is_some() {
+        return;
+    }
+    if !Config::load().open_as_administrator || current_process_elevated() || has_admin_relaunch_arg() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        log_ui("Admin startup relaunch skipped: could not locate the ClipaAe executable");
+        return;
+    };
+    match relaunch_as_administrator(&exe, &[ADMIN_RELAUNCH_ARG.to_string()]) {
+        Ok(()) => std::process::exit(0),
+        Err(AdminRelaunchError::Cancelled) => {
+            std::env::set_var(ADMIN_RELAUNCH_DECLINED_ENV, "1");
+            log_ui("Admin startup relaunch declined at UAC; continuing as a regular process");
+        }
+        Err(AdminRelaunchError::Failed(message)) => {
+            eprintln!("Could not relaunch ClipaAe as administrator: {message}");
+            log_ui(&format!("Admin startup relaunch failed: {message}; continuing as a regular process"));
+        }
     }
 }
 
@@ -1137,6 +1249,8 @@ fn apply_windows_taskbar_icon(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    maybe_relaunch_as_administrator_on_startup();
     let Some(_instance_guard) = tray::acquire_single_instance() else {
         return;
     };
@@ -1224,6 +1338,8 @@ pub fn run() {
             preview_overlay,
             add_game_to_recorder,
             ignore_game_in_recorder,
+            restart_as_administrator,
+            ignore_admin_game_in_recorder,
             set_screen_recording,
             pause_screen_recording,
             list_audio_devices,

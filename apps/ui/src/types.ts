@@ -47,6 +47,10 @@ export interface Config {
   games: string[];
   /** Executables the undetected-game prompt must never offer again. */
   ignored_games?: string[];
+  /** Relaunch elevated on startup so admin games can be captured (Windows). */
+  open_as_administrator?: boolean;
+  /** Admin-game ignore keys the elevated-game banner must never offer again. */
+  ignored_admin_games?: string[];
   game_icons?: Record<string, string>;
   /** Defaults-merge version; round-tripped so removed games stay removed. */
   defaults_version?: number;
@@ -86,6 +90,22 @@ export interface PerfStats {
   out_height: number;
 }
 
+/** A game running elevated while ClipaAe is not: capture and hotkey cannot reach it. */
+export interface AdminGameStatus {
+  name: string;
+  exe: string | null;
+  /** True when elevation is inferred, not confirmed. */
+  likely: boolean;
+  ignore_key: string;
+}
+
+/** A clip whose MP4 could not be published into the clips folder (permission denied). */
+export interface PublishBlocked {
+  /** Where the clip was kept instead, when the recorder could save it elsewhere. */
+  path?: string | null;
+  likely_admin?: boolean;
+}
+
 export interface RecorderStatus {
   state: RecorderState;
   clipper_enabled?: boolean;
@@ -102,6 +122,16 @@ export interface RecorderStatus {
   perf?: PerfStats | null;
   /** Executable of a fullscreen app that is not in the games list yet. */
   undetected_game?: string | null;
+  /** True when the recorder process itself runs elevated. */
+  elevated?: boolean;
+  /** Elevated game the unelevated recorder cannot capture, if any. */
+  admin_game?: AdminGameStatus | null;
+  /** Clip publication blocked by folder permissions, if any. */
+  publish_blocked?: PublishBlocked | null;
+  /** Human-readable config problem (e.g. unreadable under mixed elevation). */
+  config_problem?: string | null;
+  /** Human-readable storage problem (e.g. clip database unreadable). */
+  storage_problem?: string | null;
 }
 
 export interface ApplicationAudioOptions {

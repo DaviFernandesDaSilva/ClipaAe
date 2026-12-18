@@ -128,6 +128,11 @@ fn application_audio_filters_tree_and_reconnects() {
         screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
     }));
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel(32);

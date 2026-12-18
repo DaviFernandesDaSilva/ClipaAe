@@ -176,6 +176,18 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                             IpcResponse::Err("Enter an executable filename such as Game.exe".into())
                         }
                     }
+                    Ok(IpcRequest::IgnoreAdminGame(key)) => {
+                        let key = key.trim().to_string();
+                        if !key.is_empty()
+                            && key.chars().count() <= 256
+                            && !key.chars().any(|c| c.is_control())
+                        {
+                            let _ = shared.game_actions.send(crate::prompt::GameAction::IgnoreAdminGame(key));
+                            IpcResponse::Ok
+                        } else {
+                            IpcResponse::Err("Enter an admin-game ignore key".into())
+                        }
+                    }
                     Ok(IpcRequest::UseScreenCapture) => {
                         let _ = shared.game_actions.send(crate::prompt::GameAction::UseScreenCapture);
                         IpcResponse::Ok
@@ -278,6 +290,11 @@ mod tests {
                 screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
         }));
         let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let shared = Arc::new(IpcShared {

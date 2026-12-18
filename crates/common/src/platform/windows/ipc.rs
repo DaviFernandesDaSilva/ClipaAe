@@ -10,7 +10,7 @@ fn send_ui_command_to_pipe(pipe: &str, command: &str, timeout: std::time::Durati
     use std::io::{Read, Write};
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::{Foundation::HANDLE, System::Pipes::PeekNamedPipe};
-    if !matches!(command, "show" | "quit") { return Err("invalid UI command".into()); }
+    if !matches!(command, "show" | "quit" | "restart-admin") { return Err("invalid UI command".into()); }
     let mut file = std::fs::OpenOptions::new().read(true).write(true).open(pipe).map_err(|e| e.to_string())?;
     // A fresh local connection has a 256-byte server buffer; each control request is five bytes.
     writeln!(file, "{command}").map_err(|e| e.to_string())?;
@@ -171,6 +171,11 @@ mod tests {
             screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
         });
         let s = serde_json::to_string(&resp).unwrap();
         let r2: IpcResponse = serde_json::from_str(&s).unwrap();

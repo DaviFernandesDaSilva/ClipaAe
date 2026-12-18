@@ -1,27 +1,178 @@
 //! Explicit RAM replay export: compressed MP4 muxing and metadata/faststart stream copy.
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub use encore_common::ffmpeg_path;
 
+/// A replay save that failed. The clip is never silently lost: when a
+/// playable file exists on disk, `kept_path` says exactly where it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveReplayFailure {
+    /// Technical detail for logs and the generic failure notice.
+    pub detail: String,
+    /// Full path of the playable clip file kept on disk, if any.
+    pub kept_path: Option<PathBuf>,
+    /// The OS denied a write (error 5 / PermissionDenied), which
+    /// usually means mixed elevation created the clips folder.
+    pub permission_denied: bool,
+    /// The failure happened while publishing (or preparing to publish)
+    /// the finished clip, so the user gets the human publish notice
+    /// and the `publish_blocked` status instead of a raw error.
+    pub publish: bool,
+}
+
+impl SaveReplayFailure {
+    fn plain(detail: String) -> Self {
+        Self { detail, kept_path: None, permission_denied: false, publish: false }
+    }
+}
+
+impl std::fmt::Display for SaveReplayFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.detail)
+    }
+}
+
+/// Unique temporary sibling for one save attempt: pid + timestamp +
+/// counter, so an elevated and a non-elevated instance (or two rapid
+/// saves) never collide on the same temporary file.
+fn unique_temp_path(parent: &Path, stem: &str, kind: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    parent.join(format!(".tmp_{stem}_{}_{stamp}_{n}_{kind}.mp4", std::process::id()))
+}
+
+/// Whether a publish error is worth retrying: the destination or the
+/// temporary is momentarily locked/denied (antivirus scan, indexer, a
+/// just-closed handle), not permanently unwritable.
+fn publish_retryable(error: &std::io::Error) -> bool {
+    // 5 = ERROR_ACCESS_DENIED, 32 = ERROR_SHARING_VIOLATION,
+    // 33 = ERROR_LOCK_VIOLATION.
+    matches!(error.raw_os_error(), Some(5 | 32 | 33))
+        || error.kind() == std::io::ErrorKind::PermissionDenied
+}
+
+/// Short backoff before publish retry `attempt` (1-based).
+fn publish_backoff(attempt: u32) -> std::time::Duration {
+    std::time::Duration::from_millis(match attempt {
+        1 => 100,
+        2 => 200,
+        3 => 400,
+        _ => 500,
+    })
+}
+
+fn is_permission_denied(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(5)
+}
+
+/// The destination to publish to: `out` itself, or a unique sibling
+/// when `out` already exists (never overwrite another clip).
+fn publish_destination(out: &Path) -> PathBuf {
+    if !out.exists() {
+        return out.to_path_buf();
+    }
+    let parent = out.parent().unwrap_or_else(|| Path::new("."));
+    let stem = out.file_stem().unwrap_or_default().to_string_lossy();
+    for n in 2..1000 {
+        let candidate = parent.join(format!("{stem}_{n}.mp4"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    unique_temp_path(parent, &stem, "clip")
+}
+
+/// Publish a finished MP4: rename with short retries, then a
+/// copy+flush+remove fallback. On total failure the temporary is kept
+/// and reported in `kept_path` — the clip is never deleted.
+pub(crate) fn publish_file(ready: &Path, out: &Path) -> Result<PathBuf, SaveReplayFailure> {
+    let destination = publish_destination(out);
+    let mut last_error: Option<std::io::Error> = None;
+    for attempt in 1..=5u32 {
+        match std::fs::rename(ready, &destination) {
+            Ok(()) => return Ok(destination),
+            Err(e) => {
+                let retryable = publish_retryable(&e);
+                last_error = Some(e);
+                if !retryable || attempt == 5 {
+                    break;
+                }
+                std::thread::sleep(publish_backoff(attempt));
+            }
+        }
+    }
+    // Rename could not do it (cross-volume, locked, denied): copy the
+    // bytes, flush them to disk, then remove the temporary. If the
+    // remove fails the clip is already saved; only log it.
+    let rename_error = last_error.expect("rename was attempted");
+    match copy_and_flush(ready, &destination) {
+        Ok(()) => {
+            if let Err(e) = std::fs::remove_file(ready) {
+                eprintln!(
+                    "ClipaAe: clip published to {} but the temporary {} could not be removed: {e}",
+                    destination.display(),
+                    ready.display()
+                );
+            }
+            Ok(destination)
+        }
+        Err(copy_error) => {
+            // A partial copy is not a clip; remove it, keep the good
+            // temporary, and report where the clip actually is.
+            let _ = std::fs::remove_file(&destination);
+            let permission_denied =
+                is_permission_denied(&rename_error) || is_permission_denied(&copy_error);
+            Err(SaveReplayFailure {
+                detail: format!(
+                    "publishing replay MP4 failed (rename: {rename_error}; copy: {copy_error}); clip kept at {}",
+                    ready.display()
+                ),
+                kept_path: Some(ready.to_path_buf()),
+                permission_denied,
+                publish: true,
+            })
+        }
+    }
+}
+
+fn copy_and_flush(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::copy(from, to)?;
+    let file = std::fs::OpenOptions::new().write(true).open(to)?;
+    file.sync_all()
+}
+
 /// Mux a frozen, shared packet snapshot without touching the live encoder.
 /// Only this explicit save path creates files; FFmpeg adds metadata/faststart by stream copy.
+/// Returns the path the clip was published to.
 pub fn save_replay(
     snapshot: crate::encoder::ReplaySnapshot,
     out: &Path,
     game_name: Option<&str>,
-) -> Result<(), String> {
+) -> Result<PathBuf, SaveReplayFailure> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Media::MediaFoundation::*;
     crate::encoder::ensure_com_mta();
-    let parent = out.parent().ok_or("clip output has no parent directory")?;
-    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let parent = out
+        .parent()
+        .ok_or_else(|| SaveReplayFailure::plain("clip output has no parent directory".into()))?;
+    std::fs::create_dir_all(parent).map_err(|e| SaveReplayFailure {
+        detail: format!("creating clips folder {}: {e}", parent.display()),
+        kept_path: None,
+        permission_denied: is_permission_denied(&e),
+        publish: true,
+    })?;
     let name = out.file_stem().unwrap_or_default().to_string_lossy();
-    let raw = parent.join(format!(".tmp_{name}_raw.mp4"));
-    let ready = parent.join(format!(".tmp_{name}_ready.mp4"));
+    let raw = unique_temp_path(parent, &name, "raw");
+    let ready = unique_temp_path(parent, &name, "ready");
     let mux = || -> Result<(), crate::encoder::Err> {
         unsafe {
             let mut attrs = None;
@@ -85,7 +236,7 @@ pub fn save_replay(
         }
         Ok(())
     };
-    let mux_result = mux().map_err(|e| format!("replay mux failed: {e}"));
+    let mux_result = mux().map_err(|e| SaveReplayFailure::plain(format!("replay mux failed: {e}")));
     // The raw MP4 now owns the data. Release old packet references before the disk-only
     // metadata/faststart pass, so a slow disk does not unnecessarily starve live history.
     drop(snapshot);
@@ -107,16 +258,120 @@ pub fn save_replay(
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .output()
-            .map_err(|e| format!("starting replay FFmpeg: {e}"))?;
+            .map_err(|e| SaveReplayFailure {
+                detail: format!("starting replay FFmpeg: {e}; clip kept at {}", raw.display()),
+                kept_path: Some(raw.clone()),
+                permission_denied: is_permission_denied(&e),
+                publish: true,
+            })?;
         if !result.status.success() {
-            return Err(format!("replay metadata mux failed: {}", String::from_utf8_lossy(&result.stderr)));
+            // The raw MP4 is a complete, playable clip (only the
+            // faststart/metadata pass failed): keep it and say where.
+            return Err(SaveReplayFailure {
+                detail: format!(
+                    "replay metadata mux failed: {}; clip kept at {}",
+                    String::from_utf8_lossy(&result.stderr).trim(),
+                    raw.display()
+                ),
+                kept_path: Some(raw.clone()),
+                permission_denied: false,
+                publish: true,
+            });
         }
-        if out.exists() {
-            return Err("clip output already exists".into());
-        }
-        std::fs::rename(&ready, out).map_err(|e| format!("publishing replay MP4: {e}"))
+        publish_file(&ready, out)
     });
-    let _ = std::fs::remove_file(raw);
-    let _ = std::fs::remove_file(ready);
+    match &result {
+        Ok(_) => {
+            let _ = std::fs::remove_file(&raw);
+            let _ = std::fs::remove_file(&ready);
+        }
+        Err(failure) => {
+            // Never delete the file the failure says the clip lives in.
+            // A mux failure leaves nothing playable, so its raw goes.
+            if failure.kept_path.as_deref() != Some(raw.as_path()) {
+                let _ = std::fs::remove_file(&raw);
+            }
+            if failure.kept_path.as_deref() != Some(ready.as_path()) {
+                let _ = std::fs::remove_file(&ready);
+            }
+        }
+    }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn io_error(raw: i32) -> std::io::Error {
+        std::io::Error::from_raw_os_error(raw)
+    }
+
+    #[test]
+    fn publish_retries_only_transient_lock_errors() {
+        assert!(publish_retryable(&io_error(5)), "access denied retries");
+        assert!(publish_retryable(&io_error(32)), "sharing violation retries");
+        assert!(publish_retryable(&io_error(33)), "lock violation retries");
+        assert!(!publish_retryable(&io_error(2)), "file not found does not retry");
+        assert!(!publish_retryable(&io_error(112)), "disk full does not retry");
+        assert!(is_permission_denied(&io_error(5)));
+        assert!(!is_permission_denied(&io_error(32)));
+    }
+
+    #[test]
+    fn publish_backoff_stays_short() {
+        assert_eq!(publish_backoff(1), std::time::Duration::from_millis(100));
+        assert_eq!(publish_backoff(2), std::time::Duration::from_millis(200));
+        assert_eq!(publish_backoff(4), std::time::Duration::from_millis(500));
+        let total: std::time::Duration = (1..=4).map(publish_backoff).sum();
+        assert!(total <= std::time::Duration::from_millis(1500));
+    }
+
+    #[test]
+    fn temp_names_are_unique_per_attempt() {
+        let dir = Path::new("clips");
+        let a = unique_temp_path(dir, "ClipaAe_X", "ready");
+        let b = unique_temp_path(dir, "ClipaAe_X", "ready");
+        assert_ne!(a, b);
+        let name = a.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with(".tmp_ClipaAe_X_"), "{name}");
+        assert!(name.ends_with("_ready.mp4"), "{name}");
+        assert!(name.contains(&std::process::id().to_string()), "{name}");
+    }
+
+    #[test]
+    fn publish_never_overwrites_an_existing_clip() {
+        let dir = std::env::temp_dir().join(format!("clipaae-publish-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ready = dir.join("ready.mp4");
+        std::fs::write(&ready, b"new clip").unwrap();
+        let out = dir.join("clip.mp4");
+        std::fs::write(&out, b"old clip").unwrap();
+        let published = publish_file(&ready, &out).unwrap();
+        assert_eq!(published, dir.join("clip_2.mp4"));
+        assert_eq!(std::fs::read(&out).unwrap(), b"old clip");
+        assert_eq!(std::fs::read(&published).unwrap(), b"new clip");
+        assert!(!ready.exists(), "the temporary moved");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn publish_failure_keeps_the_clip_and_reports_its_path() {
+        let dir = std::env::temp_dir().join(format!("clipaae-publish-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ready = dir.join("ready.mp4");
+        std::fs::write(&ready, b"precious clip").unwrap();
+        // The destination's parent is a file: rename and copy both fail.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, b"not a folder").unwrap();
+        let out = blocker.join("clip.mp4");
+        let failure = publish_file(&ready, &out).unwrap_err();
+        assert!(failure.publish);
+        assert_eq!(failure.kept_path.as_deref(), Some(ready.as_path()));
+        assert_eq!(std::fs::read(&ready).unwrap(), b"precious clip", "the clip survives");
+        assert!(failure.detail.contains(&ready.display().to_string()), "{}", failure.detail);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

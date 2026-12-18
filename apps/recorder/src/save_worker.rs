@@ -42,7 +42,7 @@ impl SaveWorker {
         status: Arc<Mutex<RecorderStatus>>,
         notifier: SaveNotifier,
         game: Option<String>,
-        execute: impl Fn(ReplaySnapshot, &Path) -> Result<(), String> + Send + 'static,
+        execute: impl Fn(ReplaySnapshot, &Path) -> Result<PathBuf, crate::clip::SaveReplayFailure> + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<SaveJob>(1);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -61,16 +61,29 @@ impl SaveWorker {
                 let outcome = {
                     let mut status = thread_status.lock().unwrap();
                     let outcome = match result {
-                        Ok(()) => {
-                            println!("Saved RAM replay: {}", output.display());
-                            status.last_clip = Some(output.to_string_lossy().into_owned());
+                        Ok(published) => {
+                            println!("Saved RAM replay: {}", published.display());
+                            status.last_clip = Some(published.to_string_lossy().into_owned());
                             status.error = None;
-                            SaveOutcome::ClipSaved { path: output.clone(), game }
+                            status.publish_blocked = None;
+                            SaveOutcome::ClipSaved { path: published, game }
                         }
-                        Err(error) => {
-                            eprintln!("Saving RAM replay failed: {error}");
-                            status.error = Some(error.clone());
-                            SaveOutcome::ClipFailed(error)
+                        Err(failure) if failure.publish => {
+                            eprintln!("Saving RAM replay failed: {}", failure.detail);
+                            status.error = None;
+                            status.publish_blocked = Some(encore_common::ipc::PublishBlockedStatus {
+                                path: failure.kept_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
+                                likely_admin: failure.permission_denied,
+                            });
+                            SaveOutcome::PublishBlocked {
+                                kept_path: failure.kept_path,
+                                likely_admin: failure.permission_denied,
+                            }
+                        }
+                        Err(failure) => {
+                            eprintln!("Saving RAM replay failed: {}", failure.detail);
+                            status.error = Some(failure.detail.clone());
+                            SaveOutcome::ClipFailed(failure.detail)
                         }
                     };
                     if thread_pending.load(Ordering::Acquire) == 0 {
@@ -151,6 +164,11 @@ mod tests {
             screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
         }));
         let (started_tx, started_rx) = mpsc::channel();
         let (permit_tx, permit_rx) = mpsc::channel();
@@ -159,9 +177,17 @@ mod tests {
         let notifier: SaveNotifier = Arc::new(move |outcome| {
             recorded.lock().unwrap().push(outcome);
         });
-        let worker = SaveWorker::with_executor(status.clone(), notifier, Some("Brawlhalla".into()), move |_, _| {
+        let worker = SaveWorker::with_executor(status.clone(), notifier, Some("Brawlhalla".into()), move |_, output| {
             started_tx.send(()).unwrap();
-            permit_rx.recv_timeout(Duration::from_secs(3)).map_err(|e| e.to_string())
+            permit_rx
+                .recv_timeout(Duration::from_secs(3))
+                .map(|()| output.to_path_buf())
+                .map_err(|e| crate::clip::SaveReplayFailure {
+                    detail: e.to_string(),
+                    kept_path: None,
+                    permission_denied: false,
+                    publish: false,
+                })
         });
         worker.submit(snapshot(), PathBuf::new(), "first".into()).unwrap();
         started_rx.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -207,6 +233,11 @@ mod tests {
             screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
         }));
         let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -218,7 +249,14 @@ mod tests {
         });
         // The executor publishes the file like the real save does.
         let worker = SaveWorker::with_executor(status, notifier, None, |_, output| {
-            std::fs::write(output, b"clip").map_err(|e| e.to_string())
+            std::fs::write(output, b"clip")
+                .map(|()| output.to_path_buf())
+                .map_err(|e| crate::clip::SaveReplayFailure {
+                    detail: e.to_string(),
+                    kept_path: None,
+                    permission_denied: false,
+                    publish: false,
+                })
         });
         worker.submit(snapshot(), dir.clone(), "ClipaAe_Clip_04_26".into()).unwrap();
         // Wait for the first save to publish, then save again in the same

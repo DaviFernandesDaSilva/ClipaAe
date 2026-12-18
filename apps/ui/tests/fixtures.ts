@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { CaptureApplication, ClipRecord, Config, PerfStats, RecorderStatus } from '../src/types';
+import type { AdminGameStatus, CaptureApplication, ClipRecord, Config, PerfStats, PublishBlocked, RecorderStatus } from '../src/types';
 
 export const config: Config = {
   mode: 'GameDetection',
@@ -17,6 +17,8 @@ export const config: Config = {
   chat_device: 'default',
   mic_device: 'default',
   start_with_windows: false,
+  open_as_administrator: false,
+  ignored_admin_games: [],
   notify_on_clip_saved: true,
   clip_sound: 'classic',
   overlay_enabled: true,
@@ -84,7 +86,8 @@ export async function mockDesktop(
   options: { platform?: 'windows' | 'macos' | 'linux'; updates?: boolean; nativeRecording?: boolean; wayland?: boolean; audioApplications?: string[]; empty?: boolean; offline?: boolean; update?: string; updateCheckError?: boolean; updateInstallError?: boolean; updateManualFallback?: boolean; unseen?: number;
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
-    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string } = {},
+    audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string;
+    adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -120,9 +123,14 @@ export async function mockDesktop(
             buffer_secs: cfg.buffer_secs,
             hotkey: cfg.hotkey,
             last_clip: null,
-            error: null,
+            error: options.statusError ?? null,
             perf: options.perf ?? null,
             undetected_game: options.undetectedGame ?? null,
+            elevated: options.elevated ?? false,
+            admin_game: options.adminGame ?? null,
+            publish_blocked: options.publishBlocked ?? null,
+            config_problem: options.configProblem ?? null,
+            storage_problem: options.storageProblem ?? null,
             ...(options.screenTarget
               ? { screen_recording: { state: 'Recording' as const, target: options.screenTarget, last_file: null, error: null, audio_warnings: [] } }
               : {}),
@@ -226,6 +234,12 @@ export async function mockDesktop(
               // poll: a pending undetected game resolves once listed or
               // ignored, and an idle recorder starts buffering a listed
               // game that is already running.
+              if (status?.admin_game) {
+                const key = status.admin_game.ignore_key.toLowerCase();
+                if ((cfg.ignored_admin_games ?? []).some((k: string) => k.toLowerCase() === key)) {
+                  status = { ...status, admin_game: null };
+                }
+              }
               if (status?.undetected_game) {
                 const pending = status.undetected_game.toLowerCase();
                 const resolved = cfg.games.some((g: string) => g.toLowerCase() === pending)
@@ -246,6 +260,16 @@ export async function mockDesktop(
             case 'ignore_game_in_recorder':
               if (status) status = { ...status, undetected_game: null };
               cfg = { ...cfg, ignored_games: [...(cfg.ignored_games ?? []), args.exe] };
+              return;
+            case 'restart_as_administrator':
+              // Tauri rejects with the bare sentinel string on UAC cancel.
+              if (options.adminRestartCancelled) throw 'admin_restart_cancelled';
+              // Simulate the elevated successor taking over.
+              if (status) status = { ...status, elevated: true, admin_game: null, publish_blocked: null };
+              return;
+            case 'ignore_admin_game_in_recorder':
+              if (status?.admin_game?.ignore_key === args.ignoreKey) status = { ...status, admin_game: null };
+              cfg = { ...cfg, ignored_admin_games: [...(cfg.ignored_admin_games ?? []), args.ignoreKey] };
               return;
             case 'preview_overlay':
               (window as any).__overlayPreviews = ((window as any).__overlayPreviews ?? 0) + 1;

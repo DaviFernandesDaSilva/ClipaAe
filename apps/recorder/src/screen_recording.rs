@@ -357,14 +357,18 @@ impl RecordingFile {
                 self.temporary.display()
             )
         })?;
-        fs::rename(&self.temporary, &self.output).map_err(|error| {
+        // Same robust publish as replay clips: rename retries, then a
+        // copy fallback; on failure the temporary stays and the error
+        // names its path.
+        let published = crate::clip::publish_file(&self.temporary, &self.output).map_err(|failure| {
             format!(
-                "Could not move the screen recording into the library: {error}. The MP4 is at {}",
+                "Could not move the screen recording into the library: {}. The MP4 is at {}",
+                failure.detail,
                 self.temporary.display()
             )
         })?;
         Ok(SavedRecording {
-            path: self.output.clone(),
+            path: published,
             interruption,
         })
     }

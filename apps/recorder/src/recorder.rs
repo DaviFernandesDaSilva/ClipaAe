@@ -1434,6 +1434,11 @@ mod tests {
             screen_recording: Default::default(),
             perf: None,
             undetected_game: None,
+            elevated: false,
+            admin_game: None,
+            publish_blocked: None,
+            config_problem: None,
+            storage_problem: None,
         }))
     }
 

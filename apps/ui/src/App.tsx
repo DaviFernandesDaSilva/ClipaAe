@@ -7,6 +7,9 @@ import {
   exportVertical,
   getConfig,
   getRecorderStatus,
+  ignoreAdminGameInRecorder,
+  isLegacyPublishError,
+  restartAsAdministrator,
   listCaptureApplications,
   pauseScreenRecording,
   revealInExplorer,
@@ -31,7 +34,7 @@ import { whatsNewDecision, type ChangelogEntry } from './changelogs';
 import { prettyGameName } from './prettyGameName';
 import { iconForGameLabel, matchCaptureApp, normalizeGameKey, type GameIconCandidate } from './gameIcons';
 import { version as APP_VERSION } from '../package.json';
-import { BellRing, Gamepad2, X } from 'lucide-react';
+import { BellRing, Gamepad2, ShieldAlert, X } from 'lucide-react';
 import { GamePicker } from './components/GamePicker';
 import { Modal } from './components/Modal';
 import { TopBar } from './components/TopBar';
@@ -89,6 +92,11 @@ export function App() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('Newest');
 
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
+  const openSettings = useCallback((tab?: string) => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
   const [montageClips, setMontageClips] = useState<ClipRecord[] | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
@@ -201,12 +209,15 @@ export function App() {
         }
         if (recordingActive && !st && missedPolls < 3) return;
         setStatus(st);
-        const err = st?.error ?? null;
+        // Never surface the raw legacy publish error; the banner and this
+        // toast carry the human explanation instead.
+        const err = isLegacyPublishError(st?.error) ? t('publish.legacyError') : (st?.error ?? null);
         if (err && err !== lastStatusErrorRef.current) {
           pushToast('error', err);
         }
         lastStatusErrorRef.current = err;
-        const screenError = st?.screen_recording?.error ?? st?.screen_recording?.shortcut_error ?? null;
+        const rawScreenError = st?.screen_recording?.error ?? st?.screen_recording?.shortcut_error ?? null;
+        const screenError = isLegacyPublishError(rawScreenError) ? t('publish.legacyError') : rawScreenError;
         if (screenError && screenError !== lastScreenErrorRef.current) {
           pushToast('error', screenError);
         }
@@ -465,6 +476,74 @@ export function App() {
       setUndetectedBusy(false);
     }
   };
+
+  // Elevated-game + blocked-publish banners share the restart flow: the
+  // UAC prompt can be cancelled, which is a calm info toast, not an error.
+  const [adminBusy, setAdminBusy] = useState<'restart' | 'ignore' | null>(null);
+  const handleRestartAsAdmin = async () => {
+    if (adminBusy) return;
+    setAdminBusy('restart');
+    try {
+      await restartAsAdministrator();
+      // On success this process exits and the elevated instance takes over.
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      if (detail.includes('admin_restart_cancelled')) {
+        pushToast('info', t('admingame.cancelled'));
+      } else {
+        pushToast('error', t('admingame.restartError', { detail }));
+      }
+    } finally {
+      setAdminBusy(null);
+    }
+  };
+
+  const handleIgnoreAdminGame = async () => {
+    const adminGame = status?.admin_game;
+    if (!adminGame || adminBusy) return;
+    setAdminBusy('ignore');
+    try {
+      const key = adminGame.ignore_key;
+      await persistGamesChange((cfg) => ({
+        ...cfg,
+        ignored_admin_games: (cfg.ignored_admin_games ?? []).some((k) => k.toLowerCase() === key.toLowerCase())
+          ? cfg.ignored_admin_games
+          : [...(cfg.ignored_admin_games ?? []), key],
+      }));
+      // Clear the recorder's current warning right away, not on its next poll.
+      await ignoreAdminGameInRecorder(key).catch(() => {});
+      const freshStatus = await getRecorderStatus().catch(() => null);
+      if (freshStatus) setStatus(freshStatus);
+      pushToast('success', t('admingame.ignored', { name: adminGame.name }));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      pushToast('error', detail ? t('undetected.actionErrorDetail', { detail }) : t('undetected.actionError'));
+    } finally {
+      setAdminBusy(null);
+    }
+  };
+
+  // Blocked clip publication: prefer the recorder's structured field;
+  // fall back to translating the legacy raw error so old recorders
+  // still get the human banner instead of "os error 5".
+  const publishBlocked = status?.publish_blocked
+    ?? (isLegacyPublishError(status?.error) ? { path: null, likely_admin: true } : null);
+  const publishKey = publishBlocked
+    ? `${publishBlocked.path ?? ''}|${status?.error ?? ''}|${publishBlocked.likely_admin ? 'admin' : ''}`
+    : null;
+  const [dismissedPublishKey, setDismissedPublishKey] = useState<string | null>(null);
+  useEffect(() => {
+    // A resolved block re-arms the banner for the next failure.
+    if (!publishKey && dismissedPublishKey) setDismissedPublishKey(null);
+  }, [publishKey, dismissedPublishKey]);
+  const showPublishBanner = !!publishBlocked && publishKey !== dismissedPublishKey;
+
+  const problemText = status?.config_problem ?? status?.storage_problem ?? null;
+  const [dismissedProblem, setDismissedProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (!problemText && dismissedProblem) setDismissedProblem(null);
+  }, [problemText, dismissedProblem]);
+  const showProblemBanner = !!problemText && problemText !== dismissedProblem;
 
   // Header "Add game" popup: same picker as Settings, opened straight
   // from the no-game status so adding a game is one click from where
@@ -788,7 +867,7 @@ export function App() {
         onChangeMode={handleChangeMode}
         onOpenFolder={() => config?.clips_dir && handleReveal(config.clips_dir)}
         onRefreshClips={refreshClips}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettings()}
         onAddGame={() => setGamePickerOpen(true)}
       />
 
@@ -806,6 +885,75 @@ export function App() {
             <button type="button" className="btn-ghost" disabled={undetectedBusy}
               onClick={() => void handleUndetected('ignore')}>
               {t('undetected.ignore')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {status?.admin_game && (
+        <div className="undetected-banner admin-game-banner" role="status">
+          <ShieldAlert size={16} aria-hidden="true" />
+          <div className="banner-copy">
+            <strong>{t('admingame.title')}</strong>
+            <p>{t(status.admin_game.likely ? 'admingame.bodyLikely' : 'admingame.bodyConfirmed', { name: status.admin_game.name })}</p>
+          </div>
+          <div className="undetected-banner-actions">
+            <button type="button" className="btn-primary" disabled={adminBusy !== null}
+              onClick={() => void handleRestartAsAdmin()}>
+              {adminBusy === 'restart' ? t('admingame.restarting') : t('admingame.restart')}
+            </button>
+            <button type="button" className="btn-ghost" disabled={adminBusy !== null}
+              onClick={() => void handleIgnoreAdminGame()}>
+              {t('admingame.ignore')}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showPublishBanner && publishBlocked && (
+        <div className="undetected-banner publish-banner" role="status">
+          <ShieldAlert size={16} aria-hidden="true" />
+          <div className="banner-copy">
+            <strong>{t('publish.title')}</strong>
+            <p>{t('publish.body')}</p>
+            {publishBlocked.path && (
+              <p>{t('publish.savedAt', { path: publishBlocked.path })}</p>
+            )}
+          </div>
+          <div className="undetected-banner-actions">
+            <button type="button" className="btn-primary" disabled={adminBusy !== null}
+              onClick={() => void handleRestartAsAdmin()}>
+              {adminBusy === 'restart' ? t('admingame.restarting') : t('admingame.restart')}
+            </button>
+            <button type="button" className="btn-secondary" disabled={adminBusy !== null}
+              onClick={() => openSettings('library')}>
+              {t('publish.openSettings')}
+            </button>
+            <button type="button" className="btn-icon" disabled={adminBusy !== null}
+              onClick={() => setDismissedPublishKey(publishKey)}
+              aria-label={t('publish.dismiss')} title={t('publish.dismiss')}>
+              <X size={14} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showProblemBanner && problemText && (
+        <div className="undetected-banner problem-banner" role="status">
+          <BellRing size={16} aria-hidden="true" />
+          <div className="banner-copy">
+            <strong>{t('problem.title')}</strong>
+            <p>{problemText}</p>
+          </div>
+          <div className="undetected-banner-actions">
+            <button type="button" className="btn-secondary"
+              onClick={() => openSettings('library')}>
+              {t('publish.openSettings')}
+            </button>
+            <button type="button" className="btn-icon"
+              onClick={() => setDismissedProblem(problemText)}
+              aria-label={t('publish.dismiss')} title={t('publish.dismiss')}>
+              <X size={14} />
             </button>
           </div>
         </div>
@@ -876,6 +1024,7 @@ export function App() {
 
       {settingsOpen && config && (
         <SettingsModal
+          initialTab={settingsTab}
           updater={updater}
           themePreference={theme.preference}
           onThemeChange={theme.changePreference}

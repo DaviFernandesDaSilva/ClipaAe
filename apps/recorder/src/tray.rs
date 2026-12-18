@@ -32,6 +32,8 @@ pub const CMD_QUIT: usize = 1005;
 pub const CMD_TOGGLE_RECORDING: usize = 1006;
 pub const CMD_ADD_GAME: usize = 1007;
 pub const CMD_IGNORE_GAME: usize = 1008;
+pub const CMD_RESTART_ADMIN: usize = 1009;
+pub const CMD_IGNORE_ADMIN_GAME: usize = 1010;
 
 fn encode_tip(text: &str) -> [u16; 128] {
     encode_fixed(text)
@@ -74,7 +76,10 @@ pub struct TrayIcon {
     visible: bool,
     added: bool,
     tooltip: String,
-    pending_balloon: Option<(String, String)>,
+    pending_balloon: Option<(String, String, usize)>,
+    /// Command a balloon click runs: save announcements open the
+    /// clips folder; admin/publish notices open the UI banner.
+    balloon_click_cmd: usize,
     #[cfg(test)]
     notify_override: Option<fn(NOTIFY_ICON_MESSAGE, &NOTIFYICONDATAW) -> bool>,
 }
@@ -89,6 +94,7 @@ impl TrayIcon {
             added: false,
             tooltip: tooltip.to_string(),
             pending_balloon: None,
+            balloon_click_cmd: CMD_OPEN_FOLDER,
             #[cfg(test)]
             notify_override: None,
         };
@@ -253,6 +259,18 @@ impl TrayIcon {
     /// notice silently — the old behaviour lost the first balloon after
     /// launch whenever the icon had not settled yet.
     pub fn show_notification(&mut self, title: &str, body: &str) -> bool {
+        self.show_notification_with_click(title, body, CMD_OPEN_FOLDER)
+    }
+
+    /// Like [`Self::show_notification`], but clicking the balloon
+    /// opens the ClipaAe UI (where the admin/publish banner lives)
+    /// instead of the clips folder.
+    pub fn show_notification_open_ui(&mut self, title: &str, body: &str) -> bool {
+        self.show_notification_with_click(title, body, CMD_OPEN_UI)
+    }
+
+    fn show_notification_with_click(&mut self, title: &str, body: &str, click_cmd: usize) -> bool {
+        self.balloon_click_cmd = click_cmd;
         if !self.visible {
             return false;
         }
@@ -268,7 +286,7 @@ impl TrayIcon {
             "ClipaAe tray: balloon not shown (icon registered: {}); retrying once in 300 ms",
             self.added
         );
-        self.pending_balloon = Some((title.to_string(), body.to_string()));
+        self.pending_balloon = Some((title.to_string(), body.to_string(), click_cmd));
         unsafe { SetTimer(Some(self.hwnd), BALLOON_RETRY_TIMER, 300, None); }
         false
     }
@@ -276,7 +294,8 @@ impl TrayIcon {
     /// Fire the single balloon retry scheduled by `show_notification`.
     pub fn retry_notification(&mut self) {
         unsafe { let _ = KillTimer(Some(self.hwnd), BALLOON_RETRY_TIMER); }
-        let Some((title, body)) = self.pending_balloon.take() else { return };
+        let Some((title, body, click_cmd)) = self.pending_balloon.take() else { return };
+        self.balloon_click_cmd = click_cmd;
         if !self.visible {
             return;
         }
@@ -291,14 +310,16 @@ impl TrayIcon {
         }
     }
 
-    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str, language: encore_common::Language, undetected_game: Option<&str>) -> Option<usize> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn handle_callback(&self, lparam: LPARAM, status_line: &str, hotkey: &str, screen: ScreenRecordingState, clipper_enabled: bool, recording_key: &str, language: encore_common::Language, undetected_game: Option<&str>, admin_game: Option<&encore_common::ipc::AdminGameStatus>) -> Option<usize> {
         let msg = (lparam.0 as u32) & 0xffff;
         if msg == WM_LBUTTONDBLCLK {
             return Some(CMD_OPEN_UI);
         }
         if msg == NIN_BALLOONUSERCLICK {
-            // The save announcement points at the file it just wrote.
-            return Some(CMD_OPEN_FOLDER);
+            // Save announcements point at the file just written;
+            // admin/publish notices point at the UI banner.
+            return Some(self.balloon_click_cmd);
         }
         if msg != WM_RBUTTONUP {
             return None;
@@ -313,7 +334,23 @@ impl TrayIcon {
             if clipper_enabled {
                 let _ = AppendMenuW(menu, MF_STRING, CMD_SAVE_CLIP, PCWSTR(save_h.as_ptr()));
             }
-            if let Some(exe) = undetected_game {
+            if let Some(admin) = admin_game {
+                // The elevated game is unreachable until ClipaAe
+                // restarts as administrator; offer that (and ignoring
+                // the game) right from the tray.
+                let restart_h = HSTRING::from(if pt {
+                    "Reiniciar como administrador"
+                } else {
+                    "Restart as administrator"
+                });
+                let _ = AppendMenuW(menu, MF_STRING, CMD_RESTART_ADMIN, PCWSTR(restart_h.as_ptr()));
+                let ignore_h = HSTRING::from(if pt {
+                    format!("Ignorar {}", admin.name)
+                } else {
+                    format!("Ignore {}", admin.name)
+                });
+                let _ = AppendMenuW(menu, MF_STRING, CMD_IGNORE_ADMIN_GAME, PCWSTR(ignore_h.as_ptr()));
+            } else if let Some(exe) = undetected_game {
                 // Backup path for the undetected-game prompt (e.g. it was
                 // missed over an exclusive-fullscreen game).
                 let pretty = encore_common::pretty_game_name(exe);
@@ -377,19 +414,56 @@ impl Drop for TrayIcon {
     }
 }
 
+/// Locate the ClipaAe UI executable next to this binary (the
+/// recorder and the UI ship side by side, one level apart in dev).
+pub fn find_ui_exe() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    for base in exe.ancestors().skip(1).take(2) {
+        for name in ["ClipaAe.exe", "clipaae-ui.exe"] {
+            let cand = base.join(name);
+            if cand.exists() {
+                return Some(cand);
+            }
+        }
+    }
+    None
+}
+
+/// Ask ClipaAe to restart as administrator. A running UI accepts the
+/// wake command and performs the elevated relaunch itself; with no UI
+/// running, the recorder launches the UI elevated directly. The new
+/// elevated instance replaces this recorder, so nothing here needs to
+/// shut the recorder down. A declined UAC prompt changes nothing.
+pub fn request_admin_restart() {
+    if ipc::send_ui_command("restart-admin").unwrap_or(false) {
+        return;
+    }
+    let Some(ui_exe) = find_ui_exe() else {
+        eprintln!("ClipaAe: admin restart requested but the UI executable was not found");
+        return;
+    };
+    match encore_common::processes::relaunch_as_administrator(
+        &ui_exe,
+        &[encore_common::processes::ADMIN_RELAUNCH_ARG.to_string()],
+    ) {
+        Ok(()) => eprintln!("ClipaAe: elevated UI launched; it will replace this recorder"),
+        Err(encore_common::processes::AdminRelaunchError::Cancelled) => {
+            eprintln!("ClipaAe: administrator restart declined at the UAC prompt");
+        }
+        Err(encore_common::processes::AdminRelaunchError::Failed(error)) => {
+            eprintln!("ClipaAe: administrator restart failed: {error}");
+        }
+    }
+}
+
 /// Wake an already-running library, otherwise launch the ClipaAe UI executable
 /// next to this binary, falling back to opening `clips_dir`.
 pub fn launch_ui_or_folder(clips_dir: &Path) {
     if ipc::send_ui_command("show").unwrap_or(false) { return; }
-    if let Ok(exe) = std::env::current_exe() {
-        for base in exe.ancestors().skip(1).take(2) {
-            for name in ["ClipaAe.exe", "clipaae-ui.exe"] {
-                let cand = base.join(name);
-                if cand.exists() && Command::new(cand).creation_flags(0x0800_0000).stdin(Stdio::null())
-                        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
-                    return;
-                }
-            }
+    if let Some(cand) = find_ui_exe() {
+        if Command::new(cand).creation_flags(0x0800_0000).stdin(Stdio::null())
+                .stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok() {
+            return;
         }
     }
     open_folder(clips_dir);
@@ -531,8 +605,25 @@ mod tests {
             "Ctrl+Alt+R",
             encore_common::Language::PtBr,
             None,
+            None,
         );
         assert_eq!(click, Some(CMD_OPEN_FOLDER));
+
+        // Admin/publish notices open the UI banner on click instead.
+        tray.set_visible(true, "Ready", TrayBadge::Ready);
+        tray.show_notification_open_ui("Jogo como administrador", "Fortnite roda como administrador");
+        let click = tray.handle_callback(
+            LPARAM(NIN_BALLOONUSERCLICK as isize),
+            "Ready",
+            "Alt+S",
+            ScreenRecordingState::Idle,
+            true,
+            "Ctrl+Alt+R",
+            encore_common::Language::PtBr,
+            None,
+            None,
+        );
+        assert_eq!(click, Some(CMD_OPEN_UI));
         drop(tray);
         unsafe { DestroyWindow(hwnd).unwrap(); }
     }
