@@ -224,7 +224,7 @@ pub struct RecordingProfile {
     pub game_audio_enabled: Option<bool>,
     pub game_application: Option<String>,
     pub chat_application: Option<String>,
-    pub chat_off_in_game: Option<bool>,
+    pub chat_off_fullscreen: Option<bool>,
     pub audio_device: Option<String>,
     pub chat_device: Option<String>,
     pub mic_device: Option<String>,
@@ -252,10 +252,10 @@ pub struct Config {
     pub game_application: Option<String>,
     /// Executable filename, never a window title or persisted PID. None = chat off.
     pub chat_application: Option<String>,
-    /// Skip the Chat track while capturing a game window: voice chat
-    /// already rides the game/desktop mix there and would double up.
+    /// Skip the Chat track while capturing the full screen: the
+    /// desktop mix already carries voice chat and would double up.
     #[serde(default = "default_true")]
-    pub chat_off_in_game: bool,
+    pub chat_off_fullscreen: bool,
     /// Track 0 output device (`None` = default, `"off"` = silent, `"sonar"` = Sonar playback channels on Windows).
     pub audio_device: Option<String>,
     /// Track 1 (Chat): substring of output device name (`None` or `"off"` = silent, `"default"` = default output).
@@ -366,7 +366,7 @@ impl Default for Config {
             game_audio_enabled: true,
             game_application: None,
             chat_application: None,
-            chat_off_in_game: true,
+            chat_off_fullscreen: true,
             audio_device: None,
             chat_device: None,
             mic_device: Some("default".into()),
@@ -590,8 +590,8 @@ impl Config {
         if let Some(chat_application) = &self.recording.chat_application {
             effective.chat_application = (!chat_application.is_empty()).then(|| chat_application.clone());
         }
-        if let Some(chat_off_in_game) = self.recording.chat_off_in_game {
-            effective.chat_off_in_game = chat_off_in_game;
+        if let Some(chat_off_fullscreen) = self.recording.chat_off_fullscreen {
+            effective.chat_off_fullscreen = chat_off_fullscreen;
         }
         if let Some(audio_device) = &self.recording.audio_device {
             effective.audio_device = Some(audio_device.clone());

@@ -789,9 +789,10 @@ fn run_session(
     } else {
         primary_audio_source(target, owner_pid, &cfg).into_iter().collect::<Vec<_>>()
     };
-    // Game-window capture already carries voice chat in the game mix;
-    // a separate Chat track would record it twice.
-    let chat = if cfg.chat_off_in_game && matches!(target, CaptureTarget::Window(_)) {
+    // Full-screen capture hears the whole desktop mix, voice chat
+    // included; a separate Chat track would record it twice. Game
+    // window capture only hears the game, so chat stays there.
+    let chat = if cfg.chat_off_fullscreen && matches!(target, CaptureTarget::Monitor(_)) {
         None
     } else { match cfg.audio_mode {
         AudioMode::Devices => enabled(&cfg.chat_device)
