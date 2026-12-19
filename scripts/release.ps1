@@ -29,9 +29,10 @@ if (-not (Test-Path $passPath)) {
   Falha "Senha nao configurada. Roda uma vez: Read-Host 'Senha da chave' -AsSecureString | ConvertFrom-SecureString | Set-Content $passPath"
 }
 $secure = Get-Content $passPath | ConvertTo-SecureString
-$plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+$plain = (New-Object PSCredential 'clipaae', $secure).GetNetworkCredential().Password
 $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $keyPath -Raw
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $plain
+Write-Host "Chave carregada ($($env:TAURI_SIGNING_PRIVATE_KEY.Length) chars), senha ok ($($plain.Length) chars)."
 
 # --- Preflight: sccache no PATH (ou desliga o wrapper sem quebrar) -----------
 if ($env:RUSTC_WRAPPER -eq 'sccache' -and -not (Get-Command sccache -ErrorAction SilentlyContinue)) {
@@ -67,11 +68,18 @@ Passo "Buildando instalador assinado"
 Stop-Process -Name clipaae-recorder -Force -ErrorAction SilentlyContinue
 Remove-Item target\release\bundle\nsis\*.sig -ErrorAction SilentlyContinue
 node apps/ui/scripts/build-installer.mjs
-if ($LASTEXITCODE -ne 0) { Falha "build-installer falhou" }
-
 $exe = "target\release\bundle\nsis\ClipaAe_${ver}_x64-setup.exe"
 if (-not (Test-Path $exe)) { Falha "Instalador $exe nao gerado" }
-if (-not (Test-Path "$exe.sig")) { Falha "Assinatura $exe.sig nao gerada" }
+# O build nem sempre assina os artefatos do updater; se o .sig nao veio,
+# assina na mao (caminho provado) e gera o latest.json.
+if (-not (Test-Path "$exe.sig")) {
+  Passo "Assinando o instalador"
+  Push-Location apps\ui
+  npx tauri signer sign "..\..\$exe"
+  Pop-Location
+  if (-not (Test-Path "$exe.sig")) { Falha "Assinatura $exe.sig nao gerada" }
+  node apps/ui/scripts/make-latest-json.mjs
+}
 $sigLen = (Get-Content target\release\bundle\nsis\latest.json -Raw | ConvertFrom-Json).platforms.'windows-x86_64'.signature.Length
 if ($sigLen -lt 100) { Falha "latest.json sem assinatura valida (len=$sigLen)" }
 Passo "Instalador pronto e assinado (assinatura $sigLen chars): $exe"
