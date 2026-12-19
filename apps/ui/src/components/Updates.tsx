@@ -38,16 +38,31 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
 
 export function UpdateNotice({ updater }: { updater: Updater }) {
   const t = useT();
-  if (!updater.showNotice || !updater.update) return null;
+  if (!updater.update) return null;
+  if (!updater.showNotice) {
+    // Dismissed the modal: keep a loud reminder pinned to the bottom
+    // corner so the update never fully disappears from view.
+    return (
+      <aside className="update-toast" aria-label={t('updates.availableAria')}>
+        <div className="update-toast-text">
+          <strong>{t('updates.available', { version: updater.update.version })}</strong>
+          <span>{t('updates.readyWhenYouAre')}</span>
+        </div>
+        <button type="button" className="btn-primary" onClick={() => void updater.install()} disabled={updater.busy}>
+          {updater.busy ? t('updates.updating') : t('updates.updateAndRestart')}
+        </button>
+      </aside>
+    );
+  }
   // The old thin banner was too easy to miss, so the launch notice is
   // now a modal: version up front, the top release notes, one clear
   // update button. "Later" dismisses it for this session only; the
   // next launch asks again.
   const notes = (updater.update.notes ?? '')
-    .split('\n')
-    .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+    .split(/\n\s*\n/)
+    .map((block) => block.replace(/^#+\s*/gm, '').replace(/^[-*]\s*/gm, '').replace(/\s+/g, ' ').trim())
     .filter((line) => line.length > 0)
-    .slice(0, 5);
+    .slice(0, 4);
   return (
     <Modal titleId="update-notice-title" busy={updater.busy} onClose={updater.dismiss}>
       <div className="modal-header">

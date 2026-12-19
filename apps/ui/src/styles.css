@@ -303,6 +303,28 @@ kbd {
   font-size: 13px;
   line-height: 1.6;
 }
+.update-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  background: var(--surface);
+  border: 1px solid var(--primary);
+  border-left: 4px solid var(--primary);
+  border-radius: 12px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  animation: update-toast-in 240ms ease-out;
+}
+.update-toast-text { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.update-toast-text span { color: var(--text-muted, inherit); opacity: 0.75; font-size: 12px; }
+@keyframes update-toast-in {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
 .undetected-banner {
   display: flex;
   align-items: center;

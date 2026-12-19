@@ -8,6 +8,9 @@ test('checks once on launch, never downloads without confirmation, and supports 
   await expect(dialog).toContainText('Better capture');
   await dialog.getByRole('button', { name: 'Later', exact: true }).click();
   await expect(dialog).toHaveCount(0);
+  const toast = page.getByRole('complementary', { name: 'App update available' });
+  await expect(toast).toContainText('0.5.0');
+  await expect(toast.getByRole('button', { name: 'Update and restart', exact: true })).toBeVisible();
   await page.waitForTimeout(1800);
   const calls = await page.evaluate(() => window.__uiCalls.map((c) => c.command));
   expect(calls.filter((c) => c === 'check_for_updates')).toHaveLength(1);
