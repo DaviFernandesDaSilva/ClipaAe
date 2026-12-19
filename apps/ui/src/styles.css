@@ -297,7 +297,12 @@ kbd {
   flex-shrink: 0;
   font-size: 12px;
 }
-.update-notice p { flex: 1; margin: 0; }
+.update-notes {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  font-size: 13px;
+  line-height: 1.6;
+}
 .undetected-banner {
   display: flex;
   align-items: center;

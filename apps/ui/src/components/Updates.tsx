@@ -1,5 +1,5 @@
 import { usePlatform } from '../platform';
-import { ArrowDownToLine, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { version } from '../../package.json';
 import type { Updater } from '../updater';
 import { Modal } from './Modal';
@@ -39,13 +39,52 @@ export function UpdateSettings({ updater }: { updater: Updater }) {
 export function UpdateNotice({ updater }: { updater: Updater }) {
   const t = useT();
   if (!updater.showNotice || !updater.update) return null;
+  // The old thin banner was too easy to miss, so the launch notice is
+  // now a modal: version up front, the top release notes, one clear
+  // update button. "Later" dismisses it for this session only; the
+  // next launch asks again.
+  const notes = (updater.update.notes ?? '')
+    .split('\n')
+    .map((line) => line.replace(/^#+\s*/, '').replace(/^[-*]\s*/, '').trim())
+    .filter((line) => line.length > 0)
+    .slice(0, 5);
   return (
-    <aside className="update-notice" aria-label={t('updates.availableAria')}>
-      <ArrowDownToLine size={16} aria-hidden="true" />
-      <p>{t('updates.available', { version: updater.update.version })}</p>
-      <button type="button" className="btn-secondary" onClick={updater.review}>{t('updates.review')}</button>
-      <button type="button" className="btn-ghost" onClick={updater.dismiss}>{t('updates.later')}</button>
-    </aside>
+    <Modal titleId="update-notice-title" busy={updater.busy} onClose={updater.dismiss}>
+      <div className="modal-header">
+        <div>
+          <h2 id="update-notice-title">{t('updates.dialogTitle', { version: updater.update.version })}</h2>
+          <p className="modal-subtitle">{t('updates.readyWhenYouAre')}</p>
+        </div>
+        <button type="button" className="btn-icon" aria-label={t('updates.closeUpdate')} disabled={updater.busy} onClick={updater.dismiss}>
+          <X size={15} />
+        </button>
+      </div>
+      <div className="modal-body update-body">
+        {notes.length > 0 && (
+          <ul className="update-notes">
+            {notes.map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
+        )}
+        <p>{t('updates.willRestart')}</p>
+        <div aria-live="polite">
+          {updater.phase === 'downloading' && <p>{updater.progress.total
+            ? t('updates.downloadingPercent', { percent: Math.min(100, Math.round((updater.progress.downloaded / updater.progress.total) * 100)) })
+            : t('updates.downloading')}</p>}
+          {updater.phase === 'preparing' && <p>{t('updates.finishing')}</p>}
+          {updater.phase === 'installing' && <p>{t('updates.installing')}</p>}
+          {updater.phase === 'opened' && <p>{t('updates.openedDownload')}</p>}
+          {updater.error && <p className="update-error" role="alert">{updater.error}</p>}
+        </div>
+      </div>
+      <div className="modal-footer">
+        <button type="button" className="btn-ghost" onClick={updater.dismiss} disabled={updater.busy}>{t('updates.later')}</button>
+        {updater.phase === 'error' ? <button type="button" className="btn-primary" onClick={() => void updater.check()}>{t('updates.checkAgain')}</button>
+          : updater.phase === 'opened' ? <button type="button" className="btn-primary" onClick={updater.dismiss}>{t('updates.closeUpdate')}</button>
+          : <button type="button" className="btn-primary" disabled={updater.busy || updater.phase === 'checking'} onClick={() => void updater.install()}>
+            {updater.busy ? t('updates.updating') : t('updates.updateAndRestart')}
+          </button>}
+      </div>
+    </Modal>
   );
 }
 
