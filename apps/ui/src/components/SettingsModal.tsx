@@ -487,9 +487,31 @@ function AudioRoutingSection({
       : !values.audio_device || values.audio_device.toLowerCase() === 'default' ? t('audio.defaultPlayback')
         : values.audio_device;
   const chatDeviceOn = (values.chat_device ?? 'off') !== 'off';
-  const chatDeviceState = !chatDeviceOn ? t('common.off')
-    : values.chat_device === 'default' ? t('audio.defaultPlayback')
-      : values.chat_device;
+  // Same resolved output as the primary track: the recorder keeps
+  // the separate chat track off because the chat is already in the
+  // first track. Say so as the track state, not as a side warning.
+  const chatDeviceState = sameOutput ? t(systemAudio ? 'audio.sameOutputSystem' : 'audio.sameOutputGame')
+    : !chatDeviceOn ? t('common.off')
+      : values.chat_device === 'default' ? t('audio.defaultPlayback')
+        : values.chat_device;
+
+  const chatOffToggle = (
+    <div className="toggle-row">
+      <div>
+        <div style={{ fontWeight: 600 }}>{t('audio.chatOffInGame')}</div>
+        <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>{t('audio.chatOffInGameHelp')}</div>
+      </div>
+      <button
+        type="button"
+        className={`switch-btn ${values.chat_off_fullscreen ? 'on' : ''}`}
+        onClick={() => onChange({ chat_off_fullscreen: !values.chat_off_fullscreen })}
+        aria-pressed={values.chat_off_fullscreen}
+        aria-label={t('audio.chatOffInGame')}
+      >
+        <span className="switch-thumb" />
+      </button>
+    </div>
+  );
 
   return (
     <section className="settings-section">
@@ -554,21 +576,7 @@ function AudioRoutingSection({
             </button>}
           >
             <div className="audio-track-body">
-              <div className="toggle-row">
-                <div>
-                  <div style={{ fontWeight: 600 }}>{t('audio.chatOffInGame')}</div>
-                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>{t('audio.chatOffInGameHelp')}</div>
-                </div>
-                <button
-                  type="button"
-                  className={`switch-btn ${values.chat_off_fullscreen ? 'on' : ''}`}
-                  onClick={() => onChange({ chat_off_fullscreen: !values.chat_off_fullscreen })}
-                  aria-pressed={values.chat_off_fullscreen}
-                  aria-label={t('audio.chatOffInGame')}
-                >
-                  <span className="switch-thumb" />
-                </button>
-              </div>
+              {chatOffToggle}
             </div>
             {chatPickerOpen && <div id={`${idPrefix}-chat-picker`} className="audio-track-body">
               <ChatAppPicker
@@ -597,7 +605,6 @@ function AudioRoutingSection({
         </button>
       </> : <>
         <p className="audio-routing-note">{os === 'macos' ? t('audio.noteMac') : t('audio.noteDevices')}</p>
-        {sameOutput && <p className="audio-routing-note" role="status">{t('audio.sameOutput')}</p>}
         <div className="audio-tracks">
           <AudioTrack
             icon={systemAudio ? <Monitor size={20} /> : <Gamepad2 size={20} />}
@@ -660,6 +667,10 @@ function AudioRoutingSection({
                   </option>
                 ))}
               </select>
+            </div>
+            {sameOutput && <p className="audio-routing-note audio-track-body" role="status">{t('audio.sameOutput')}</p>}
+            <div className="audio-track-body">
+              {chatOffToggle}
             </div>
           </AudioTrack>
           {micTrack}

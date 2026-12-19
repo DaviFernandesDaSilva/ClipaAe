@@ -725,6 +725,9 @@ mod tests {
             audio_mode: "Applications".into(),
             chat_off_fullscreen: Some(true),
             chat_off_source: "base".into(),
+            primary_contains_chat: false,
+            chat_containment: "unknown".into(),
+            known_game_source: "none".into(),
             tracks: vec![
                 encore_common::diagnostics::ClipTrackMetadata {
                     i: 0,

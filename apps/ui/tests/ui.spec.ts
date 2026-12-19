@@ -269,7 +269,7 @@ test('audio routing keeps device choices and accepts a generic application name'
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   const dialog = page.getByRole('dialog');
   const clipPanel = dialog.locator('#settings-panel-clipping');
-  await expect(clipPanel.getByText('Game and chat use the same playback device.', { exact: false })).toBeVisible();
+  await expect(clipPanel.getByText('Separate chat off: same output as Game', { exact: true })).toBeVisible();
   await clipPanel.getByLabel('Game audio', { exact: true }).selectOption('Headphones');
   await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
   await clipPanel.getByRole('button', { name: 'Choose application', exact: true }).click();

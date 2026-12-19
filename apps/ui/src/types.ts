@@ -96,6 +96,13 @@ export interface AudioRoutingInfo {
   audio_mode: AudioMode;
   chat_off_fullscreen: boolean;
   chat_off_source: string;
+  /** Track 0 already carried the voice chat in this session. */
+  primary_contains_chat?: boolean;
+  /** 'contained' | 'separate' | 'unknown'. */
+  chat_containment?: string;
+  /** 'window_owner' | 'foreground' | 'game_application' | 'none'. */
+  known_game_source?: string;
+  known_game_exe?: string | null;
   tracks: TrackRouting[];
   started_unix_ms: number;
 }
@@ -116,6 +123,12 @@ export interface AudioClipMetadata {
   audio_mode: string;
   chat_off_fullscreen: boolean | null;
   chat_off_source: string;
+  /** Track 0 already carried the voice chat when recorded. */
+  primary_contains_chat?: boolean;
+  /** 'contained' | 'separate' | 'unknown'. */
+  chat_containment?: string;
+  /** Where the known game process came from; 'none' = System. */
+  known_game_source?: string;
   tracks: ClipTrackMetadata[];
 }
 

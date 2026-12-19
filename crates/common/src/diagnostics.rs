@@ -153,6 +153,21 @@ pub struct AudioRoutingInfo {
     /// `"base"` or `"recording_profile"`: where the effective value
     /// came from.
     pub chat_off_source: String,
+    /// Whether the primary track provably already carries the voice
+    /// chat, so a separate Chat track would record it twice.
+    #[serde(default)]
+    pub primary_contains_chat: bool,
+    /// `"contained"`, `"separate"` or `"unknown"`: how certain the
+    /// planner is that the primary track carries the chat.
+    #[serde(default)]
+    pub chat_containment: String,
+    /// Where the known game process came from: `"window_owner"`,
+    /// `"foreground"`, `"game_application"` or `"none"`.
+    #[serde(default)]
+    pub known_game_source: String,
+    /// Executable of the known game process, when identified.
+    #[serde(default)]
+    pub known_game_exe: Option<String>,
     pub tracks: Vec<TrackRouting>,
     pub started_unix_ms: u64,
 }
@@ -184,6 +199,9 @@ impl AudioRoutingInfo {
             audio_mode: format!("{:?}", self.audio_mode),
             chat_off_fullscreen: Some(self.chat_off_fullscreen),
             chat_off_source: self.chat_off_source.clone(),
+            primary_contains_chat: self.primary_contains_chat,
+            chat_containment: self.chat_containment.clone(),
+            known_game_source: self.known_game_source.clone(),
             tracks: self
                 .tracks
                 .iter()
@@ -222,7 +240,7 @@ impl AudioRoutingInfo {
     /// Compact lines for the copyable detection diagnostic.
     pub fn summary_lines(&self) -> Vec<String> {
         let mut lines = vec![format!(
-            "target={} name={} session={} audio_mode={:?} chat_off_fullscreen={} ({})",
+            "target={} name={} session={} audio_mode={:?} chat_off_fullscreen={} ({}) primary_contains_chat={} chat_containment={} known_game_source={} known_game_exe={}",
             match self.target {
                 RoutingTargetKind::Window => "window",
                 RoutingTargetKind::Monitor => "monitor",
@@ -235,6 +253,10 @@ impl AudioRoutingInfo {
             self.audio_mode,
             self.chat_off_fullscreen,
             self.chat_off_source,
+            self.primary_contains_chat,
+            self.chat_containment,
+            self.known_game_source,
+            self.known_game_exe.as_deref().unwrap_or("-"),
         )];
         for track in &self.tracks {
             let sources = if track.sources.is_empty() {
@@ -261,186 +283,332 @@ fn device_enabled(device: &Option<String>) -> bool {
         .is_some_and(|d| !d.is_empty() && !d.eq_ignore_ascii_case("off"))
 }
 
-/// Resolve the three tracks for a session exactly as the recorder has
-/// always routed them. This is the single source of truth for both the
-/// live sources and the diagnostic/metadata description, so the two
-/// can never disagree. `sonar_outputs` is pre-resolved by the caller
-/// (device enumeration is platform work) and only used in the Sonar
-/// device branch.
-#[allow(clippy::too_many_arguments)]
-pub fn build_audio_routing(
-    cfg: &Config,
-    target: RoutingTargetKind,
-    target_name: Option<String>,
-    owner_pid: Option<u32>,
-    sonar_outputs: &[String],
-    session: SessionKind,
-    chat_off_from_profile: bool,
-) -> AudioRoutingInfo {
-    let primary_role = match target {
+/// A game process the caller could identify with confidence: the
+/// capture window's owner, a listed game in the foreground, or the
+/// configured `game_application` while it is running. The recorder
+/// resolves reliability (foreground checks, process snapshots); the
+/// planner only decides what a known process means for the tracks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnownGameProcess {
+    pub pid: Option<u32>,
+    pub exe: Option<String>,
+    /// `"window_owner"`, `"foreground"` or `"game_application"`.
+    pub source: String,
+}
+
+impl KnownGameProcess {
+    /// The application-loopback source for this process: the exact
+    /// pid when known, otherwise the executable (re-resolved by the
+    /// recorder as the app restarts). `None` when neither is usable.
+    fn source_spec(&self) -> Option<AudioSourceSpec> {
+        if let Some(pid) = self.pid.filter(|pid| *pid != 0) {
+            return Some(AudioSourceSpec::Process { pid });
+        }
+        self.exe
+            .as_deref()
+            .filter(|exe| crate::processes::valid_executable(exe))
+            .map(|exe| AudioSourceSpec::Application { exe: exe.to_string() })
+    }
+}
+
+/// Everything the audio planner decides from. Platform work (device
+/// enumeration, foreground/process detection) stays with the caller,
+/// which passes the resolved facts in; the planner itself is pure.
+#[derive(Debug, Clone)]
+pub struct AudioPlanInputs {
+    pub target: RoutingTargetKind,
+    pub target_name: Option<String>,
+    pub session: SessionKind,
+    pub audio_mode: AudioMode,
+    pub game_audio_enabled: bool,
+    /// The known game process, when one could be identified.
+    pub known_game: Option<KnownGameProcess>,
+    pub chat_application: Option<String>,
+    pub audio_device: Option<String>,
+    pub chat_device: Option<String>,
+    pub mic_device: Option<String>,
+    /// Pre-resolved Sonar system outputs (chat bus already excluded
+    /// by the caller); only used in the Sonar device branch.
+    pub sonar_outputs: Vec<String>,
+    /// Actual output device name the primary device setting resolves
+    /// to, when the caller could resolve it.
+    pub resolved_primary_output: Option<String>,
+    /// Actual output device name the chat device setting resolves
+    /// to, when the caller could resolve it.
+    pub resolved_chat_output: Option<String>,
+    /// Effective `chat_off_fullscreen` (recording-profile override
+    /// already applied by the caller).
+    pub chat_off_fullscreen: bool,
+    pub chat_off_from_profile: bool,
+}
+
+impl AudioPlanInputs {
+    pub fn from_config(
+        cfg: &Config,
+        target: RoutingTargetKind,
+        target_name: Option<String>,
+        session: SessionKind,
+        chat_off_from_profile: bool,
+    ) -> Self {
+        Self {
+            target,
+            target_name,
+            session,
+            audio_mode: cfg.audio_mode,
+            game_audio_enabled: cfg.game_audio_enabled,
+            known_game: None,
+            chat_application: cfg.chat_application.clone(),
+            audio_device: cfg.audio_device.clone(),
+            chat_device: cfg.chat_device.clone(),
+            mic_device: cfg.mic_device.clone(),
+            sonar_outputs: Vec::new(),
+            resolved_primary_output: None,
+            resolved_chat_output: None,
+            chat_off_fullscreen: cfg.chat_off_fullscreen,
+            chat_off_from_profile,
+        }
+    }
+}
+
+/// Whether the primary track already carries the voice chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChatContainment {
+    /// Provably yes: a separate Chat track would record it twice.
+    Contained,
+    /// Provably no: the Chat track is the only place chat exists.
+    Separate,
+    /// Cannot tell (e.g. System loopback vs a chat app whose output
+    /// is unknown). `chat_off_fullscreen` breaks the tie.
+    Unknown,
+}
+
+impl ChatContainment {
+    fn code(self) -> &'static str {
+        match self {
+            ChatContainment::Contained => "contained",
+            ChatContainment::Separate => "separate",
+            ChatContainment::Unknown => "unknown",
+        }
+    }
+}
+
+fn suppressed_track(index: usize, role: TrackRole, reason: &str) -> TrackRouting {
+    TrackRouting {
+        index,
+        role,
+        sources: Vec::new(),
+        suppressed: true,
+        reason: Some(reason.to_string()),
+    }
+}
+
+fn active_track(index: usize, role: TrackRole, sources: Vec<AudioSourceSpec>) -> TrackRouting {
+    TrackRouting {
+        index,
+        role,
+        sources,
+        suppressed: false,
+        reason: None,
+    }
+}
+
+/// Plan the three tracks for a session. This is the single source of
+/// truth for both the live sources and the diagnostic/metadata
+/// description, so the two can never disagree.
+///
+/// Central rule: the Chat track is suppressed only when the primary
+/// track already contains the chat (or, when that cannot be proven
+/// either way, when `chat_off_fullscreen` asks for caution on a
+/// monitor capture). A primary captured from the game process never
+/// contains the chat; a System loopback does when the chat app plays
+/// through the same output.
+pub fn plan_audio_sources(inputs: &AudioPlanInputs) -> AudioRoutingInfo {
+    let target_role = match inputs.target {
         RoutingTargetKind::Monitor => TrackRole::System,
         RoutingTargetKind::Window => TrackRole::Game,
     };
-    let primary = if cfg.audio_mode == AudioMode::Devices && cfg.audio_device.as_deref() == Some("sonar") {
-        let sources: Vec<AudioSourceSpec> = sonar_outputs
+    let known_game_source = inputs
+        .known_game
+        .as_ref()
+        .and_then(|game| game.source_spec());
+
+    let (primary, containment) = if inputs.audio_mode == AudioMode::Devices
+        && inputs.audio_device.as_deref() == Some("sonar")
+    {
+        let sources: Vec<AudioSourceSpec> = inputs
+            .sonar_outputs
             .iter()
             .map(|device| AudioSourceSpec::LoopbackDevice { device: Some(device.clone()) })
             .collect();
-        let suppressed = sources.is_empty();
-        TrackRouting {
-            index: 0,
-            role: primary_role,
-            sources,
-            suppressed,
-            reason: suppressed.then(|| "sonar_outputs_unavailable".to_string()),
+        if sources.is_empty() {
+            (
+                suppressed_track(0, target_role, "sonar_outputs_unavailable"),
+                ChatContainment::Separate,
+            )
+        } else {
+            // The caller excludes the chat bus from the system
+            // outputs, so chat stays separate unless the resolved
+            // chat output somehow landed inside the primary set.
+            let contained = inputs.resolved_chat_output.as_deref().is_some_and(|chat| {
+                inputs.sonar_outputs.iter().any(|out| out.eq_ignore_ascii_case(chat))
+            });
+            (
+                active_track(0, target_role, sources),
+                if contained { ChatContainment::Contained } else { ChatContainment::Separate },
+            )
         }
     } else {
-        match cfg.audio_mode {
+        match inputs.audio_mode {
             AudioMode::Devices => {
-                let device_off = cfg
+                let device_off = inputs
                     .audio_device
                     .as_deref()
                     .is_some_and(|device| device.eq_ignore_ascii_case("off"));
                 if device_off {
-                    TrackRouting {
-                        index: 0,
-                        role: primary_role,
-                        sources: Vec::new(),
-                        suppressed: true,
-                        reason: Some("primary_device_off".into()),
-                    }
+                    (
+                        suppressed_track(0, target_role, "primary_device_off"),
+                        ChatContainment::Separate,
+                    )
                 } else {
-                    TrackRouting {
-                        index: 0,
-                        role: primary_role,
-                        sources: vec![AudioSourceSpec::LoopbackDevice { device: cfg.audio_device.clone() }],
-                        suppressed: false,
-                        reason: None,
-                    }
+                    let containment = match (
+                        inputs.resolved_primary_output.as_deref(),
+                        inputs.resolved_chat_output.as_deref(),
+                    ) {
+                        (Some(primary), Some(chat)) => {
+                            if primary.eq_ignore_ascii_case(chat) {
+                                ChatContainment::Contained
+                            } else {
+                                ChatContainment::Separate
+                            }
+                        }
+                        _ => ChatContainment::Unknown,
+                    };
+                    (
+                        active_track(
+                            0,
+                            target_role,
+                            vec![AudioSourceSpec::LoopbackDevice { device: inputs.audio_device.clone() }],
+                        ),
+                        containment,
+                    )
                 }
             }
             AudioMode::Applications => {
-                if !cfg.game_audio_enabled {
-                    TrackRouting {
-                        index: 0,
-                        role: primary_role,
-                        sources: Vec::new(),
-                        suppressed: true,
-                        reason: Some("game_audio_disabled".into()),
-                    }
+                let primary_role = if known_game_source.is_some() {
+                    TrackRole::Game
                 } else {
-                    match target {
-                        RoutingTargetKind::Monitor => TrackRouting {
-                            index: 0,
-                            role: primary_role,
-                            sources: vec![AudioSourceSpec::LoopbackDevice { device: None }],
-                            suppressed: false,
-                            reason: None,
-                        },
-                        RoutingTargetKind::Window => match owner_pid {
-                            Some(pid) => TrackRouting {
-                                index: 0,
-                                role: primary_role,
-                                sources: vec![AudioSourceSpec::Process { pid }],
-                                suppressed: false,
-                                reason: None,
-                            },
-                            None => TrackRouting {
-                                index: 0,
-                                role: primary_role,
-                                sources: Vec::new(),
-                                suppressed: true,
-                                reason: Some("owner_pid_unavailable".into()),
-                            },
-                        },
+                    target_role
+                };
+                if !inputs.game_audio_enabled {
+                    (
+                        suppressed_track(0, primary_role, "game_audio_disabled"),
+                        ChatContainment::Separate,
+                    )
+                } else if let Some(source) = known_game_source {
+                    // A game-process primary hears only the game,
+                    // even on a monitor capture, so chat stays
+                    // separate. The one exception: the "game" is
+                    // the chat application itself.
+                    let game_is_chat = inputs.target == RoutingTargetKind::Monitor
+                        && inputs
+                            .known_game
+                            .as_ref()
+                            .and_then(|game| game.exe.as_deref())
+                            .zip(
+                                inputs
+                                    .chat_application
+                                    .as_deref()
+                                    .filter(|exe| crate::processes::valid_executable(exe)),
+                            )
+                            .is_some_and(|(game, chat)| game.eq_ignore_ascii_case(chat));
+                    (
+                        active_track(0, TrackRole::Game, vec![source]),
+                        if game_is_chat { ChatContainment::Contained } else { ChatContainment::Separate },
+                    )
+                } else {
+                    match inputs.target {
+                        // No known game process: the primary is the
+                        // whole default output (System). Whether
+                        // the chat app plays through it is unknown.
+                        RoutingTargetKind::Monitor => (
+                            active_track(
+                                0,
+                                TrackRole::System,
+                                vec![AudioSourceSpec::LoopbackDevice { device: None }],
+                            ),
+                            ChatContainment::Unknown,
+                        ),
+                        RoutingTargetKind::Window => (
+                            suppressed_track(0, TrackRole::Game, "owner_pid_unavailable"),
+                            ChatContainment::Separate,
+                        ),
                     }
                 }
             }
         }
     };
 
-    // Full-screen capture hears the whole desktop mix, voice chat
-    // included; a separate Chat track would record it twice. Game
-    // window capture only hears the game, so chat stays there.
-    let chat = if cfg.chat_off_fullscreen && target == RoutingTargetKind::Monitor {
-        TrackRouting {
-            index: 1,
-            role: TrackRole::Chat,
-            sources: Vec::new(),
-            suppressed: true,
-            reason: Some("chat_off_fullscreen_monitor".into()),
-        }
-    } else {
-        match cfg.audio_mode {
-            AudioMode::Devices => {
-                if device_enabled(&cfg.chat_device) {
-                    TrackRouting {
-                        index: 1,
-                        role: TrackRole::Chat,
-                        sources: vec![AudioSourceSpec::LoopbackDevice { device: cfg.chat_device.clone() }],
-                        suppressed: false,
-                        reason: None,
-                    }
-                } else {
-                    TrackRouting {
-                        index: 1,
-                        role: TrackRole::Chat,
-                        sources: Vec::new(),
-                        suppressed: true,
-                        reason: Some("chat_device_off".into()),
-                    }
-                }
+    let chat_source = match inputs.audio_mode {
+        AudioMode::Devices => device_enabled(&inputs.chat_device)
+            .then(|| AudioSourceSpec::LoopbackDevice { device: inputs.chat_device.clone() }),
+        AudioMode::Applications => inputs
+            .chat_application
+            .as_deref()
+            .filter(|exe| crate::processes::valid_executable(exe))
+            .map(|exe| AudioSourceSpec::Application { exe: exe.to_string() }),
+    };
+    let chat = match chat_source {
+        None => suppressed_track(
+            1,
+            TrackRole::Chat,
+            match inputs.audio_mode {
+                AudioMode::Devices => "chat_device_off",
+                AudioMode::Applications => "chat_application_missing_or_invalid",
+            },
+        ),
+        Some(source) => match containment {
+            ChatContainment::Contained => suppressed_track(
+                1,
+                TrackRole::Chat,
+                match inputs.audio_mode {
+                    AudioMode::Devices => "chat_same_output_as_primary",
+                    AudioMode::Applications => "chat_already_in_primary",
+                },
+            ),
+            ChatContainment::Unknown
+                if inputs.target == RoutingTargetKind::Monitor && inputs.chat_off_fullscreen =>
+            {
+                suppressed_track(1, TrackRole::Chat, "chat_off_fullscreen_monitor")
             }
-            AudioMode::Applications => {
-                match cfg
-                    .chat_application
-                    .as_deref()
-                    .filter(|exe| crate::processes::valid_executable(exe))
-                {
-                    Some(exe) => TrackRouting {
-                        index: 1,
-                        role: TrackRole::Chat,
-                        sources: vec![AudioSourceSpec::Application { exe: exe.to_string() }],
-                        suppressed: false,
-                        reason: None,
-                    },
-                    None => TrackRouting {
-                        index: 1,
-                        role: TrackRole::Chat,
-                        sources: Vec::new(),
-                        suppressed: true,
-                        reason: Some("chat_application_missing_or_invalid".into()),
-                    },
-                }
-            }
-        }
+            _ => active_track(1, TrackRole::Chat, vec![source]),
+        },
     };
 
-    let mic = if device_enabled(&cfg.mic_device) {
-        TrackRouting {
-            index: 2,
-            role: TrackRole::Microphone,
-            sources: vec![AudioSourceSpec::CaptureDevice { device: cfg.mic_device.clone() }],
-            suppressed: false,
-            reason: None,
-        }
+    let mic = if device_enabled(&inputs.mic_device) {
+        active_track(
+            2,
+            TrackRole::Microphone,
+            vec![AudioSourceSpec::CaptureDevice { device: inputs.mic_device.clone() }],
+        )
     } else {
-        TrackRouting {
-            index: 2,
-            role: TrackRole::Microphone,
-            sources: Vec::new(),
-            suppressed: true,
-            reason: Some("mic_off".into()),
-        }
+        suppressed_track(2, TrackRole::Microphone, "mic_off")
     };
 
     AudioRoutingInfo {
-        target,
-        target_name,
-        session,
-        audio_mode: cfg.audio_mode,
-        chat_off_fullscreen: cfg.chat_off_fullscreen,
-        chat_off_source: if chat_off_from_profile { "recording_profile".into() } else { "base".into() },
+        target: inputs.target,
+        target_name: inputs.target_name.clone(),
+        session: inputs.session,
+        audio_mode: inputs.audio_mode,
+        chat_off_fullscreen: inputs.chat_off_fullscreen,
+        chat_off_source: if inputs.chat_off_from_profile { "recording_profile".into() } else { "base".into() },
+        primary_contains_chat: containment == ChatContainment::Contained,
+        chat_containment: containment.code().to_string(),
+        known_game_source: inputs
+            .known_game
+            .as_ref()
+            .map(|game| game.source.clone())
+            .unwrap_or_else(|| "none".to_string()),
+        known_game_exe: inputs.known_game.as_ref().and_then(|game| game.exe.clone()),
         tracks: vec![primary, chat, mic],
         started_unix_ms: 0,
     }
@@ -491,6 +659,18 @@ pub struct AudioClipMetadata {
     pub audio_mode: String,
     pub chat_off_fullscreen: Option<bool>,
     pub chat_off_source: String,
+    /// Whether track 0 already carried the voice chat when the clip
+    /// was recorded. Additive in v1: older clips parse as `false`.
+    #[serde(default)]
+    pub primary_contains_chat: bool,
+    /// `"contained"`, `"separate"` or `"unknown"` (see
+    /// [`AudioRoutingInfo::chat_containment`]).
+    #[serde(default)]
+    pub chat_containment: String,
+    /// Where the known game process came from (`"none"` when the
+    /// primary fell back to System).
+    #[serde(default)]
+    pub known_game_source: String,
     pub tracks: Vec<ClipTrackMetadata>,
 }
 
@@ -581,6 +761,9 @@ impl ParsedClipAudio {
             audio_mode: "unknown".into(),
             chat_off_fullscreen: None,
             chat_off_source: "unknown".into(),
+            primary_contains_chat: false,
+            chat_containment: "unknown".into(),
+            known_game_source: "unknown".into(),
             tracks: roles
                 .iter()
                 .enumerate()
@@ -1409,21 +1592,53 @@ mod tests {
         assert_eq!(decisions[1].code(), "listed");
     }
 
-    #[test]
-    fn routing_monitor_applications_suppresses_chat_and_labels_system() {
+    fn plan(cfg: &Config, target: RoutingTargetKind) -> AudioRoutingInfo {
+        plan_audio_sources(&AudioPlanInputs::from_config(
+            cfg,
+            target,
+            None,
+            SessionKind::Replay,
+            false,
+        ))
+    }
+
+    fn known_game(pid: Option<u32>, exe: Option<&str>, source: &str) -> KnownGameProcess {
+        KnownGameProcess {
+            pid,
+            exe: exe.map(str::to_string),
+            source: source.to_string(),
+        }
+    }
+
+    fn applications_cfg(chat_off: bool) -> Config {
         let mut cfg = Config::default();
         cfg.audio_mode = AudioMode::Applications;
         cfg.chat_application = Some("Discord.exe".into());
-        cfg.chat_off_fullscreen = true;
-        let routing = build_audio_routing(
+        cfg.chat_off_fullscreen = chat_off;
+        cfg
+    }
+
+    fn devices_cfg(chat_off: bool) -> Config {
+        let mut cfg = Config::default();
+        cfg.audio_mode = AudioMode::Devices;
+        cfg.audio_device = Some("Headphones".into());
+        cfg.chat_device = Some("Chat output".into());
+        cfg.chat_off_fullscreen = chat_off;
+        cfg
+    }
+
+    #[test]
+    fn routing_monitor_applications_suppresses_chat_and_labels_system() {
+        let cfg = applications_cfg(true);
+        let mut inputs = AudioPlanInputs::from_config(
             &cfg,
             RoutingTargetKind::Monitor,
             Some("Primary display".into()),
-            None,
-            &[],
             SessionKind::Replay,
             false,
         );
+        inputs.target_name = Some("Primary display".into());
+        let routing = plan_audio_sources(&inputs);
         assert_eq!(routing.primary_role(), TrackRole::System);
         assert_eq!(
             routing.tracks[0].sources,
@@ -1431,28 +1646,97 @@ mod tests {
         );
         assert!(routing.tracks[1].suppressed);
         assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_off_fullscreen_monitor"));
+        assert_eq!(routing.chat_containment, "unknown");
+        assert!(!routing.primary_contains_chat);
+        assert_eq!(routing.known_game_source, "none");
         assert_eq!(routing.track_titles(3), ["System", "Chat", "Microphone"]);
         let metadata = routing.clip_metadata();
         assert_eq!(metadata.target, "monitor");
         assert_eq!(metadata.track_role(0), Some(TrackRole::System));
         assert_eq!(metadata.tracks[0].source_kind, "loopback_device");
         assert_eq!(metadata.tracks[0].source, "default");
+        assert_eq!(metadata.chat_containment, "unknown");
+        assert_eq!(metadata.known_game_source, "none");
+    }
+
+    #[test]
+    fn routing_monitor_applications_keeps_chat_when_chat_off_is_disabled() {
+        let routing = plan(&applications_cfg(false), RoutingTargetKind::Monitor);
+        assert_eq!(routing.primary_role(), TrackRole::System);
+        assert!(!routing.tracks[1].suppressed);
+        assert_eq!(
+            routing.tracks[1].sources,
+            vec![AudioSourceSpec::Application { exe: "Discord.exe".into() }]
+        );
+    }
+
+    #[test]
+    fn routing_monitor_applications_uses_the_known_game_process_and_keeps_chat() {
+        let cfg = applications_cfg(true);
+        let mut inputs =
+            AudioPlanInputs::from_config(&cfg, RoutingTargetKind::Monitor, None, SessionKind::Replay, false);
+        inputs.known_game = Some(known_game(Some(4242), Some("cs2.exe"), "foreground"));
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(routing.primary_role(), TrackRole::Game);
+        assert_eq!(routing.tracks[0].sources, vec![AudioSourceSpec::Process { pid: 4242 }]);
+        assert!(!routing.tracks[1].suppressed);
+        assert_eq!(routing.chat_containment, "separate");
+        assert_eq!(routing.known_game_source, "foreground");
+        assert_eq!(routing.known_game_exe.as_deref(), Some("cs2.exe"));
+        assert_eq!(routing.track_titles(3), ["Game", "Chat", "Microphone"]);
+        let metadata = routing.clip_metadata();
+        assert_eq!(metadata.tracks[0].source_kind, "process");
+        assert_eq!(metadata.tracks[0].source, "4242");
+        assert_eq!(metadata.known_game_source, "foreground");
+
+        // Exe-only knowledge (the configured game application) plans
+        // an application-loopback primary the recorder re-resolves.
+        inputs.known_game = Some(known_game(None, Some("cs2.exe"), "game_application"));
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(
+            routing.tracks[0].sources,
+            vec![AudioSourceSpec::Application { exe: "cs2.exe".into() }]
+        );
+        assert!(!routing.tracks[1].suppressed);
+        assert_eq!(routing.known_game_source, "game_application");
+    }
+
+    #[test]
+    fn routing_monitor_applications_suppresses_chat_when_the_game_is_the_chat_app() {
+        let cfg = applications_cfg(false);
+        let mut inputs =
+            AudioPlanInputs::from_config(&cfg, RoutingTargetKind::Monitor, None, SessionKind::Replay, false);
+        inputs.known_game = Some(known_game(Some(99), Some("discord.exe"), "foreground"));
+        let routing = plan_audio_sources(&inputs);
+        assert!(routing.primary_contains_chat);
+        assert_eq!(routing.chat_containment, "contained");
+        assert!(routing.tracks[1].suppressed);
+        assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_already_in_primary"));
+    }
+
+    #[test]
+    fn routing_monitor_applications_keeps_chat_when_game_audio_is_disabled() {
+        // A silent primary cannot contain the chat, so suppressing
+        // the Chat track would lose it entirely.
+        let mut cfg = applications_cfg(true);
+        cfg.game_audio_enabled = false;
+        let routing = plan(&cfg, RoutingTargetKind::Monitor);
+        assert_eq!(routing.tracks[0].reason.as_deref(), Some("game_audio_disabled"));
+        assert!(!routing.tracks[1].suppressed);
     }
 
     #[test]
     fn routing_window_applications_keeps_chat_on_its_application() {
-        let mut cfg = Config::default();
-        cfg.audio_mode = AudioMode::Applications;
-        cfg.chat_application = Some("Discord.exe".into());
-        let routing = build_audio_routing(
+        let cfg = applications_cfg(true);
+        let mut inputs = AudioPlanInputs::from_config(
             &cfg,
             RoutingTargetKind::Window,
             Some("Counter-Strike 2".into()),
-            Some(4242),
-            &[],
             SessionKind::Replay,
             false,
         );
+        inputs.known_game = Some(known_game(Some(4242), None, "window_owner"));
+        let routing = plan_audio_sources(&inputs);
         assert_eq!(routing.primary_role(), TrackRole::Game);
         assert_eq!(routing.tracks[0].sources, vec![AudioSourceSpec::Process { pid: 4242 }]);
         assert!(!routing.tracks[1].suppressed);
@@ -1460,6 +1744,97 @@ mod tests {
             routing.tracks[1].sources,
             vec![AudioSourceSpec::Application { exe: "Discord.exe".into() }]
         );
+        assert_eq!(routing.known_game_source, "window_owner");
+
+        // No owner pid: the primary is silent and chat still stays.
+        inputs.known_game = None;
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(routing.tracks[0].reason.as_deref(), Some("owner_pid_unavailable"));
+        assert!(!routing.tracks[1].suppressed);
+    }
+
+    #[test]
+    fn routing_devices_same_output_suppresses_the_duplicate_chat() {
+        for chat_off in [true, false] {
+            let cfg = devices_cfg(chat_off);
+            let mut inputs = AudioPlanInputs::from_config(
+                &cfg,
+                RoutingTargetKind::Monitor,
+                None,
+                SessionKind::Replay,
+                false,
+            );
+            inputs.resolved_primary_output = Some("Headphones".into());
+            inputs.resolved_chat_output = Some("headphones".into());
+            let routing = plan_audio_sources(&inputs);
+            assert!(routing.primary_contains_chat, "chat_off={chat_off}");
+            assert_eq!(routing.chat_containment, "contained");
+            assert!(routing.tracks[1].suppressed);
+            assert_eq!(
+                routing.tracks[1].reason.as_deref(),
+                Some("chat_same_output_as_primary"),
+                "chat_off={chat_off}"
+            );
+            let metadata = routing.clip_metadata();
+            assert!(metadata.primary_contains_chat);
+            assert_eq!(metadata.tracks[1].reason.as_deref(), Some("chat_same_output_as_primary"));
+        }
+
+        // Window capture in Devices mode duplicates the same way.
+        let cfg = devices_cfg(true);
+        let mut inputs =
+            AudioPlanInputs::from_config(&cfg, RoutingTargetKind::Window, None, SessionKind::Replay, false);
+        inputs.resolved_primary_output = Some("Headphones".into());
+        inputs.resolved_chat_output = Some("Headphones".into());
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_same_output_as_primary"));
+    }
+
+    #[test]
+    fn routing_devices_separate_outputs_keep_chat_even_with_chat_off() {
+        let cfg = devices_cfg(true);
+        let mut inputs =
+            AudioPlanInputs::from_config(&cfg, RoutingTargetKind::Monitor, None, SessionKind::Replay, false);
+        inputs.resolved_primary_output = Some("Headphones".into());
+        inputs.resolved_chat_output = Some("Speakers".into());
+        let routing = plan_audio_sources(&inputs);
+        assert!(!routing.primary_contains_chat);
+        assert_eq!(routing.chat_containment, "separate");
+        assert!(!routing.tracks[1].suppressed);
+        assert_eq!(
+            routing.tracks[1].sources,
+            vec![AudioSourceSpec::LoopbackDevice { device: Some("Chat output".into()) }]
+        );
+    }
+
+    #[test]
+    fn routing_devices_unresolved_outputs_fall_back_to_chat_off_on_monitor() {
+        let mut inputs = AudioPlanInputs::from_config(
+            &devices_cfg(true),
+            RoutingTargetKind::Monitor,
+            None,
+            SessionKind::Replay,
+            false,
+        );
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(routing.chat_containment, "unknown");
+        assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_off_fullscreen_monitor"));
+
+        inputs.chat_off_fullscreen = false;
+        let routing = plan_audio_sources(&inputs);
+        assert!(!routing.tracks[1].suppressed);
+
+        // Window capture keeps chat when resolution is inconclusive.
+        let mut inputs = AudioPlanInputs::from_config(
+            &devices_cfg(true),
+            RoutingTargetKind::Window,
+            None,
+            SessionKind::Replay,
+            false,
+        );
+        inputs.chat_off_fullscreen = true;
+        let routing = plan_audio_sources(&inputs);
+        assert!(!routing.tracks[1].suppressed);
     }
 
     #[test]
@@ -1470,71 +1845,76 @@ mod tests {
         cfg.chat_device = Some("off".into());
         cfg.mic_device = Some("off".into());
         cfg.chat_off_fullscreen = false;
-        let routing = build_audio_routing(
+        let routing = plan_audio_sources(&AudioPlanInputs::from_config(
             &cfg,
             RoutingTargetKind::Window,
             None,
-            Some(7),
-            &[],
             SessionKind::ScreenRecording,
             true,
-        );
+        ));
         assert_eq!(routing.chat_off_source, "recording_profile");
         assert!(!routing.chat_off_fullscreen);
         assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_device_off"));
         assert_eq!(routing.tracks[2].reason.as_deref(), Some("mic_off"));
         let lines = routing.summary_lines();
         assert!(lines[0].contains("session=screen_recording"), "{lines:?}");
+        assert!(lines[0].contains("chat_containment="), "{lines:?}");
         assert!(lines.iter().any(|l| l.contains("role=chat") && l.contains("chat_device_off")), "{lines:?}");
     }
 
     #[test]
-    fn routing_sonar_uses_resolved_outputs() {
-        let mut cfg = Config::default();
-        cfg.audio_mode = AudioMode::Devices;
+    fn routing_sonar_uses_resolved_outputs_and_keeps_its_chat_bus() {
+        let mut cfg = devices_cfg(true);
         cfg.audio_device = Some("sonar".into());
-        let routing = build_audio_routing(
-            &cfg,
-            RoutingTargetKind::Monitor,
-            None,
-            None,
-            &["Sonar Gaming".into(), "Sonar Media".into()],
-            SessionKind::Replay,
-            false,
-        );
+        cfg.chat_device = Some("SteelSeries Sonar - Chat".into());
+        let mut inputs =
+            AudioPlanInputs::from_config(&cfg, RoutingTargetKind::Monitor, None, SessionKind::Replay, false);
+        inputs.sonar_outputs = vec![
+            "SteelSeries Sonar - Gaming".into(),
+            "SteelSeries Sonar - Media".into(),
+        ];
+        inputs.resolved_chat_output = Some("SteelSeries Sonar - Chat".into());
+        let routing = plan_audio_sources(&inputs);
         assert_eq!(routing.tracks[0].sources.len(), 2);
         assert_eq!(routing.clip_metadata().tracks[0].source_kind, "sonar_loopback");
+        // The chat bus is excluded from the primary, so chat stays
+        // separate even with chat_off on.
+        assert_eq!(routing.chat_containment, "separate");
+        assert!(!routing.tracks[1].suppressed);
 
-        let routing = build_audio_routing(
-            &cfg,
-            RoutingTargetKind::Monitor,
-            None,
-            None,
-            &[],
-            SessionKind::Replay,
-            false,
-        );
+        // A chat output inside the primary set would duplicate.
+        inputs.resolved_chat_output = Some("SteelSeries Sonar - Gaming".into());
+        let routing = plan_audio_sources(&inputs);
+        assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_same_output_as_primary"));
+
+        // No Sonar outputs: the primary is silent, chat survives.
+        inputs.sonar_outputs = Vec::new();
+        inputs.resolved_chat_output = Some("SteelSeries Sonar - Chat".into());
+        let routing = plan_audio_sources(&inputs);
         assert_eq!(routing.tracks[0].reason.as_deref(), Some("sonar_outputs_unavailable"));
+        assert!(!routing.tracks[1].suppressed);
     }
 
     #[test]
     fn clip_metadata_round_trips_through_the_metadata_value() {
-        let mut cfg = Config::default();
-        cfg.audio_mode = AudioMode::Applications;
-        let routing = build_audio_routing(
-            &cfg,
-            RoutingTargetKind::Monitor,
-            None,
-            None,
-            &[],
-            SessionKind::Replay,
-            false,
-        );
+        let cfg = applications_cfg(true);
+        let routing = plan(&cfg, RoutingTargetKind::Monitor);
         let metadata = routing.clip_metadata();
         let back = AudioClipMetadata::from_metadata_value(&metadata.to_metadata_value()).unwrap();
         assert_eq!(back, metadata);
         assert!(AudioClipMetadata::from_metadata_value("not json").is_none());
         assert!(AudioClipMetadata::from_metadata_value("{\"v\":1}").is_none());
+    }
+
+    #[test]
+    fn clip_metadata_v1_without_the_new_fields_still_parses() {
+        // JSON written before the planner fields existed.
+        let legacy = r#"{"v":1,"target":"monitor","audio_mode":"Applications","chat_off_fullscreen":true,"chat_off_source":"base","tracks":[{"i":0,"role":"system","source_kind":"loopback_device","source":"default","suppressed":false,"reason":null},{"i":1,"role":"chat","source_kind":"none","source":"","suppressed":true,"reason":"chat_off_fullscreen_monitor"}]}"#;
+        let metadata = AudioClipMetadata::from_metadata_value(legacy).expect("legacy v1 parses");
+        assert!(!metadata.primary_contains_chat);
+        assert_eq!(metadata.chat_containment, "");
+        assert_eq!(metadata.known_game_source, "");
+        assert_eq!(metadata.track_role(0), Some(TrackRole::System));
     }
 
     #[test]
@@ -1556,6 +1936,9 @@ mod tests {
             audio_mode: "Applications".into(),
             chat_off_fullscreen: Some(true),
             chat_off_source: "base".into(),
+            primary_contains_chat: false,
+            chat_containment: "unknown".into(),
+            known_game_source: "none".into(),
             tracks: vec![ClipTrackMetadata {
                 i: 0,
                 role: "system".into(),
@@ -1606,6 +1989,9 @@ mod tests {
             audio_mode: "Applications".into(),
             chat_off_fullscreen: Some(true),
             chat_off_source: "base".into(),
+            primary_contains_chat: false,
+            chat_containment: "unknown".into(),
+            known_game_source: "none".into(),
             tracks: vec![
                 ClipTrackMetadata {
                     i: 0,

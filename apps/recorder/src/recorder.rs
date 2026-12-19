@@ -7,7 +7,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use encore_common::diagnostics::{
-    build_audio_routing, AudioSourceSpec, RoutingTargetKind, SessionKind,
+    plan_audio_sources, AudioPlanInputs, AudioSourceSpec, KnownGameProcess, RoutingTargetKind,
+    SessionKind,
 };
 use encore_common::ipc::{RecorderState, RecorderStatus, ScreenRecordingState};
 use encore_common::{AudioMode, Config, FilenameParts};
@@ -396,7 +397,7 @@ fn stretch_active(cfg: &Config, target: CaptureTarget) -> (Option<(u32, u32)>, b
 
 /// Map one resolved routing spec to the WASAPI source the recorder
 /// spawns. The routing itself is decided by
-/// [`build_audio_routing`], the same value that is logged and written
+/// [`plan_audio_sources`], the same value that is logged and written
 /// into saved clips.
 fn spec_to_source(spec: &AudioSourceSpec) -> audio::AudioSource {
     match spec {
@@ -416,6 +417,82 @@ fn routing_target_kind(target: CaptureTarget) -> RoutingTargetKind {
         CaptureTarget::Monitor(_) => RoutingTargetKind::Monitor,
         CaptureTarget::Window(_) => RoutingTargetKind::Window,
     }
+}
+
+/// The game process this session can trust for a process primary:
+/// the capture window's owner, else (monitor capture in
+/// Applications mode) a listed game in the foreground, else the
+/// configured `game_application` while it is running. `None` means
+/// the planner falls back to the labelled System primary.
+fn known_game_process(
+    cfg: &Config,
+    target: CaptureTarget,
+    owner_pid: Option<u32>,
+) -> Option<KnownGameProcess> {
+    match target {
+        CaptureTarget::Window(_) => owner_pid.map(|pid| KnownGameProcess {
+            pid: Some(pid),
+            exe: None,
+            source: "window_owner".into(),
+        }),
+        CaptureTarget::Monitor(_) => {
+            if cfg.audio_mode != AudioMode::Applications || !cfg.game_audio_enabled {
+                return None;
+            }
+            if let Some((pid, exe)) = crate::target::foreground_game_process(cfg) {
+                return Some(KnownGameProcess {
+                    pid: Some(pid),
+                    exe: Some(exe),
+                    source: "foreground".into(),
+                });
+            }
+            let exe = cfg
+                .game_application
+                .as_deref()
+                .filter(|exe| encore_common::processes::valid_executable(exe))?;
+            encore_common::processes::application_root(
+                &encore_common::processes::snapshot(),
+                exe,
+                None,
+            )
+            .map(|_| KnownGameProcess {
+                pid: None,
+                exe: Some(exe.to_string()),
+                source: "game_application".into(),
+            })
+        }
+    }
+}
+
+/// Resolve a configured output setting to the actual device name it
+/// selects, mirroring `audio::find_device`: empty/`default` follows
+/// the Windows default, otherwise an exact name wins over a partial
+/// match. `None` when nothing matches (device unplugged).
+fn resolve_output_name(
+    outputs: &[encore_common::ipc::AudioDeviceInfo],
+    want: Option<&str>,
+) -> Option<String> {
+    match want {
+        Some(w) if !w.is_empty() && !w.eq_ignore_ascii_case("default") => outputs
+            .iter()
+            .find(|device| device.name.eq_ignore_ascii_case(w))
+            .or_else(|| {
+                outputs
+                    .iter()
+                    .find(|device| device.name.to_lowercase().contains(&w.to_lowercase()))
+            })
+            .map(|device| device.name.clone()),
+        _ => outputs
+            .iter()
+            .find(|device| device.is_default)
+            .map(|device| device.name.clone()),
+    }
+}
+
+fn output_setting_enabled(device: &Option<String>) -> bool {
+    device
+        .as_deref()
+        .is_some_and(|d| !d.is_empty() && !d.eq_ignore_ascii_case("off"))
 }
 
 fn unix_ms_now() -> u64 {
@@ -785,20 +862,38 @@ fn run_session(
             status.lock().unwrap().screen_recording.target.clone(),
         ),
     };
-    let sonar_outputs = if cfg.audio_mode == AudioMode::Devices && cfg.audio_device.as_deref() == Some("sonar") {
-        audio::sonar_system_outputs(cfg.chat_device.as_deref())
-    } else {
-        Vec::new()
-    };
-    let mut routing = build_audio_routing(
+    let mut plan_inputs = AudioPlanInputs::from_config(
         &cfg,
         routing_target_kind(target),
         target_name,
-        owner_pid,
-        &sonar_outputs,
         session_kind,
         chat_off_from_profile,
     );
+    plan_inputs.known_game = known_game_process(&cfg, target, owner_pid);
+    if cfg.audio_mode == AudioMode::Devices {
+        if cfg.audio_device.as_deref() == Some("sonar") {
+            plan_inputs.sonar_outputs = audio::sonar_system_outputs(cfg.chat_device.as_deref());
+        }
+        let outputs: Vec<_> = audio::list_devices()
+            .into_iter()
+            .filter(|device| device.kind == encore_common::ipc::AudioDeviceKind::Output)
+            .collect();
+        // The primary device defaults to the Windows default output;
+        // only an explicit "off" disables it.
+        let primary_off = cfg
+            .audio_device
+            .as_deref()
+            .is_some_and(|device| device.eq_ignore_ascii_case("off"));
+        if cfg.audio_device.as_deref() != Some("sonar") && !primary_off {
+            plan_inputs.resolved_primary_output =
+                resolve_output_name(&outputs, cfg.audio_device.as_deref());
+        }
+        if output_setting_enabled(&cfg.chat_device) {
+            plan_inputs.resolved_chat_output =
+                resolve_output_name(&outputs, cfg.chat_device.as_deref());
+        }
+    }
+    let mut routing = plan_audio_sources(&plan_inputs);
     routing.started_unix_ms = unix_ms_now();
     let gpu = Arc::new(MfGpu::new().map_err(|e| format!("GPU/MF initialization failed: {e}"))?);
     let item = match create_capture_item(target) {
@@ -863,13 +958,21 @@ fn run_session(
         "[audio-routing] {}",
         serde_json::to_string(&routing).unwrap_or_default()
     );
-    if routing.tracks[0].reason.as_deref() == Some("sonar_outputs_unavailable") {
-        let warning = Some("Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into());
-        let mut status = status.lock().unwrap();
-        if screen.is_some() {
-            status.screen_recording.audio_warnings[0] = warning;
-        } else {
-            status.audio_warnings[0] = warning;
+    {
+        let mut warnings: [Option<String>; 3] = Default::default();
+        if routing.tracks[0].reason.as_deref() == Some("sonar_outputs_unavailable") {
+            warnings[0] = Some("Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into());
+        }
+        if routing.tracks[1].reason.as_deref() == Some("chat_same_output_as_primary") {
+            warnings[1] = Some("Separate chat track is off: chat uses the same output as the first track, so it is already recorded there. Route chat to a different output to separate it.".into());
+        }
+        if warnings.iter().any(Option::is_some) {
+            let mut status = status.lock().unwrap();
+            if screen.is_some() {
+                status.screen_recording.audio_warnings = warnings;
+            } else {
+                status.audio_warnings = warnings;
+            }
         }
     }
     let labels = [routing.primary_role().title(), "Chat", "Microphone"];
@@ -1344,17 +1447,29 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    fn primary_source(cfg: &Config, target: CaptureTarget, owner_pid: Option<u32>) -> Option<audio::AudioSource> {
-        let routing = build_audio_routing(
+    fn planned_routing(
+        cfg: &Config,
+        target: CaptureTarget,
+        known_game: Option<KnownGameProcess>,
+    ) -> encore_common::diagnostics::AudioRoutingInfo {
+        let mut inputs = AudioPlanInputs::from_config(
             cfg,
             routing_target_kind(target),
             None,
-            owner_pid,
-            &[],
             SessionKind::Replay,
             false,
         );
-        routing.tracks[0].sources.first().map(spec_to_source)
+        inputs.known_game = known_game;
+        plan_audio_sources(&inputs)
+    }
+
+    fn primary_source(cfg: &Config, target: CaptureTarget, owner_pid: Option<u32>) -> Option<audio::AudioSource> {
+        let known_game = owner_pid.map(|pid| KnownGameProcess {
+            pid: Some(pid),
+            exe: None,
+            source: "window_owner".into(),
+        });
+        planned_routing(cfg, target, known_game).tracks[0].sources.first().map(spec_to_source)
     }
 
     #[test]
@@ -1387,6 +1502,38 @@ mod tests {
         cfg.game_audio_enabled = false;
         assert!(primary_source(&cfg, game, Some(42)).is_none());
         assert!(primary_source(&cfg, screen, None).is_none());
+    }
+
+    #[test]
+    fn monitor_applications_uses_a_known_game_process_and_keeps_chat() {
+        let mut cfg = Config::default();
+        cfg.audio_mode = AudioMode::Applications;
+        cfg.chat_application = Some("Discord.exe".into());
+        cfg.chat_off_fullscreen = true;
+        let routing = planned_routing(
+            &cfg,
+            CaptureTarget::Monitor(1),
+            Some(KnownGameProcess {
+                pid: Some(4242),
+                exe: Some("cs2.exe".into()),
+                source: "foreground".into(),
+            }),
+        );
+        assert!(matches!(
+            routing.tracks[0].sources.first().map(spec_to_source),
+            Some(audio::AudioSource::Process(4242))
+        ));
+        assert!(!routing.tracks[1].suppressed);
+        assert_eq!(routing.primary_role(), encore_common::diagnostics::TrackRole::Game);
+
+        // Without a known game process the same session falls back
+        // to System and the chat track stays off.
+        let routing = planned_routing(&cfg, CaptureTarget::Monitor(1), None);
+        assert!(matches!(
+            routing.tracks[0].sources.first().map(spec_to_source),
+            Some(audio::AudioSource::Device(audio::AudioSourceKind::Loopback, None))
+        ));
+        assert!(routing.tracks[1].suppressed);
     }
 
     #[test]
@@ -1903,15 +2050,13 @@ mod tests {
         assert!(staged.next().unwrap().unwrap().file_name().to_string_lossy().starts_with(".tmp_screen_recording_"));
         assert!(staged.next().is_none());
         drop(staged);
-        let routing = build_audio_routing(
+        let routing = plan_audio_sources(&AudioPlanInputs::from_config(
             &Config::default(),
             RoutingTargetKind::Monitor,
             Some("Primary display".into()),
-            None,
-            &[],
             SessionKind::ScreenRecording,
             false,
-        );
+        ));
         let out = recording.finalize(w, None, &routing).unwrap().path;
 
         let ff = clip::ffmpeg_path();

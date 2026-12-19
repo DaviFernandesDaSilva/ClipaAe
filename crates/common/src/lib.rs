@@ -253,8 +253,11 @@ pub struct Config {
     pub game_application: Option<String>,
     /// Executable filename, never a window title or persisted PID. None = chat off.
     pub chat_application: Option<String>,
-    /// Skip the Chat track while capturing the full screen: the
-    /// desktop mix already carries voice chat and would double up.
+    /// Avoid recording voice chat twice: on a full-screen capture
+    /// whose primary track already carries the chat (or cannot be
+    /// proven not to), the separate Chat track stays off. When the
+    /// game is captured from its own process, or chat uses another
+    /// output, the Chat track stays on.
     #[serde(default = "default_true")]
     pub chat_off_fullscreen: bool,
     /// Track 0 output device (`None` = default, `"off"` = silent, `"sonar"` = Sonar playback channels on Windows).

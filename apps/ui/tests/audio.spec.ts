@@ -145,6 +145,40 @@ test('track toggles switch game, chat and microphone off and back on', async ({ 
   await expect.poll(async () => (await savedConfig(page))?.mic_device).toBe('default');
 });
 
+test('devices mode shows the do-not-record-chat-twice toggle and saves it', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Devices' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  const toggle = clipPanel.getByRole('button', { name: 'Do not record chat twice', exact: true });
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect.poll(async () => (await savedConfig(page))?.chat_off_fullscreen).toBe(false);
+  await toggle.click();
+  await expect.poll(async () => (await savedConfig(page))?.chat_off_fullscreen).toBe(true);
+});
+
+test('devices mode with a single output shows the separate chat as off', async ({ page }) => {
+  // The fixture has one output (Headphones, default) and the saved
+  // config routes both the game and the chat to it, so the separate
+  // chat track cannot exist: the track state must say so plainly.
+  await mockDesktop(page, {
+    config: { audio_mode: 'Devices' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await expect(clipPanel.getByText('Separate chat off: same output as Game', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Chat already plays through that output, so it is recorded in the first track.', { exact: false })).toBeVisible();
+
+  // Turning the chat device off clears the same-output state.
+  await clipPanel.getByLabel('Chat audio', { exact: true }).selectOption('off');
+  await expect(clipPanel.getByText('Separate chat off: same output as Game', { exact: true })).toHaveCount(0);
+});
+
 test('device mode stays reachable through the advanced link', async ({ page }) => {
   await mockDesktop(page, {
     config: { audio_mode: 'Applications' },

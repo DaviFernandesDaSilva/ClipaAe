@@ -312,6 +312,17 @@ fn foreground_facts() -> Option<ForegroundFacts> {
     }
 }
 
+/// The listed game in the foreground, as `(pid, exe)`, when one is.
+/// Reuses the foreground facts above: a visible, non-minimized
+/// foreground window owned by a game on the configured list. Used
+/// by monitor captures to plan a game-process primary instead of
+/// falling back to System audio.
+pub(crate) fn foreground_game_process(cfg: &Config) -> Option<(u32, String)> {
+    let facts = foreground_facts()?;
+    let exe = facts.exe?;
+    is_game(&exe, &cfg.games).then_some((facts.pid, exe))
+}
+
 /// Decide what the foreground facts mean under the current config.
 fn foreground_decision(cfg: &Config, facts: &ForegroundFacts) -> NoSessionClipDecision {
     decide_no_session_clip(
