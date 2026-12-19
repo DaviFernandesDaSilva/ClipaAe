@@ -281,7 +281,7 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
             .map_err(|e| format!("Could not open the file manager: {e}"))?;
         return Ok(());
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(all(not(windows), target_os = "macos"))]
     let mut command = {
         let mut command = Command::new("open");
         if path.is_file() {
@@ -300,10 +300,15 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
         });
         command
     };
-    command
-        .background()
-        .spawn()
-        .map_err(|e| format!("Could not open the file manager: {e}"))?;
+    #[cfg(not(windows))]
+    {
+        command
+            .background()
+            .spawn()
+            .map_err(|e| format!("Could not open the file manager: {e}"))?;
+    }
+    #[cfg(windows)]
+    let _ = &command;
     Ok(())
 }
 
@@ -325,7 +330,7 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
         if pidl.is_null() {
             return Err("Shell could not resolve the path".into());
         }
-        let result = SHOpenFolderAndSelectItems(pidl, 0, None, 0);
+        let result = SHOpenFolderAndSelectItems(pidl, None, 0);
         ILFree(Some(pidl));
         result.map_err(|e| format!("Shell reveal failed: {e}"))
     }
