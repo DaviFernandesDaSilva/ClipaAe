@@ -266,7 +266,10 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
         if path.is_dir() {
             command.arg(path);
         } else {
-            command.arg(format!("/select,{}", path.display()));
+            // explorer.exe parses /select itself and chokes on an
+            // unquoted path containing spaces, falling back to the
+            // Documents folder. Quote the path inside the switch.
+            command.arg(format!("/select,\"{}\"", path.display()));
         }
         command
     };
