@@ -485,6 +485,12 @@ export function EditorView({
   // the isolated game. Clips saved before the routing metadata
   // existed keep the historical Game label.
   const primaryIsSystem = clip.audio_meta?.tracks.find((track) => track.i === 0)?.role === 'system';
+  // The "Discord is inside the System track" warning is only true
+  // when capture proved the primary carried the chat. With separate
+  // outputs (or no proof), zeroing Chat does remove the Discord, so
+  // the warning stays off. Clips without routing metadata never
+  // warn: nothing is inferred for them.
+  const primaryContainsChat = clip.audio_meta?.primary_contains_chat === true;
   const visibleTracks = useMemo(
     () => Array.from({ length: trackCount }, (_, idx) => idx),
     [trackCount],
@@ -1107,7 +1113,7 @@ export function EditorView({
             );
           })}
         </div>
-        {primaryIsSystem && trackCount >= 2 && (
+        {primaryIsSystem && primaryContainsChat && trackCount >= 2 && (
           <p className="system-track-warning">{t('editor.systemTrackWarning')}</p>
         )}
         <p className="timeline-help">{t('editor.timelineHelp')}</p>

@@ -636,6 +636,9 @@ function AudioRoutingSection({
             <div className="audio-track-body">
               {chatOffToggle}
             </div>
+            {systemAudio && chatExe !== null && values.chat_off_fullscreen && (
+              <p className="audio-routing-note audio-track-body" role="status">{t('audio.chatCautionUnknown')}</p>
+            )}
             {chatPickerOpen && <div id={`${idPrefix}-chat-picker`} className="audio-track-body">
               <ChatAppPicker
                 idPrefix={idPrefix}

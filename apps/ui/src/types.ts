@@ -108,6 +108,8 @@ export interface AudioRoutingInfo {
   known_game_exe?: string | null;
   tracks: TrackRouting[];
   started_unix_ms: number;
+  /** True when planned from config for the diagnostic (no session yet). */
+  planned?: boolean;
 }
 
 export interface ClipTrackMetadata {

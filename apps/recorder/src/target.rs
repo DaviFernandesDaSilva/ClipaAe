@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use encore_common::diagnostics::{
     best_discard_reason, detection_state, exe_in_games, first_unlisted_known, format_window_line,
-    recorder_decision, DetectionInputs, RecorderDecision, WindowFacts,
+    planned_audio_routing, recorder_decision, AudioRoutingInfo, DetectionInputs, RecorderDecision,
+    SessionKind, WindowFacts,
 };
 use encore_common::ipc::{AdminGameStatus, RecorderState, RecorderStatus};
 use encore_common::processes::{current_process_elevated, process_elevation, ProcessElevation};
@@ -1044,7 +1045,16 @@ pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Res
                 out.push('\n');
             }
         }
-        None => out.push_str("none recorded yet\n"),
+        // No session has run yet (the common "game not detected"
+        // case): show the routing a session would use now, marked
+        // planned, instead of an empty section.
+        None => {
+            let planned = planned_replay_routing(cfg, &facts, &decisions, generated_ms as u64);
+            for line in planned.summary_lines() {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
     }
     out.push_str("\n[audio routing: screen recording]\n");
     match &status.screen_recording.audio_routing {
@@ -1054,7 +1064,13 @@ pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Res
                 out.push('\n');
             }
         }
-        None => out.push_str("none recorded yet\n"),
+        None => {
+            let planned = planned_screen_routing(cfg, generated_ms as u64);
+            for line in planned.summary_lines() {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
     }
 
     out.push_str("\n[processes matching games]\n");
@@ -1168,6 +1184,74 @@ fn desired(cfg: &Config, preferred: Option<Target>) -> Option<CaptureSelection> 
             minimized: false,
         }),
     }
+}
+
+fn primary_monitor_handle() -> usize {
+    Monitor::primary()
+        .map(|monitor| monitor.as_raw_hmonitor() as usize)
+        .unwrap_or(0)
+}
+
+/// The routing a replay session would use right now, for the
+/// diagnostic before any session has run. Targets the first
+/// capturable/minimized game window the diagnostic itself found,
+/// mirroring what the supervisor would select.
+fn planned_replay_routing(
+    cfg: &Config,
+    facts: &[WindowFacts],
+    decisions: &[RecorderDecision],
+    generated_ms: u64,
+) -> AudioRoutingInfo {
+    let (target, name) = facts
+        .iter()
+        .zip(decisions)
+        .find(|(_, decision)| {
+            matches!(
+                decision,
+                RecorderDecision::Capturable | RecorderDecision::MinimizedWaiting
+            )
+        })
+        .map(|(fact, _)| {
+            (
+                CaptureTarget::Window(fact.hwnd),
+                fact.exe.as_deref().map(pretty_game_name),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                CaptureTarget::Monitor(primary_monitor_handle()),
+                Some("Primary display".to_string()),
+            )
+        });
+    let inputs =
+        recorder::plan_inputs_for_session(cfg, target, name, SessionKind::Replay, false);
+    let mut routing = planned_audio_routing(&inputs);
+    routing.started_unix_ms = generated_ms;
+    routing
+}
+
+/// The routing a long recording would use right now, with the
+/// recording-profile overrides applied exactly as
+/// `ScreenRecorder::start` applies them.
+fn planned_screen_routing(cfg: &Config, generated_ms: u64) -> AudioRoutingInfo {
+    let rec_cfg = cfg.for_recording();
+    let from_profile = cfg.recording.chat_off_fullscreen.is_some();
+    let (target, name) = recording_target(&rec_cfg).unwrap_or_else(|_| {
+        (
+            CaptureTarget::Monitor(primary_monitor_handle()),
+            "Primary display".to_string(),
+        )
+    });
+    let inputs = recorder::plan_inputs_for_session(
+        &rec_cfg,
+        target,
+        Some(name),
+        SessionKind::ScreenRecording,
+        from_profile,
+    );
+    let mut routing = planned_audio_routing(&inputs);
+    routing.started_unix_ms = generated_ms;
+    routing
 }
 
 pub(crate) fn recording_target(cfg: &Config) -> Result<(CaptureTarget, String), &'static str> {

@@ -145,6 +145,31 @@ test('track toggles switch game, chat and microphone off and back on', async ({ 
   await expect.poll(async () => (await savedConfig(page))?.mic_device).toBe('default');
 });
 
+test('screen capture names the caution state instead of dropping chat silently', async ({ page }) => {
+  // Monitor capture without a known game: containment is unknown
+  // and the separate chat track is off by caution. The settings
+  // must say so and name the way out, not just show the toggle.
+  await mockDesktop(page, {
+    config: { mode: 'ScreenCapture', audio_mode: 'Applications', chat_application: 'Discord.exe' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  await expect(
+    clipPanel.getByText('Separate chat off by caution: with no known game open', { exact: false }),
+  ).toBeVisible();
+  await expect(
+    clipPanel.getByText('To separate it, capture the game window or route chat to the default output.', { exact: false }),
+  ).toBeVisible();
+
+  // Turning the caution toggle off keeps the chat track and clears
+  // the caution state.
+  await clipPanel.getByRole('button', { name: 'Do not record chat twice', exact: true }).click();
+  await expect(
+    clipPanel.getByText('Separate chat off by caution', { exact: false }),
+  ).toHaveCount(0);
+});
+
 test('devices mode shows the do-not-record-chat-twice toggle and saves it', async ({ page }) => {
   await mockDesktop(page, {
     config: { audio_mode: 'Devices' },
@@ -154,6 +179,10 @@ test('devices mode shows the do-not-record-chat-twice toggle and saves it', asyn
   const clipPanel = await openAudioSettings(page);
   const toggle = clipPanel.getByRole('button', { name: 'Do not record chat twice', exact: true });
   await expect(toggle).toBeVisible();
+  // The help must admit the toggle is inert on the same output.
+  await expect(
+    clipPanel.getByText('On the same output, turning this off does not separate chat', { exact: false }),
+  ).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await toggle.click();
   await expect.poll(async () => (await savedConfig(page))?.chat_off_fullscreen).toBe(false);
@@ -189,7 +218,7 @@ test('microphone gain slider saves, resets on double click and disables with the
   const gain = clipPanel.getByRole('slider', { name: 'Microphone gain', exact: true });
   await expect(gain).toHaveValue('100');
   await expect(clipPanel.getByText('100%', { exact: true })).toBeVisible();
-  await expect(clipPanel.getByText('Applies to new clips. For clips already recorded, adjust the Microphone track in the editor.', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('The new gain applies to the next recording or clip. The meter shows the level during a long recording. For clips already recorded, adjust the Microphone track in the editor.', { exact: true })).toBeVisible();
 
   await gain.fill('150');
   await expect(clipPanel.getByText('150%', { exact: true })).toBeVisible();

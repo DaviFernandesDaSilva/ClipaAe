@@ -72,6 +72,8 @@ const systemAudioMeta: AudioClipMetadata = {
   audio_mode: 'Applications',
   chat_off_fullscreen: true,
   chat_off_source: 'base',
+  primary_contains_chat: true,
+  chat_containment: 'contained',
   tracks: [
     { i: 0, role: 'system', source_kind: 'loopback_device', source: 'default', suppressed: false, reason: null },
     { i: 1, role: 'chat', source_kind: 'none', source: '', suppressed: true, reason: 'chat_off_fullscreen_monitor' },
@@ -88,6 +90,29 @@ test('a monitor-capture clip labels track 0 System and warns about Discord', asy
   await expect(
     page.getByText('In this capture, Discord is inside the System track. Setting Chat to 0% does not remove Discord from System.'),
   ).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('a System clip with separate outputs does not claim Discord is inside System', async ({ page }) => {
+  // Devices monitor capture with chat on another output: track 0 is
+  // still System, but zeroing Chat does remove the Discord, so the
+  // warning would be false and must stay off.
+  const separateMeta: AudioClipMetadata = {
+    ...systemAudioMeta,
+    audio_mode: 'Devices',
+    primary_contains_chat: false,
+    chat_containment: 'separate',
+    tracks: [
+      { i: 0, role: 'system', source_kind: 'loopback_device', source: 'Headphones A', suppressed: false, reason: null },
+      { i: 1, role: 'chat', source_kind: 'loopback_device', source: 'Headphones B', suppressed: false, reason: null },
+      { i: 2, role: 'microphone', source_kind: 'capture_device', source: 'default', suppressed: false, reason: null },
+    ],
+  };
+  const monitorClip = { ...clips[0], audio_meta: separateMeta };
+  const errors = await mockDesktop(page, { clips: [monitorClip, ...clips.slice(1)] });
+  await page.getByRole('button', { name: 'Open Overtime winner', exact: true }).click();
+  await expect(page.getByText('System audio', { exact: true })).toBeVisible();
+  await expect(page.locator('.system-track-warning')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

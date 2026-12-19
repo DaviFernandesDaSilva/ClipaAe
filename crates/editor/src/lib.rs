@@ -417,9 +417,10 @@ fn probe_clip_audio(ffmpeg: &Path, src: &Path) -> encore_common::diagnostics::Pa
 
 /// Trim `src` to `[start_secs, end_secs]`. Uses instant stream copy when all audio tracks stay at 100%;
 /// otherwise stream-copies video and applies per-track volume/mute filters while preserving track layout.
-/// Both paths label the audio tracks (titles, track 0 as default) and
-/// carry the source's persisted audio routing metadata over, so a
-/// trimmed monitor clip still says its first track is System.
+/// Both paths label the audio tracks (titles, first audible track
+/// as default) and carry the source's persisted audio routing
+/// metadata over, so a trimmed monitor clip still says its first
+/// track is System.
 pub fn trim_clip(
     ffmpeg: &Path,
     src: &Path,
@@ -441,9 +442,11 @@ pub fn trim_clip(
     let needs_audio_filter = volumes.iter().any(|&v| (v - 1.0).abs() >= 0.005);
     let source_audio = probe_clip_audio(ffmpeg, src);
     let titles = source_audio.titles_for(opts.audio_tracks as usize);
-    let label_args = encore_common::diagnostics::audio_stream_ffmpeg_args(
+    let silenced: Vec<bool> = volumes.iter().map(|&v| v <= 0.001).collect();
+    let label_args = encore_common::diagnostics::audio_stream_ffmpeg_args_silenced(
         &titles,
         source_audio.metadata.as_ref(),
+        &silenced,
     );
 
     if !needs_audio_filter {
@@ -1037,6 +1040,27 @@ mod tests {
         assert!(track_peak(&ff, &filtered, 0) > 0.05, "System keeps its content");
         assert!(track_peak(&ff, &filtered, 1) < 0.005, "zeroed Chat is silent");
         assert!(track_peak(&ff, &filtered, 2) > 0.05);
+
+        // Primary muted in the editor: the default disposition moves
+        // to the first audible track. Chat is capture-suppressed in
+        // the metadata, so Microphone becomes the default an
+        // external player opens with instead of silence.
+        let primary_muted = dir.join("primary_muted.mp4");
+        trim_clip(&ff, &src, &primary_muted, &TrimOpts {
+            start_secs: 0.5, end_secs: 2.5, audio_tracks: 3,
+            muted_tracks: &[true, false, false], track_volumes: &[1.0, 1.0, 1.0], target_bytes: 0,
+        }, &|_| {}).unwrap();
+        assert_eq!(
+            audio_stream_labels(&ff, &primary_muted),
+            [
+                (Some("System".to_string()), false),
+                (Some("Chat".to_string()), false),
+                (Some("Microphone".to_string()), true),
+            ],
+            "muted primary must not stay the default track"
+        );
+        assert!(track_peak(&ff, &primary_muted, 0) < 0.005, "muted System is silent");
+        assert!(track_peak(&ff, &primary_muted, 2) > 0.05, "Microphone keeps its content");
 
         // A legacy clip without metadata gets the historical titles.
         let legacy = dir.join("legacy.mp4");

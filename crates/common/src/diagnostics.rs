@@ -170,6 +170,11 @@ pub struct AudioRoutingInfo {
     pub known_game_exe: Option<String>,
     pub tracks: Vec<TrackRouting>,
     pub started_unix_ms: u64,
+    /// True when this routing was planned from the current config
+    /// for the diagnostic because no capture session has run yet.
+    /// It describes what a session would do, not what one did.
+    #[serde(default)]
+    pub planned: bool,
 }
 
 impl AudioRoutingInfo {
@@ -240,7 +245,7 @@ impl AudioRoutingInfo {
     /// Compact lines for the copyable detection diagnostic.
     pub fn summary_lines(&self) -> Vec<String> {
         let mut lines = vec![format!(
-            "target={} name={} session={} audio_mode={:?} chat_off_fullscreen={} ({}) primary_contains_chat={} chat_containment={} known_game_source={} known_game_exe={}",
+            "target={} name={} session={} audio_mode={:?} chat_off_fullscreen={} ({}) primary_contains_chat={} chat_containment={} known_game_source={} known_game_exe={} started_unix_ms={} planned={}",
             match self.target {
                 RoutingTargetKind::Window => "window",
                 RoutingTargetKind::Monitor => "monitor",
@@ -257,6 +262,8 @@ impl AudioRoutingInfo {
             self.chat_containment,
             self.known_game_source,
             self.known_game_exe.as_deref().unwrap_or("-"),
+            self.started_unix_ms,
+            self.planned,
         )];
         for track in &self.tracks {
             let sources = if track.sources.is_empty() {
@@ -272,6 +279,28 @@ impl AudioRoutingInfo {
                 track.suppressed,
                 track.reason.as_deref().unwrap_or("-"),
             ));
+        }
+        if self.planned {
+            lines.push(
+                "planned_note=routing planejado a partir da configuração atual; nenhuma sessão gravou ainda"
+                    .to_string(),
+            );
+        }
+        // The caution case must never be silent: with unknown
+        // containment the separate chat track is off, and chat that
+        // does not use the Windows default output is missing from
+        // the clip entirely.
+        let chat_caution = self.chat_containment == "unknown"
+            && self.tracks.iter().any(|track| {
+                track.role == TrackRole::Chat
+                    && track.suppressed
+                    && track.reason.as_deref() == Some("chat_off_fullscreen_monitor")
+            });
+        if chat_caution {
+            lines.push(
+                "aviso_chat=chat separado desligado por cautela (contenção desconhecida): se o chat não usa a saída padrão do Windows, ele pode ficar fora do clip; para separar, capture a janela do jogo ou direcione o chat para a saída padrão"
+                    .to_string(),
+            );
         }
         lines
     }
@@ -611,7 +640,18 @@ pub fn plan_audio_sources(inputs: &AudioPlanInputs) -> AudioRoutingInfo {
         known_game_exe: inputs.known_game.as_ref().and_then(|game| game.exe.clone()),
         tracks: vec![primary, chat, mic],
         started_unix_ms: 0,
+        planned: false,
     }
+}
+
+/// Plan the routing a session would use right now, for the
+/// diagnostic when no session has run yet. Same planner as the live
+/// path; only the `planned` flag (and the caller's device
+/// resolution in `inputs`) distinguishes it from a recorded routing.
+pub fn planned_audio_routing(inputs: &AudioPlanInputs) -> AudioRoutingInfo {
+    let mut routing = plan_audio_sources(inputs);
+    routing.planned = true;
+    routing
 }
 
 /// The role a track index has when no metadata says otherwise: the
@@ -704,11 +744,37 @@ impl AudioClipMetadata {
 }
 
 /// FFmpeg output arguments that label audio streams: a title (and
-/// handler name, for players that show it) per track, track 0 as the
-/// default disposition and the rest explicitly not default, plus the
-/// global clip audio metadata when known. Pure stream-copy safe:
-/// metadata and disposition never re-encode.
+/// handler name, for players that show it) per track, the first
+/// non-suppressed track as the default disposition and the rest
+/// explicitly not default, plus the global clip audio metadata when
+/// known. A suppressed (silent) primary must not be the default:
+/// external players would play silence while Chat/Microphone carry
+/// the sound. Pure stream-copy safe: metadata and disposition
+/// never re-encode.
 pub fn audio_stream_ffmpeg_args(titles: &[String], metadata: Option<&AudioClipMetadata>) -> Vec<String> {
+    audio_stream_ffmpeg_args_silenced(titles, metadata, &[])
+}
+
+/// Same labelling, with `silenced` marking tracks the caller muted
+/// for this export (editor trim): a muted track is silent in the
+/// output file even when capture recorded it, so it must not become
+/// the default an external player opens with.
+pub fn audio_stream_ffmpeg_args_silenced(
+    titles: &[String],
+    metadata: Option<&AudioClipMetadata>,
+    silenced: &[bool],
+) -> Vec<String> {
+    let default_track = (0..titles.len())
+        .find(|i| {
+            let captured_silent = metadata.is_some_and(|meta| {
+                meta.tracks
+                    .iter()
+                    .find(|track| track.i == *i)
+                    .is_some_and(|track| track.suppressed)
+            });
+            !captured_silent && !silenced.get(*i).copied().unwrap_or(false)
+        })
+        .unwrap_or(0);
     let mut args = Vec::new();
     for (i, title) in titles.iter().enumerate() {
         args.push(format!("-metadata:s:a:{i}"));
@@ -716,7 +782,7 @@ pub fn audio_stream_ffmpeg_args(titles: &[String], metadata: Option<&AudioClipMe
         args.push(format!("-metadata:s:a:{i}"));
         args.push(format!("handler_name={title}"));
         args.push(format!("-disposition:a:{i}"));
-        args.push(if i == 0 { "default".into() } else { "0".into() });
+        args.push(if i == default_track { "default".into() } else { "0".into() });
     }
     if let Some(metadata) = metadata {
         args.push("-metadata".into());
@@ -1926,6 +1992,77 @@ mod tests {
         assert!(joined.contains("-disposition:a:1 0"), "{joined}");
         assert!(joined.contains("-disposition:a:2 0"), "{joined}");
         assert!(!joined.contains(CLIP_AUDIO_METADATA_KEY), "{joined}");
+    }
+
+    #[test]
+    fn ffmpeg_args_default_skips_a_suppressed_primary() {
+        // A silent primary must not be the track external players
+        // open with: the first audible track becomes the default.
+        let track = |i: usize, role: &str, suppressed: bool| ClipTrackMetadata {
+            i,
+            role: role.into(),
+            source_kind: "none".into(),
+            source: String::new(),
+            suppressed,
+            reason: suppressed.then(|| "primary_device_off".to_string()),
+        };
+        let metadata = AudioClipMetadata {
+            v: 1,
+            target: "monitor".into(),
+            audio_mode: "Devices".into(),
+            chat_off_fullscreen: Some(true),
+            chat_off_source: "base".into(),
+            primary_contains_chat: false,
+            chat_containment: "separate".into(),
+            known_game_source: "none".into(),
+            tracks: vec![
+                track(0, "system", true),
+                track(1, "chat", false),
+                track(2, "microphone", false),
+            ],
+        };
+        let titles: Vec<String> = vec!["System".into(), "Chat".into(), "Microphone".into()];
+        let joined = audio_stream_ffmpeg_args(&titles, Some(&metadata)).join(" ");
+        assert!(joined.contains("-disposition:a:0 0"), "{joined}");
+        assert!(joined.contains("-disposition:a:1 default"), "{joined}");
+        assert!(joined.contains("-disposition:a:2 0"), "{joined}");
+
+        // Editor-muted tracks are silent in the export too.
+        let joined = audio_stream_ffmpeg_args_silenced(&titles, None, &[true, true, false]).join(" ");
+        assert!(joined.contains("-disposition:a:0 0"), "{joined}");
+        assert!(joined.contains("-disposition:a:1 0"), "{joined}");
+        assert!(joined.contains("-disposition:a:2 default"), "{joined}");
+    }
+
+    #[test]
+    fn planned_routing_is_marked_and_names_the_chat_caution() {
+        // Monitor without a known game: containment is unknown and
+        // the separate chat track is off by caution. The planned
+        // routing (diagnostic before any session) must say both.
+        let mut cfg = Config::default();
+        cfg.audio_mode = AudioMode::Applications;
+        cfg.chat_application = Some("Discord.exe".into());
+        let inputs = AudioPlanInputs::from_config(
+            &cfg,
+            RoutingTargetKind::Monitor,
+            Some("Primary display".into()),
+            SessionKind::Replay,
+            false,
+        );
+        let routing = planned_audio_routing(&inputs);
+        assert!(routing.planned);
+        assert_eq!(routing.chat_containment, "unknown");
+        assert_eq!(routing.tracks[1].reason.as_deref(), Some("chat_off_fullscreen_monitor"));
+        let lines = routing.summary_lines();
+        assert!(lines[0].contains("planned=true"), "{lines:?}");
+        assert!(lines[0].contains("started_unix_ms="), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("planned_note=")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("aviso_chat=")), "{lines:?}");
+
+        // A recorded routing is not planned and carries no note.
+        let recorded = plan_audio_sources(&inputs);
+        assert!(!recorded.planned);
+        assert!(recorded.summary_lines()[0].contains("planned=false"));
     }
 
     #[test]

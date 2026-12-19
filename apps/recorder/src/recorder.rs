@@ -495,6 +495,52 @@ fn output_setting_enabled(device: &Option<String>) -> bool {
         .is_some_and(|d| !d.is_empty() && !d.eq_ignore_ascii_case("off"))
 }
 
+/// Build the planner inputs for a target exactly as a live session
+/// would: known-game resolution plus device-name resolution. Shared
+/// by `run_session` and by the diagnostic's planned-routing
+/// fallback, so the plan shown without a session is the plan a
+/// session would execute.
+pub(crate) fn plan_inputs_for_session(
+    cfg: &Config,
+    target: CaptureTarget,
+    target_name: Option<String>,
+    session_kind: SessionKind,
+    chat_off_from_profile: bool,
+) -> AudioPlanInputs {
+    let mut plan_inputs = AudioPlanInputs::from_config(
+        cfg,
+        routing_target_kind(target),
+        target_name,
+        session_kind,
+        chat_off_from_profile,
+    );
+    plan_inputs.known_game = known_game_process(cfg, target, target_process_id(target));
+    if cfg.audio_mode == AudioMode::Devices {
+        if cfg.audio_device.as_deref() == Some("sonar") {
+            plan_inputs.sonar_outputs = audio::sonar_system_outputs(cfg.chat_device.as_deref());
+        }
+        let outputs: Vec<_> = audio::list_devices()
+            .into_iter()
+            .filter(|device| device.kind == encore_common::ipc::AudioDeviceKind::Output)
+            .collect();
+        // The primary device defaults to the Windows default output;
+        // only an explicit "off" disables it.
+        let primary_off = cfg
+            .audio_device
+            .as_deref()
+            .is_some_and(|device| device.eq_ignore_ascii_case("off"));
+        if cfg.audio_device.as_deref() != Some("sonar") && !primary_off {
+            plan_inputs.resolved_primary_output =
+                resolve_output_name(&outputs, cfg.audio_device.as_deref());
+        }
+        if output_setting_enabled(&cfg.chat_device) {
+            plan_inputs.resolved_chat_output =
+                resolve_output_name(&outputs, cfg.chat_device.as_deref());
+        }
+    }
+    plan_inputs
+}
+
 fn unix_ms_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -862,37 +908,13 @@ fn run_session(
             status.lock().unwrap().screen_recording.target.clone(),
         ),
     };
-    let mut plan_inputs = AudioPlanInputs::from_config(
+    let plan_inputs = plan_inputs_for_session(
         &cfg,
-        routing_target_kind(target),
+        target,
         target_name,
         session_kind,
         chat_off_from_profile,
     );
-    plan_inputs.known_game = known_game_process(&cfg, target, owner_pid);
-    if cfg.audio_mode == AudioMode::Devices {
-        if cfg.audio_device.as_deref() == Some("sonar") {
-            plan_inputs.sonar_outputs = audio::sonar_system_outputs(cfg.chat_device.as_deref());
-        }
-        let outputs: Vec<_> = audio::list_devices()
-            .into_iter()
-            .filter(|device| device.kind == encore_common::ipc::AudioDeviceKind::Output)
-            .collect();
-        // The primary device defaults to the Windows default output;
-        // only an explicit "off" disables it.
-        let primary_off = cfg
-            .audio_device
-            .as_deref()
-            .is_some_and(|device| device.eq_ignore_ascii_case("off"));
-        if cfg.audio_device.as_deref() != Some("sonar") && !primary_off {
-            plan_inputs.resolved_primary_output =
-                resolve_output_name(&outputs, cfg.audio_device.as_deref());
-        }
-        if output_setting_enabled(&cfg.chat_device) {
-            plan_inputs.resolved_chat_output =
-                resolve_output_name(&outputs, cfg.chat_device.as_deref());
-        }
-    }
     let mut routing = plan_audio_sources(&plan_inputs);
     routing.started_unix_ms = unix_ms_now();
     let gpu = Arc::new(MfGpu::new().map_err(|e| format!("GPU/MF initialization failed: {e}"))?);
@@ -960,11 +982,32 @@ fn run_session(
     );
     {
         let mut warnings: [Option<String>; 3] = Default::default();
+        let pt = cfg.language == encore_common::Language::PtBr;
         if routing.tracks[0].reason.as_deref() == Some("sonar_outputs_unavailable") {
-            warnings[0] = Some("Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into());
+            warnings[0] = Some(if pt {
+                "Os canais de reprodução do Sonar estão indisponíveis. Verifique o Sonar ou escolha um dispositivo de reprodução nas Configurações.".into()
+            } else {
+                "Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into()
+            });
         }
         if routing.tracks[1].reason.as_deref() == Some("chat_same_output_as_primary") {
-            warnings[1] = Some("Separate chat track is off: chat uses the same output as the first track, so it is already recorded there. Route chat to a different output to separate it.".into());
+            warnings[1] = Some(if pt {
+                "Faixa separada de chat desligada: o chat usa a mesma saída da primeira faixa, então já é gravado nela. Direcione o chat para outra saída para separar.".into()
+            } else {
+                "Separate chat track is off: chat uses the same output as the first track, so it is already recorded there. Route chat to a different output to separate it.".into()
+            });
+        }
+        // Caution suppression (unknown containment) must not be
+        // silent: chat that does not use the Windows default output
+        // is missing from this clip entirely.
+        if routing.tracks[1].reason.as_deref() == Some("chat_off_fullscreen_monitor")
+            && routing.chat_containment == "unknown"
+        {
+            warnings[1] = Some(if pt {
+                "Chat separado desligado por cautela: sem um jogo conhecido, não dá pra saber se o chat já está na faixa Sistema. Se ele não sai pela saída padrão do Windows, pode ficar fora do clip. Para separar, capture a janela do jogo ou direcione o chat para a saída padrão.".into()
+            } else {
+                "Separate chat track is off by caution: without a known game, the app cannot tell whether chat is already in the System track. If chat does not use the Windows default output, it may be missing from the clip. To separate it, capture the game window or route chat to the default output.".into()
+            });
         }
         if warnings.iter().any(Option::is_some) {
             let mut status = status.lock().unwrap();
