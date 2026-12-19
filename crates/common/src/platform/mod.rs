@@ -307,8 +307,6 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
             .spawn()
             .map_err(|e| format!("Could not open the file manager: {e}"))?;
     }
-    #[cfg(windows)]
-    let _ = &command;
     Ok(())
 }
 
