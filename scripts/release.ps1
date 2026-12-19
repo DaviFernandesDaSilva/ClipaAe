@@ -34,8 +34,9 @@ $env:TAURI_SIGNING_PRIVATE_KEY = Get-Content $keyPath -Raw
 $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $plain
 Write-Host "Chave carregada ($($env:TAURI_SIGNING_PRIVATE_KEY.Length) chars), senha ok ($($plain.Length) chars)."
 
-# --- Preflight: sccache no PATH (ou desliga o wrapper sem quebrar) -----------
-if ($env:RUSTC_WRAPPER -eq 'sccache' -and -not (Get-Command sccache -ErrorAction SilentlyContinue)) {
+# --- Preflight: sccache acessivel (ou desliga o wrapper sem quebrar) ----------
+$wrapper = $env:RUSTC_WRAPPER
+if ($wrapper -and -not (Get-Command $wrapper -ErrorAction SilentlyContinue) -and -not (Test-Path $wrapper)) {
   $candidatos = @(
     "$env:USERPROFILE\.cargo\bin\sccache.exe",
     "$env:LOCALAPPDATA\Microsoft\WinGet\Links\sccache.exe"
