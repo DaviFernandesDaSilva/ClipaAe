@@ -314,7 +314,9 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
 fn reveal_with_shell(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    use windows::Win32::UI::Shell::{
+        ILClone, ILCreateFromPathW, ILFree, ILRemoveLastID, SHOpenFolderAndSelectItems,
+    };
 
     // Canonical form with backslashes: the shape the Shell expects.
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -328,7 +330,23 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
         if pidl.is_null() {
             return Err("Shell could not resolve the path".into());
         }
-        let result = SHOpenFolderAndSelectItems(pidl, None, 0);
+        // SHOpenFolderAndSelectItems wants the FOLDER pidl plus the child
+        // items to select. Passing a file pidl as the folder opens the
+        // Desktop instead of the file's folder.
+        let result = if path.is_dir() {
+            SHOpenFolderAndSelectItems(pidl, None, 0)
+        } else {
+            let folder = ILClone(pidl);
+            if folder.is_null() {
+                ILFree(Some(pidl));
+                return Err("Shell could not clone the path".into());
+            }
+            ILRemoveLastID(folder);
+            let child = [pidl as *const _];
+            let result = SHOpenFolderAndSelectItems(folder, Some(&child), 0);
+            ILFree(Some(folder));
+            result
+        };
         ILFree(Some(pidl));
         result.map_err(|e| format!("Shell reveal failed: {e}"))
     }
