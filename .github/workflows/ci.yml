@@ -32,6 +32,35 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: cargo test --locked -p encore-common -p encore-encode -p encore-clipstore -p encore-editor
 
+  windows:
+    name: Windows build (recorder + UI)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The recorder is Windows-only (Media Foundation, WASAPI, named
+      # pipes), so the Ubuntu job above can never compile it. This job
+      # exists so a Windows compile error shows up here instead of on
+      # the maintainer's PC during a release build.
+      - name: Build recorder (release)
+        run: cargo build --locked --release -p clipaae-recorder
+      - name: Clippy (recorder and libraries)
+        continue-on-error: true
+        run: cargo clippy --locked -p clipaae-recorder -p encore-common -p encore-encode -p encore-clipstore -p encore-editor
+      - name: Type-check UI
+        working-directory: apps/ui
+        run: |
+          npm ci
+          npx tsc --noEmit
+
   ui:
     name: UI tests
     runs-on: ubuntu-latest
