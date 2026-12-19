@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClipaAe - painel de números</title>
+  <link rel="canonical" href="https://clipaae.vercel.app/stats.html" />
+  <meta name="theme-color" content="#100709" />
+  <meta name="description" content="Painel público do ClipaAe: usuários online agora, clips salvos, versões em uso e retenção. Estatísticas anônimas, sem nenhum dado pessoal." />
+  <link rel="icon" type="image/png" href="assets/icon.png" />
+  <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
+  <link rel="stylesheet" href="styles.css?v=21" />
+  <style>
+    .panel-hero { text-align: center; padding-top: 64px; }
+    .panel-hero h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); margin-bottom: 6px; }
+    .panel-hero .hero-sub { margin-bottom: 26px; }
+    .online-box {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 30px 20px 22px;
+      margin-bottom: 16px;
+    }
+    .online-box strong {
+      display: block;
+      font-family: 'Barlow Condensed', sans-serif;
+      font-weight: 600;
+      font-size: clamp(4.2rem, 12vw, 6.5rem);
+      line-height: 0.95;
+      color: var(--accent-lit);
+    }
+    .online-label {
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: 1.35rem;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+    .online-dot {
+      display: inline-block;
+      width: 11px; height: 11px;
+      border-radius: 50%;
+      background: var(--accent-lit);
+      margin-right: 8px;
+      animation: live-pulse 1.6s ease-in-out infinite;
+    }
+    .updated-note { font-size: 0.9rem; color: var(--text-faint); margin: 10px 0 0; }
+    .error-note { font-size: 0.92rem; color: #ff8a5c; font-weight: 600; margin: 8px 0 0; }
+    .empty-banner {
+      border: 1px dashed var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 18px 20px;
+      text-align: center;
+      color: var(--text-dim);
+      margin-bottom: 16px;
+    }
+    .empty-banner strong { color: var(--text); }
+    .cards {
+      list-style: none;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+      padding: 0;
+      margin: 0;
+    }
+    .cards li {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 24px 16px 18px;
+      text-align: center;
+    }
+    .cards .card-label {
+      display: block;
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: 1.1rem;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text-dim);
+      margin-bottom: 6px;
+    }
+    .cards strong {
+      display: block;
+      font-family: 'Barlow Condensed', sans-serif;
+      font-weight: 600;
+      font-size: clamp(2.4rem, 5vw, 3.4rem);
+      line-height: 1;
+      color: var(--text);
+    }
+    .delta { display: block; margin-top: 8px; font-size: 0.9rem; font-weight: 700; }
+    .delta.up { color: #57d977; }
+    .delta.down { color: #ff8a5c; }
+    .delta.flat { color: var(--text-faint); }
+    .delta small { display: block; font-weight: 400; color: var(--text-faint); font-size: 0.82rem; }
+    .panel-section { padding-top: 40px; }
+    .panel-section h2 { text-align: center; font-size: clamp(1.8rem, 4vw, 2.4rem); }
+    .section-sub { text-align: center; margin-bottom: 20px; }
+    .chart-card, .info-card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 24px 22px 16px;
+      margin-top: 16px;
+    }
+    .chart-card h3, .info-card h3 { text-align: center; color: var(--accent-lit); }
+    .chart-max { text-align: right; font-size: 0.8rem; color: var(--text-faint); margin: 0 0 6px; }
+    .chart {
+      display: flex;
+      align-items: flex-end;
+      gap: 3px;
+      height: 170px;
+      border-bottom: 1px solid var(--line);
+      padding: 0 2px;
+    }
+    .chart-col { flex: 1 1 0; display: flex; align-items: flex-end; height: 100%; min-width: 0; }
+    .chart-bar { width: 100%; border-radius: 3px 3px 0 0; min-height: 2px; }
+    .chart-bar.users { background: linear-gradient(180deg, var(--text-dim), var(--text-faint)); }
+    .chart-bar.clips { background: linear-gradient(180deg, var(--accent-lit), var(--accent)); }
+    .chart-col:hover .chart-bar.users { background: var(--text); }
+    .chart-col:hover .chart-bar.clips { background: var(--accent-lit); }
+    .chart-labels { display: flex; gap: 3px; padding: 7px 2px 4px; }
+    .chart-labels span {
+      flex: 1 1 0; min-width: 0; text-align: center;
+      font-size: 0.7rem; color: var(--text-faint); white-space: nowrap;
+    }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+    .two-col .info-card { margin-top: 0; }
+    .version-row { display: grid; grid-template-columns: 86px 1fr 108px; gap: 12px; align-items: center; margin-bottom: 12px; }
+    .version-name { font-family: 'Barlow Condensed', sans-serif; font-size: 1.15rem; color: var(--text); overflow-wrap: anywhere; }
+    .version-track { background: var(--onyx-3); border: 1px solid var(--line); border-radius: 6px; height: 20px; overflow: hidden; }
+    .version-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-lit)); border-radius: 6px 0 0 6px; min-width: 2px; }
+    .version-value { font-size: 0.92rem; color: var(--text-dim); text-align: right; white-space: nowrap; }
+    .version-value strong { color: var(--text); }
+    .card-note { font-size: 0.85rem; color: var(--text-faint); text-align: center; margin: 10px 0 4px; }
+    .retention-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .retention-box {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--onyx-3);
+      padding: 18px 12px 12px;
+      text-align: center;
+    }
+    .retention-box .ret-label {
+      display: block;
+      font-family: 'Barlow Condensed', sans-serif;
+      font-size: 1.05rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-dim);
+    }
+    .retention-box strong {
+      display: block;
+      font-family: 'Barlow Condensed', sans-serif;
+      font-weight: 600;
+      font-size: 2.6rem; line-height: 1.05; color: var(--accent-lit);
+    }
+    .retention-box .ret-note { font-size: 0.82rem; color: var(--text-faint); }
+    .retention-empty { font-size: 1.05rem; color: var(--text-dim); padding: 14px 0 8px; }
+    .privacy-card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 30px 28px 22px;
+      margin-top: 16px;
+      text-align: left;
+    }
+    .privacy-card h2 { text-align: center; }
+    .privacy-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; margin-top: 18px; }
+    .privacy-grid h3 { color: var(--accent-lit); font-size: 1.3rem; }
+    .privacy-grid ul { margin: 0; padding-left: 18px; color: var(--text-dim); }
+    .privacy-grid li { margin-bottom: 6px; }
+    .privacy-en { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 20px; }
+    .privacy-en h3 { text-align: center; }
+    @media (max-width: 900px) {
+      .cards { grid-template-columns: repeat(2, 1fr); }
+      .two-col { grid-template-columns: 1fr; }
+      .privacy-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .chart { height: 130px; gap: 2px; }
+      .chart-labels span { font-size: 0.6rem; }
+      .version-row { grid-template-columns: 68px 1fr 92px; gap: 8px; }
+      .cards strong { font-size: 2.2rem; }
+      .retention-grid { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <a class="brand" href="index.html" aria-label="ClipaAe - início">
+      <img src="assets/icon.png" alt="" width="32" height="32" />
+      <span>ClipaAe<em>!</em></span>
+    </a>
+    <nav class="nav-links" aria-label="Seções">
+      <a href="index.html#recursos">Recursos</a>
+      <a href="index.html#como-funciona">Como funciona</a>
+      <a href="index.html#faq">FAQ</a>
+      <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <a class="btn btn-primary btn-nav" href="https://github.com/DaviFernandesDaSilva/ClipaAe/releases/latest">Baixar</a>
+  </header>
+
+  <main>
+    <section class="panel-hero">
+      <p class="eyebrow">Painel público</p>
+      <h1>ClipaAe em <span class="accent-grad">números</span></h1>
+      <p class="hero-sub">Uso do app em tempo real, com estatísticas anônimas: sem nome, sem conta, sem rastreio.</p>
+
+      <div class="online-box">
+        <strong id="stat-online">-</strong>
+        <span class="online-label"><span class="online-dot" aria-hidden="true"></span>online agora</span>
+        <p class="updated-note" id="updated-note">Carregando números...</p>
+        <p class="error-note" id="error-note" hidden></p>
+      </div>
+
+      <div class="empty-banner" id="empty-banner" hidden>
+        <strong>Ainda sem dados.</strong> Os números aparecem quando o app começar a enviar as estatísticas anônimas.
+      </div>
+
+      <ul class="cards">
+        <li>
+          <span class="card-label">Usuários hoje</span>
+          <strong id="stat-users-today">-</strong>
+          <span class="delta flat" id="delta-users">-</span>
+        </li>
+        <li>
+          <span class="card-label">Clips hoje</span>
+          <strong id="stat-clips-today">-</strong>
+          <span class="delta flat" id="delta-clips">-</span>
+        </li>
+        <li>
+          <span class="card-label">Clips no total</span>
+          <strong id="stat-clips-total">-</strong>
+          <span class="delta flat"><small>desde o lançamento</small></span>
+        </li>
+        <li>
+          <span class="card-label">Usuários no total</span>
+          <strong id="stat-users-total">-</strong>
+          <span class="delta flat"><small>instalações distintas</small></span>
+        </li>
+      </ul>
+    </section>
+
+    <section class="panel-section">
+      <h2>Últimos 30 dias</h2>
+      <p class="section-sub">Dias contados no fuso de Brasília (America/Sao_Paulo). Passe o mouse numa barra pra ver o valor do dia.</p>
+
+      <div class="chart-card">
+        <h3>Usuários por dia</h3>
+        <p class="chart-max" id="users-max"></p>
+        <div class="chart" id="chart-users" role="img" aria-label="Gráfico de barras de usuários ativos por dia nos últimos 30 dias"></div>
+        <div class="chart-labels" id="labels-users" aria-hidden="true"></div>
+      </div>
+
+      <div class="chart-card">
+        <h3>Clips por dia</h3>
+        <p class="chart-max" id="clips-max"></p>
+        <div class="chart" id="chart-clips" role="img" aria-label="Gráfico de barras de clips salvos por dia nos últimos 30 dias"></div>
+        <div class="chart-labels" id="labels-clips" aria-hidden="true"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="info-card">
+          <h3>Versões em uso</h3>
+          <div id="versions-list"></div>
+          <p class="card-note">Usuários distintos por versão nos últimos 30 dias. Quem atualizou conta em cada versão que usou.</p>
+        </div>
+
+        <div class="info-card">
+          <h3>Retenção</h3>
+          <div class="retention-grid">
+            <div class="retention-box">
+              <span class="ret-label">D1 - volta no dia seguinte</span>
+              <strong id="ret-d1">-</strong>
+              <span class="ret-note" id="ret-d1-note"></span>
+            </div>
+            <div class="retention-box">
+              <span class="ret-label">D7 - volta 7 dias depois</span>
+              <strong id="ret-d7">-</strong>
+              <span class="ret-note" id="ret-d7-note"></span>
+            </div>
+          </div>
+          <p class="card-note">De quem usou o app num dia, quantos voltaram depois. Média dos últimos dias com dados.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel-section">
+      <div class="privacy-card">
+        <h2>Privacidade</h2>
+        <p style="text-align:center; max-width: 680px; margin: 0 auto;">O ClipaAe pode enviar estatísticas anônimas pra ajudar a saber se o app tá sendo usado e onde melhorar. São só contagens: nada que identifique você ou o teu PC.</p>
+        <div class="privacy-grid">
+          <div>
+            <h3>O que é enviado</h3>
+            <ul>
+              <li>Um código aleatório da instalação (UUID gerado no teu PC, sem ligação com você).</li>
+              <li>O tipo do evento: app aberto, clip salvo ou sinal de vida enquanto o app roda.</li>
+              <li>Versão do ClipaAe e versão do Windows.</li>
+              <li>O horário do evento.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>O que nunca é enviado</h3>
+            <ul>
+              <li>Nome, e-mail, conta ou qualquer dado pessoal.</li>
+              <li>Endereço IP: o servidor não grava IP.</li>
+              <li>Teus clips, prints, áudio ou qualquer conteúdo da tela.</li>
+              <li>Nome dos jogos, dos arquivos ou das pastas.</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Como desligar</h3>
+            <ul>
+              <li>Abre as configurações do ClipaAe.</li>
+              <li>Na aba Suporte, desliga "Enviar estatísticas anônimas de uso".</li>
+              <li>Pronto: o app para de enviar na hora e continua funcionando igual, com todos os clips no teu PC.</li>
+            </ul>
+          </div>
+        </div>
+        <div class="privacy-en" lang="en">
+          <h3>Privacy (English)</h3>
+          <div class="privacy-grid">
+            <div>
+              <h3>What is sent</h3>
+              <ul>
+                <li>A random installation code (a UUID generated on your PC, not linked to you).</li>
+                <li>The event type: app opened, clip saved, or a heartbeat while the app runs.</li>
+                <li>ClipaAe version and Windows version.</li>
+                <li>The time of the event.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>What is never sent</h3>
+              <ul>
+                <li>Name, email, account or any personal data.</li>
+                <li>IP address: the server does not store IPs.</li>
+                <li>Your clips, screenshots, audio or any screen content.</li>
+                <li>Game names, file names or folder names.</li>
+              </ul>
+            </div>
+            <div>
+              <h3>How to turn it off</h3>
+              <ul>
+                <li>Open ClipaAe settings.</li>
+                <li>Under Support, turn off "Send anonymous usage statistics".</li>
+                <li>That is it: the app stops sending right away and keeps working the same, with every clip on your PC.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="footer-brand">
+      <img src="assets/icon.png" alt="" width="28" height="28" />
+      <span>ClipaAe<em>!</em></span>
+    </div>
+    <nav class="footer-links" aria-label="Rodapé">
+      <a href="index.html">Início</a>
+      <a href="https://github.com/DaviFernandesDaSilva/ClipaAe" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://wa.me/5588992597379" target="_blank" rel="noopener">Feedback no WhatsApp</a>
+    </nav>
+    <p class="footer-note">Feito por Davi Fernandes da Silva - 2026</p>
+  </footer>
+
+  <script>
+    (function () {
+      var fmt = new Intl.NumberFormat('pt-BR');
+      var fmtPct = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 1 });
+      var fmtDay = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+      var fmtClock = new Intl.DateTimeFormat('pt-BR', {
+        hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo'
+      });
+      var REFRESH_MS = 30000;
+
+      function el(id) { return document.getElementById(id); }
+      function setNum(id, value) { el(id).textContent = fmt.format(value || 0); }
+
+      function renderDelta(id, today, yesterday) {
+        var node = el(id);
+        today = today || 0;
+        yesterday = yesterday || 0;
+        var base = '<small>vs ontem (' + fmt.format(yesterday) + ')</small>';
+        if (yesterday === 0 && today === 0) {
+          node.className = 'delta flat';
+          node.innerHTML = 'sem mudança' + base;
+        } else if (yesterday === 0) {
+          node.className = 'delta up';
+          node.innerHTML = '▲ +' + fmt.format(today) + base;
+        } else {
+          var pct = Math.round(((today - yesterday) / yesterday) * 100);
+          if (pct > 0) {
+            node.className = 'delta up';
+            node.innerHTML = '▲ ' + fmt.format(pct) + '%' + base;
+          } else if (pct < 0) {
+            node.className = 'delta down';
+            node.innerHTML = '▼ ' + fmt.format(Math.abs(pct)) + '%' + base;
+          } else {
+            node.className = 'delta flat';
+            node.innerHTML = 'sem mudança' + base;
+          }
+        }
+      }
+
+      function renderChart(chartId, labelsId, maxId, series, key, kind, unit) {
+        var chart = el(chartId);
+        var labels = el(labelsId);
+        chart.innerHTML = '';
+        labels.innerHTML = '';
+        var max = 0;
+        series.forEach(function (d) { max = Math.max(max, d[key] || 0); });
+        el(maxId).textContent = max > 0 ? 'máximo: ' + fmt.format(max) + ' ' + unit + '/dia' : '';
+        series.forEach(function (d, i) {
+          var value = d[key] || 0;
+          var col = document.createElement('div');
+          col.className = 'chart-col';
+          var dayLabel = fmtDay.format(new Date(d.date + 'T12:00:00Z'));
+          col.title = dayLabel + ': ' + fmt.format(value) + ' ' + unit;
+          var bar = document.createElement('div');
+          bar.className = 'chart-bar ' + kind;
+          bar.style.height = (max > 0 ? Math.max(1, Math.round((value / max) * 100)) : 1) + '%';
+          col.appendChild(bar);
+          chart.appendChild(col);
+          var label = document.createElement('span');
+          label.textContent = (i % 5 === 0 || i === series.length - 1) ? dayLabel : '';
+          labels.appendChild(label);
+        });
+      }
+
+      function renderVersions(versions) {
+        var box = el('versions-list');
+        box.innerHTML = '';
+        if (!versions || !versions.length) {
+          box.innerHTML = '<p class="retention-empty">Ainda sem dados.</p>';
+          return;
+        }
+        var total = 0;
+        versions.forEach(function (v) { total += v.users || 0; });
+        versions.forEach(function (v) {
+          var pct = total > 0 ? ((v.users || 0) / total) * 100 : 0;
+          var row = document.createElement('div');
+          row.className = 'version-row';
+          var name = document.createElement('span');
+          name.className = 'version-name';
+          name.textContent = v.version;
+          var track = document.createElement('div');
+          track.className = 'version-track';
+          var fill = document.createElement('div');
+          fill.className = 'version-fill';
+          fill.style.width = Math.max(1, pct) + '%';
+          track.appendChild(fill);
+          var value = document.createElement('span');
+          value.className = 'version-value';
+          value.innerHTML = '<strong>' + fmtPct.format(pct) + '%</strong> (' + fmt.format(v.users || 0) + ')';
+          row.appendChild(name);
+          row.appendChild(track);
+          row.appendChild(value);
+          box.appendChild(row);
+        });
+      }
+
+      function renderRetention(ret) {
+        function fill(valueId, noteId, value, days) {
+          if (value === null || value === undefined) {
+            el(valueId).textContent = 'ainda sem dados';
+            el(valueId).style.fontSize = '1.5rem';
+            el(noteId).textContent = '';
+          } else {
+            el(valueId).textContent = fmtPct.format(value) + '%';
+            el(valueId).style.fontSize = '';
+            el(noteId).textContent = 'média de ' + fmt.format(days || 0) + (days === 1 ? ' dia' : ' dias') + ' de coorte';
+          }
+        }
+        ret = ret || {};
+        fill('ret-d1', 'ret-d1-note', ret.d1, ret.d1_cohort_days);
+        fill('ret-d7', 'ret-d7-note', ret.d7, ret.d7_cohort_days);
+      }
+
+      function render(data) {
+        setNum('stat-online', data.online_now);
+        setNum('stat-users-today', data.users_today);
+        setNum('stat-clips-today', data.clips_today);
+        setNum('stat-clips-total', data.clips_total);
+        setNum('stat-users-total', data.users_total);
+        renderDelta('delta-users', data.users_today, data.users_yesterday);
+        renderDelta('delta-clips', data.clips_today, data.clips_yesterday);
+        var series = data.series_30d || [];
+        renderChart('chart-users', 'labels-users', 'users-max', series, 'dau', 'users', 'usuários');
+        renderChart('chart-clips', 'labels-clips', 'clips-max', series, 'clips', 'clips', 'clips');
+        renderVersions(data.versions);
+        renderRetention(data.retention);
+        el('empty-banner').hidden = (data.users_total || 0) > 0;
+        el('error-note').hidden = true;
+        el('updated-note').textContent =
+          'Atualizado às ' + fmtClock.format(new Date()) + ' (Brasília) - atualiza sozinho a cada 30 segundos.';
+      }
+
+      function load() {
+        fetch('/api/stats')
+          .then(function (r) {
+            if (!r.ok) throw new Error('http ' + r.status);
+            return r.json();
+          })
+          .then(render)
+          .catch(function () {
+            var note = el('error-note');
+            note.textContent = 'Não deu pra atualizar agora. Tentando de novo em 30 segundos.';
+            note.hidden = false;
+            if (el('stat-online').textContent === '-') {
+              el('updated-note').textContent = 'Sem conexão com os números por enquanto.';
+            }
+          });
+      }
+
+      load();
+      setInterval(load, REFRESH_MS);
+    })();
+  </script>
+</body>
+</html>

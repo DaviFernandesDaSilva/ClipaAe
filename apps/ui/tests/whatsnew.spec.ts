@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './fixtures';
-import { whatsNewDecision, compareVersions, type ChangelogEntry } from '../src/changelogs';
+import { whatsNewDecision, compareVersions, CHANGELOGS, type ChangelogEntry } from '../src/changelogs';
 
 const calls = (page: Page, command: string) => page.evaluate(
   (name) => window.__uiCalls.filter((call) => call.command === name), command,
@@ -32,6 +32,21 @@ test.describe('whatsNewDecision', () => {
 
   test('downgrade shows nothing', () => {
     expect(whatsNewDecision('0.1.9', '0.2.0', true, LOGS)).toEqual({ show: false, markSeen: false });
+  });
+
+  test('0.1.7 announces the anonymous usage statistics in both languages', () => {
+    const entry = CHANGELOGS['0.1.7'];
+    expect(entry).toBeTruthy();
+    const item = entry.items.find((i) => i.icon === 'ChartColumn');
+    expect(item).toBeTruthy();
+    expect(item!.pt).toContain('estatísticas anônimas de uso');
+    expect(item!.pt).toContain('Nenhum dado pessoal');
+    expect(item!.pt).toContain('desligar nas Configurações');
+    expect(item!.en).toContain('anonymous usage statistics');
+    expect(item!.en).toContain('No personal data');
+    expect(item!.en).toContain('turn it off in Settings');
+    expect(item!.pt).not.toContain('—');
+    expect(item!.en).not.toContain('—');
   });
 
   test('version compare is numeric, not lexicographic', () => {

@@ -36,6 +36,8 @@ export const config: Config = {
   games: ['RocketLeague.exe', 'cs2.exe'],
   ignored_games: [],
   defaults_version: 1,
+  telemetry_enabled: true,
+  install_id: 'test-install-id',
   // Far-future version: the "What's new" modal never shows by default,
   // whatever the app version becomes. Specs override it when needed.
   last_seen_version: '999.0.0',

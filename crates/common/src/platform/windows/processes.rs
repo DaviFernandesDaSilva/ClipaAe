@@ -57,6 +57,27 @@ pub fn application_loopback_supported() -> bool {
     })
 }
 
+/// Versao do Windows como "major.minor.build" (ex.: "10.0.26100"),
+/// via RtlGetVersion - a mesma leitura real de build usada acima,
+/// sem o teto de compatibilidade do GetVersionEx. So numeros de
+/// versao: nenhum dado da maquina ou do usuario. Usada pela
+/// telemetria anonima do recorder.
+pub fn os_version_string() -> String {
+    use windows::Wdk::System::SystemServices::RtlGetVersion;
+    use windows::Win32::System::SystemInformation::OSVERSIONINFOW;
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION
+        .get_or_init(|| {
+            let mut version = OSVERSIONINFOW { dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+            if unsafe { RtlGetVersion(&mut version).is_ok() } {
+                format!("{}.{}.{}", version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber)
+            } else {
+                "unknown".into()
+            }
+        })
+        .clone()
+}
+
 #[derive(serde::Serialize)]
 pub struct ApplicationAudioOptions {
     pub supported: bool,

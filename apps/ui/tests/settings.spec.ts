@@ -281,6 +281,50 @@ test('clip file name pattern previews and saves', async ({ page }) => {
   expect(saves[saves.length - 1].args.cfg.clip_filename_pattern).toBe('MeuClip_{jogo}_{dia}-{mes}{segundo}');
 });
 
+test('anonymous usage statistics toggle saves telemetry_enabled and survives reopening settings', async ({ page }) => {
+  const errors = await mockDesktop(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Usage statistics', exact: true })).toBeVisible();
+  await expect(page.getByText(/Never sent: name, email, games, files, clip content or IP\./)).toBeVisible();
+  const toggle = page.getByRole('button', { name: 'Send anonymous usage statistics', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(async () => (await calls(page, 'save_config')).at(-1)?.args.cfg.telemetry_enabled).toBe(false);
+  // The install code round-trips untouched through the save.
+  expect((await calls(page, 'save_config')).at(-1)?.args.cfg.install_id).toBe('test-install-id');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Send anonymous usage statistics', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  expect(errors).toEqual([]);
+});
+
+test('usage statistics toggle starts off when the config says so and the public stats link opens externally', async ({ page }) => {
+  await mockDesktop(page, { config: { telemetry_enabled: false } });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Support', exact: true }).click();
+  const toggle = page.getByRole('button', { name: 'Send anonymous usage statistics', exact: true });
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false');
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(async () => (await calls(page, 'save_config')).at(-1)?.args.cfg.telemetry_enabled).toBe(true);
+  await page.getByRole('button', { name: 'View public statistics' }).click();
+  await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(1);
+  expect((await calls(page, 'plugin:opener|open_url'))[0].args.url).toBe('https://clipaae.vercel.app/stats.html');
+});
+
+test('usage statistics texts are in pt-BR', async ({ page }) => {
+  await mockDesktop(page, { config: { language: 'pt-BR' } });
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+  await page.getByRole('tab', { name: 'Suporte', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Enviar estatísticas anônimas de uso', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/Nunca enviado: nome, email, jogos, arquivos, conteúdo dos clips ou IP\./)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver estatísticas públicas' })).toBeVisible();
+});
+
 test('open as administrator toggle saves open_as_administrator', async ({ page }) => {
   const errors = await mockDesktop(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

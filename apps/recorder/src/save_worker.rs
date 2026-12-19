@@ -91,6 +91,13 @@ impl SaveWorker {
                     }
                     outcome
                 };
+                // Publicacao concluida com sucesso: conta o clip na
+                // telemetria anonima (so o numero, nada do clip).
+                // Fora do lock de status e sem tocar no fluxo de
+                // salvamento.
+                if matches!(outcome, SaveOutcome::ClipSaved { .. } | SaveOutcome::RecordingSaved(..)) {
+                    crate::telemetry::record_clip_saved();
+                }
                 // Announce only after the status is consistent for readers.
                 notifier(outcome);
             }

@@ -16,6 +16,15 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.1.7': {
+    items: [
+      {
+        icon: 'ChartColumn',
+        pt: 'Novo: estatísticas anônimas de uso. Só contagem de aberturas e de clips salvos, um sinal de que o app está aberto, a versão do app e um código aleatório da instalação. Nenhum dado pessoal, e dá pra desligar nas Configurações, na aba Suporte',
+        en: 'New: anonymous usage statistics. Just app-open and saved-clip counts, a signal that the app is open, the app version and a random install code. No personal data, and you can turn it off in Settings, under Support',
+      },
+    ],
+  },
   '0.1.6': {
     items: [
       {

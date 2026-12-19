@@ -13,6 +13,12 @@ pub fn application_loopback_supported() -> bool {
     crate::platform::native_runtime().is_some()
 }
 
+/// Equivalente portavel de `os_version_string` do Windows: so o nome
+/// do sistema, sem dado da maquina ou do usuario.
+pub fn os_version_string() -> String {
+    std::env::consts::OS.into()
+}
+
 pub fn valid_executable(exe: &str) -> bool {
     !exe.trim().is_empty()
         && exe.trim() == exe

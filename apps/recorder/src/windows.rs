@@ -31,6 +31,8 @@ pub(crate) mod save_worker;
 pub(crate) mod screen_recording;
 #[path = "target.rs"]
 pub(crate) mod target;
+#[path = "telemetry.rs"]
+pub(crate) mod telemetry;
 #[cfg(test)]
 #[path = "test_window.rs"]
 pub(crate) mod test_window;
@@ -341,6 +343,11 @@ fn replay_config_changed(old: &Config, new: &Config) -> bool {
     // Elevation preferences never restart capture by themselves.
     normalized.open_as_administrator = old.open_as_administrator;
     normalized.ignored_admin_games = old.ignored_admin_games.clone();
+    // Telemetria idem: ligar/desligar o toggle (ou o install_id da
+    // migracao) nunca reinicia a captura; a thread da telemetria
+    // rele a config compartilhada sozinha.
+    normalized.install_id = old.install_id.clone();
+    normalized.telemetry_enabled = old.telemetry_enabled;
     *old != normalized
 }
 
@@ -562,6 +569,11 @@ pub fn main() {
         admin_notice_gate.clone(),
     );
     eprintln!("ClipaAe boot: supervisor started");
+    // Telemetria anonima: thread propria, depois do singleton pra
+    // instancia duplicada nao contar duas vezes. O encerramento
+    // (finish) fica pro fim do main, depois que o supervisor drena
+    // os saves pendentes.
+    let telemetry = telemetry::Telemetry::start(cfg_shared.clone());
 
     let screen = screen_recording::ScreenSession::new(
         status.clone(),
@@ -905,6 +917,9 @@ pub fn main() {
     if supervisor.join().is_err() {
         eprintln!("Capture supervisor stopped unexpectedly during shutdown");
     }
+    // Saves drenados: a telemetria faz a tentativa final de envio
+    // com a contagem fechada e encerra a thread.
+    telemetry.finish();
 }
 
 #[cfg(test)]
@@ -930,6 +945,13 @@ mod reload_tests {
         admin_changed.open_as_administrator = true;
         admin_changed.ignored_admin_games.push("fortniteclient-win64-shipping.exe".into());
         assert!(!replay_config_changed(&old, &admin_changed));
+
+        // O toggle da telemetria (e o install_id da migracao) tambem
+        // nunca reinicia a captura.
+        let mut telemetry_changed = old.clone();
+        telemetry_changed.telemetry_enabled = false;
+        telemetry_changed.install_id = "123e4567-e89b-42d3-a456-426614174000".into();
+        assert!(!replay_config_changed(&old, &telemetry_changed));
     }
 
     #[test]

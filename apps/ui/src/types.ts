@@ -56,6 +56,10 @@ export interface Config {
   defaults_version?: number;
   /** Last app version whose "What's new" notes were seen ('' = never). */
   last_seen_version?: string;
+  /** Anonymous usage statistics opt-in; absent in older configs means on. */
+  telemetry_enabled?: boolean;
+  /** Random per-install code sent with the usage statistics. */
+  install_id?: string;
   recording?: RecordingProfile;
 }
 

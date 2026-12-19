@@ -326,6 +326,22 @@ pub struct Config {
     /// Empty means never recorded (fresh install or pre-0.1.5 config).
     #[serde(default)]
     pub last_seen_version: String,
+    /// Identificador anonimo da instalacao (UUID v4), usado so pela
+    /// telemetria. Gerado uma unica vez quando ausente e persistido;
+    /// vazio so em configs anteriores a telemetria (o primeiro load
+    /// gera e grava - ver `apply_telemetry_seed`).
+    #[serde(default)]
+    pub install_id: String,
+    /// Telemetria anonima ligada (app_open, heartbeat, contagem de
+    /// clips salvos). O instalador grava a escolha inicial da
+    /// caixinha; quem atualiza pelo auto-update nunca ve a caixinha,
+    /// entao o campo ausente nasce ligado (a mesma escolha padrao da
+    /// caixinha marcada) e e gravado uma unica vez no primeiro load.
+    /// Campo presente, true ou false, nunca e sobrescrito - nem por
+    /// update, nem por instalacao manual por cima. O toggle nas
+    /// Configuracoes e o mesmo pros dois publicos.
+    #[serde(default = "default_true")]
+    pub telemetry_enabled: bool,
     /// Per-recording overrides for full screen/game recordings.
     pub recording: RecordingProfile,
 }
@@ -370,6 +386,10 @@ impl Default for Config {
             game_icons: std::collections::HashMap::new(),
             defaults_version: CURRENT_DEFAULTS_VERSION,
             last_seen_version: String::new(),
+            // Vazio de proposito: quem gera e persiste e o load (uma
+            // unica vez), para o id ficar estavel entre aberturas.
+            install_id: String::new(),
+            telemetry_enabled: true,
             recording: RecordingProfile::default(),
         }
     }
@@ -492,6 +512,34 @@ fn apply_defaults_migration(cfg: &mut Config) {
     cfg.defaults_version = CURRENT_DEFAULTS_VERSION;
 }
 
+/// Novo identificador anonimo de instalacao (UUID v4).
+pub fn generate_install_id() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// Migracao unica dos campos de telemetria. Semantica:
+/// - `telemetry_enabled` ausente no JSON gravado: nasce ligado (a
+///   mesma escolha padrao da caixinha marcada do instalador, que
+///   quem atualiza pelo auto-update nunca ve) e o chamador persiste.
+/// - `telemetry_enabled` presente, true ou false: intocado, sempre.
+/// - `install_id` ausente ou vazio: gera um UUID novo uma unica vez.
+///
+/// Retorna `true` quando algo mudou e a config precisa ser gravada.
+/// Depois da primeira gravacao os campos existem no JSON, entao a
+/// migracao nao roda de novo e nenhuma escolha e sobrescrita.
+fn apply_telemetry_seed(cfg: &mut Config, telemetry_present: bool) -> bool {
+    let mut dirty = false;
+    if !telemetry_present {
+        cfg.telemetry_enabled = true;
+        dirty = true;
+    }
+    if cfg.install_id.trim().is_empty() {
+        cfg.install_id = generate_install_id();
+        dirty = true;
+    }
+    dirty
+}
+
 /// The pre-0.1.0 default list. Configs still carrying exactly this set
 /// never customized their games, so they move to the current defaults.
 const LEGACY_DEFAULT_GAMES: [&str; 8] = [
@@ -591,20 +639,28 @@ impl Config {
     /// warn instead of failing silently.
     pub fn load() -> Self {
         set_config_load_problem(None);
-        let (mut cfg, writable) = match std::fs::read_to_string(Self::path()) {
+        // `telemetry_present` diz se o JSON gravado ja tinha o campo
+        // telemetry_enabled. Sem isso nao da pra distinguir "campo
+        // ausente" (cria ligado uma vez) de "campo presente" (intocado).
+        let (mut cfg, writable, telemetry_present) = match std::fs::read_to_string(Self::path()) {
             Ok(s) => match serde_json::from_str(&s) {
-                Ok(cfg) => (cfg, true),
+                Ok(cfg) => {
+                    let present = serde_json::from_str::<serde_json::Value>(&s)
+                        .map(|v| v.get("telemetry_enabled").is_some())
+                        .unwrap_or(true);
+                    (cfg, true, present)
+                }
                 Err(_) => {
                     set_config_load_problem(Some(
                         "Teu arquivo de configurações está ilegível e foi mantido como está. O ClipaAe está usando os padrões por enquanto.".into(),
                     ));
-                    (Self::default(), false)
+                    (Self::default(), false, true)
                 }
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 let c = Self::default();
                 note_config_save_result(c.save());
-                (c, true)
+                (c, true, true)
             }
             Err(e) => {
                 set_config_load_problem(Some(if e.kind() == std::io::ErrorKind::PermissionDenied {
@@ -612,10 +668,15 @@ impl Config {
                 } else {
                     format!("Não consegui ler tuas configurações ({e}). O arquivo foi mantido e o ClipaAe está usando os padrões por enquanto.")
                 }));
-                (Self::default(), false)
+                (Self::default(), false, true)
             }
         };
         if !writable {
+            // Config ilegivel: os padroes valem em memoria, mas a
+            // telemetria fica desligada - nao da pra saber se a
+            // escolha gravada (que nao conseguimos ler) era desligar,
+            // e privacidade nao se presume ligada.
+            cfg.telemetry_enabled = false;
             return cfg;
         }
         if is_legacy_default_games(&cfg.games) {
@@ -626,6 +687,14 @@ impl Config {
         // once. Not saved here: the merge is idempotent and the bumped
         // version persists on the next config save.
         apply_defaults_migration(&mut cfg);
+        // Telemetria, migracao unica: campo ausente cria ligado (a
+        // mesma escolha padrao da caixinha marcada do instalador) e
+        // persiste; campo presente, true ou false, nunca e mexido.
+        // Vale pro auto-update silencioso e pra instalacao manual por
+        // cima: a escolha ja gravada sempre vence.
+        if apply_telemetry_seed(&mut cfg, telemetry_present) {
+            note_config_save_result(cfg.save());
+        }
         // The WhatsApp share preset grew from 15 MB to 49 MB; move anyone
         // who had picked the old preset to the new one.
         if cfg.share_target_mb == 15 {
@@ -1106,6 +1175,54 @@ mod tests {
         apply_defaults_migration(&mut cfg);
         assert_eq!(cfg.games.len(), count - 1);
         assert!(!cfg.games.iter().any(|g| g == "Hollow Knight Silksong.exe"));
+    }
+
+    #[test]
+    fn telemetry_seed_creates_enabled_once_and_never_overwrites() {
+        // Campo ausente (auto-update silencioso, config antiga):
+        // nasce ligado e gera install_id, pedindo a gravacao unica.
+        let mut cfg: Config = serde_json::from_str(r#"{"fps":60}"#).unwrap();
+        assert!(cfg.telemetry_enabled, "serde default ja entra ligado");
+        assert!(cfg.install_id.is_empty());
+        assert!(apply_telemetry_seed(&mut cfg, false));
+        assert!(cfg.telemetry_enabled);
+        let parsed = uuid::Uuid::parse_str(&cfg.install_id).unwrap();
+        assert_eq!(parsed.get_version_num(), 4);
+        // Segunda vez (campos ja gravados): nada muda.
+        let id = cfg.install_id.clone();
+        assert!(!apply_telemetry_seed(&mut cfg, true));
+        assert_eq!(cfg.install_id, id);
+
+        // Campo presente desligado (escolha do instalador ou do
+        // toggle): intocado, mesmo com a migracao rodando.
+        let mut off: Config =
+            serde_json::from_str(r#"{"telemetry_enabled":false,"install_id":"abc"}"#).unwrap();
+        assert!(!apply_telemetry_seed(&mut off, true));
+        assert!(!off.telemetry_enabled);
+        assert_eq!(off.install_id, "abc");
+
+        // Campo presente ligado: idem, intocado.
+        let mut on: Config =
+            serde_json::from_str(r#"{"telemetry_enabled":true,"install_id":"abc"}"#).unwrap();
+        assert!(!apply_telemetry_seed(&mut on, true));
+        assert!(on.telemetry_enabled);
+
+        // install_id vazio com telemetria ja escolhida: gera o id
+        // sem mexer na escolha.
+        let mut no_id: Config = serde_json::from_str(r#"{"telemetry_enabled":false}"#).unwrap();
+        assert!(apply_telemetry_seed(&mut no_id, true));
+        assert!(!no_id.telemetry_enabled);
+        assert!(uuid::Uuid::parse_str(&no_id.install_id).is_ok());
+    }
+
+    #[test]
+    fn telemetry_fields_roundtrip_through_json() {
+        let mut cfg = Config::default();
+        cfg.install_id = "123e4567-e89b-42d3-a456-426614174000".into();
+        cfg.telemetry_enabled = false;
+        let back: Config = serde_json::from_str(&serde_json::to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(back.install_id, cfg.install_id);
+        assert!(!back.telemetry_enabled);
     }
 
     #[test]

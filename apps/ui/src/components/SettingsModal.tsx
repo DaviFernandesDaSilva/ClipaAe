@@ -4,6 +4,7 @@ import {
   Bell,
   ChevronDown,
   ChevronRight,
+  ExternalLink,
   FolderOpen,
   Gamepad2,
   Gauge,
@@ -247,6 +248,9 @@ function normalizeInitialDraft(config: Config): Config {
     game_audio_enabled: config.game_audio_enabled ?? true,
     chat_application: config.chat_application ?? null,
     open_as_administrator: config.open_as_administrator ?? false,
+    // Older configs predate the field; statistics default to on and the
+    // first save writes the explicit value.
+    telemetry_enabled: config.telemetry_enabled ?? true,
     games: [...config.games],
     recording: config.recording ? { ...config.recording } : undefined,
   };
@@ -677,6 +681,15 @@ export function SettingsModal({
   const [diagnosticsPath, setDiagnosticsPath] = useState<string | null>(null);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [statsLinkError, setStatsLinkError] = useState<string | null>(null);
+  const openPublicStats = async () => {
+    setStatsLinkError(null);
+    try {
+      await openExternalUrl('https://clipaae.vercel.app/stats.html');
+    } catch {
+      setStatsLinkError(t('settings.stats.linkError'));
+    }
+  };
   const openWhatsAppFeedback = async (kind: 'suggestion' | 'bug') => {
     setFeedbackError(null);
     const text = t(kind === 'suggestion' ? 'settings.feedback.suggestionText' : 'settings.feedback.bugText', { version: APP_VERSION });
@@ -2129,6 +2142,49 @@ export function SettingsModal({
               )}
               {diagnosticsError && (
                 <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{diagnosticsError}</div>
+              )}
+            </section>
+
+            <section className="settings-section">
+              <h3>{t('settings.stats.title')}</h3>
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600 }}>{t('settings.stats.toggle')}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>
+                    {t('settings.stats.help')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className={`switch-btn ${draft.telemetry_enabled ? 'on' : ''}`}
+                  onClick={() =>
+                    // Saves through the normal config flow: save_config
+                    // persists the file and sends ReloadConfig to the
+                    // recorder, so turning this off stops the sending
+                    // right away, with no restart and no new IPC.
+                    updateDraft((d) => ({
+                      ...d,
+                      telemetry_enabled: !(d.telemetry_enabled ?? true),
+                    }))
+                  }
+                  aria-pressed={draft.telemetry_enabled ?? true}
+                  aria-label={t('settings.stats.toggle')}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => void openPublicStats()}
+                >
+                  <ExternalLink size={14} />
+                  {t('settings.stats.public')}
+                </button>
+              </div>
+              {statsLinkError && (
+                <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{statsLinkError}</div>
               )}
             </section>
 
