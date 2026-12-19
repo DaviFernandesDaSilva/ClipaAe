@@ -256,6 +256,7 @@ impl CommandExt for Command {
     }
 }
 
+#[allow(unreachable_code)] // windows returns early above
 pub fn reveal_path(path: &Path) -> Result<(), String> {
     if !path.exists() {
         return Err(format!("Path does not exist: {}", path.display()));
@@ -341,7 +342,7 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
                 ILFree(Some(pidl));
                 return Err("Shell could not clone the path".into());
             }
-            ILRemoveLastID(folder);
+            ILRemoveLastID(Some(folder));
             let child = [pidl as *const _];
             let result = SHOpenFolderAndSelectItems(folder, Some(&child), 0);
             ILFree(Some(folder));
