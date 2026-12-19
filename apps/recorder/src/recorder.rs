@@ -789,12 +789,16 @@ fn run_session(
     } else {
         primary_audio_source(target, owner_pid, &cfg).into_iter().collect::<Vec<_>>()
     };
-    let chat = match cfg.audio_mode {
+    // Game-window capture already carries voice chat in the game mix;
+    // a separate Chat track would record it twice.
+    let chat = if cfg.chat_off_in_game && matches!(target, CaptureTarget::Window(_)) {
+        None
+    } else { match cfg.audio_mode {
         AudioMode::Devices => enabled(&cfg.chat_device)
             .then(|| audio::AudioSource::Device(audio::AudioSourceKind::Loopback, cfg.chat_device.clone())),
         AudioMode::Applications => cfg.chat_application.as_deref().filter(|exe| encore_common::processes::valid_executable(exe))
             .map(|exe| audio::AudioSource::Application(exe.to_string())),
-    };
+    } };
     let mic = enabled(&cfg.mic_device).then(|| audio::AudioSource::Device(audio::AudioSourceKind::Capture, cfg.mic_device.clone()));
     let primary_label = if matches!(target, CaptureTarget::Monitor(_)) { "System" } else { "Game" };
     for (track, (sources, label)) in [primary, chat.into_iter().collect(), mic.into_iter().collect()].into_iter().zip([primary_label, "Chat", "Microphone"]).enumerate() {

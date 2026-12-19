@@ -9,6 +9,7 @@ export interface RecordingProfile {
   game_audio_enabled?: boolean | null;
   game_application?: string | null;
   chat_application?: string | null;
+  chat_off_in_game?: boolean | null;
   audio_device?: string | null;
   chat_device?: string | null;
   mic_device?: string | null;
@@ -26,6 +27,7 @@ export interface Config {
   game_audio_enabled: boolean;
   game_application?: string | null;
   chat_application: string | null;
+  chat_off_in_game?: boolean;
   audio_device: string | null;
   chat_device: string | null;
   mic_device: string | null;

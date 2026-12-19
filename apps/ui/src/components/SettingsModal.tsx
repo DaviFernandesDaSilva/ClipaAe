@@ -71,6 +71,7 @@ interface AudioProfileValues {
   game_audio_enabled: boolean;
   game_application: string | null;
   chat_application: string | null;
+  chat_off_in_game: boolean;
   audio_device: string | null;
   chat_device: string | null;
   mic_device: string | null;
@@ -247,6 +248,7 @@ function normalizeInitialDraft(config: Config): Config {
     audio_mode: config.audio_mode ?? 'Devices',
     game_audio_enabled: config.game_audio_enabled ?? true,
     chat_application: config.chat_application ?? null,
+    chat_off_in_game: config.chat_off_in_game ?? true,
     open_as_administrator: config.open_as_administrator ?? false,
     // Older configs predate the field; statistics default to on and the
     // first save writes the explicit value.
@@ -262,6 +264,7 @@ function extractClipAudio(cfg: Config): AudioProfileValues {
     game_audio_enabled: cfg.game_audio_enabled,
     game_application: cfg.game_application ?? null,
     chat_application: cfg.chat_application ?? null,
+    chat_off_in_game: cfg.chat_off_in_game ?? true,
     audio_device: cfg.audio_device ?? null,
     chat_device: cfg.chat_device ?? null,
     mic_device: cfg.mic_device ?? null,
@@ -279,6 +282,7 @@ function extractRecordingAudio(cfg: Config): AudioProfileValues {
     chat_application: r?.chat_application !== undefined && r.chat_application !== null
       ? r.chat_application
       : (cfg.chat_application ?? null),
+    chat_off_in_game: r?.chat_off_in_game ?? cfg.chat_off_in_game ?? true,
     audio_device: r?.audio_device !== undefined && r.audio_device !== null
       ? r.audio_device
       : (cfg.audio_device ?? null),
@@ -549,6 +553,23 @@ function AudioRoutingSection({
               {chatExe === null ? t('audio.chatChoose') : t('audio.chatChange')}
             </button>}
           >
+            <div className="audio-track-body">
+              <div className="toggle-row">
+                <div>
+                  <div style={{ fontWeight: 600 }}>{t('audio.chatOffInGame')}</div>
+                  <div style={{ fontSize: 11, color: 'var(--ink-engraved)' }}>{t('audio.chatOffInGameHelp')}</div>
+                </div>
+                <button
+                  type="button"
+                  className={`switch-btn ${values.chat_off_in_game ? 'on' : ''}`}
+                  onClick={() => onChange({ chat_off_in_game: !values.chat_off_in_game })}
+                  aria-pressed={values.chat_off_in_game}
+                  aria-label={t('audio.chatOffInGame')}
+                >
+                  <span className="switch-thumb" />
+                </button>
+              </div>
+            </div>
             {chatPickerOpen && <div id={`${idPrefix}-chat-picker`} className="audio-track-body">
               <ChatAppPicker
                 idPrefix={idPrefix}
@@ -993,6 +1014,7 @@ export function SettingsModal({
       draft.recording.game_audio_enabled != null ||
       draft.recording.game_application !== undefined ||
       draft.recording.chat_application !== undefined ||
+      draft.recording.chat_off_in_game != null ||
       draft.recording.audio_device !== undefined ||
       draft.recording.chat_device !== undefined ||
       draft.recording.mic_device !== undefined),
@@ -1003,6 +1025,7 @@ export function SettingsModal({
       const nextRec: RecordingProfile = { ...(d.recording ?? {}) };
       if ('audio_mode' in patch) nextRec.audio_mode = patch.audio_mode;
       if ('game_audio_enabled' in patch) nextRec.game_audio_enabled = patch.game_audio_enabled;
+      if ('chat_off_in_game' in patch) nextRec.chat_off_in_game = patch.chat_off_in_game;
       if ('audio_device' in patch) {
         if (patch.audio_device === null) {
           if (d.audio_device && d.audio_device.toLowerCase() !== 'default') {
@@ -1448,6 +1471,7 @@ export function SettingsModal({
                           'game_audio_enabled',
                           'game_application',
                           'chat_application',
+                          'chat_off_in_game',
                           'audio_device',
                           'chat_device',
                           'mic_device',
