@@ -1,0 +1,17 @@
+# Dependabot: abre PR sozinho quando sai versao nova das actions
+# usadas nos workflows, pra deprecacao (tipo a do Node 20) nunca
+# mais virar aviso surpresa no CI.
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    # Agrupa todas as actions num PR so, em vez de um PR por action.
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
