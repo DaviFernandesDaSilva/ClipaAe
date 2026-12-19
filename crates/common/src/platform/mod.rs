@@ -261,18 +261,26 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
         return Err(format!("Path does not exist: {}", path.display()));
     }
     #[cfg(windows)]
-    let mut command = {
+    {
+        // explorer.exe's /select switch is parsed by Explorer itself and
+        // silently opens an unrelated folder when the path shape is not
+        // exactly what it expects (forward slashes, verbatim prefixes,
+        // odd spacing). The Shell API takes the path as-is.
+        if reveal_with_shell(path).is_ok() {
+            return Ok(());
+        }
         let mut command = Command::new("explorer.exe");
         if path.is_dir() {
             command.arg(path);
         } else {
-            // explorer.exe parses /select itself and chokes on an
-            // unquoted path containing spaces, falling back to the
-            // Documents folder. Quote the path inside the switch.
             command.arg(format!("/select,\"{}\"", path.display()));
         }
         command
-    };
+            .background()
+            .spawn()
+            .map_err(|e| format!("Could not open the file manager: {e}"))?;
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     let mut command = {
         let mut command = Command::new("open");
@@ -297,6 +305,30 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
         .spawn()
         .map_err(|e| format!("Could not open the file manager: {e}"))?;
     Ok(())
+}
+
+#[cfg(windows)]
+fn reveal_with_shell(path: &Path) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+
+    // Canonical form with backslashes: the shape the Shell expects.
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let wide: Vec<u16> = canonical
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let pidl = ILCreateFromPathW(PCWSTR(wide.as_ptr()));
+        if pidl.is_null() {
+            return Err("Shell could not resolve the path".into());
+        }
+        let result = SHOpenFolderAndSelectItems(pidl, 0, None, 0);
+        ILFree(Some(pidl));
+        result.map_err(|e| format!("Shell reveal failed: {e}"))
+    }
 }
 
 #[cfg(test)]
