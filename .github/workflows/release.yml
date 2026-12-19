@@ -1,0 +1,105 @@
+name: Release
+
+# CD: pushing a tag vX.Y.Z builds the signed installer and publishes
+# the GitHub release. The bump and the release notes stay local
+# (scripts/release.ps1 -Bump, docs/releases/vX.Y.Z.md); this workflow
+# only builds, signs and publishes, mirroring release.ps1.
+#
+# Required repository secrets (Settings > Secrets and variables >
+# Actions):
+#   TAURI_SIGNING_PRIVATE_KEY           contents of ~/.tauri/clipaae.key
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  password of that key
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/ui/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Fails if the tag disagrees with package.json / Cargo.toml /
+      # tauri.conf.json, so a mistyped tag never ships a wrong version.
+      - name: Check version consistency (tag included)
+        run: node scripts/check-version.mjs
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          $ver = (Get-Content apps/ui/package.json -Raw | ConvertFrom-Json).version
+          "version=$ver" >> $env:GITHUB_OUTPUT
+          Write-Host "Version: $ver"
+
+      # ffmpeg.exe is not in git (over the 100 MB limit); fetch the
+      # BtbN Windows build and place it where build-installer.mjs
+      # expects it.
+      - name: Fetch ffmpeg
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract
+          New-Item -ItemType Directory -Force tools | Out-Null
+          Copy-Item (Get-ChildItem -Recurse ffmpeg-extract -Filter ffmpeg.exe | Select-Object -First 1).FullName tools/ffmpeg.exe
+          .\tools\ffmpeg.exe -version | Select-Object -First 1
+
+      - name: Install UI dependencies
+        working-directory: apps/ui
+        run: npm ci
+
+      - name: Build signed installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          node apps/ui/scripts/build-installer.mjs
+          $exe = "target\release\bundle\nsis\ClipaAe_${{ steps.version.outputs.version }}_x64-setup.exe"
+          if (-not (Test-Path $exe)) { throw "Installer $exe was not generated" }
+          # Same fallback as release.ps1: if the build did not sign the
+          # updater artifact, sign it by hand.
+          if (-not (Test-Path "$exe.sig")) {
+            Push-Location apps\ui
+            npx tauri signer sign --app-version ${{ steps.version.outputs.version }} "..\..\$exe"
+            Pop-Location
+          }
+          if (-not (Test-Path "$exe.sig")) { throw "Signature $exe.sig was not generated" }
+
+      - name: Generate and verify latest.json
+        shell: pwsh
+        run: |
+          node apps/ui/scripts/make-latest-json.mjs
+          $sigLen = (Get-Content target\release\bundle\nsis\latest.json -Raw | ConvertFrom-Json).platforms.'windows-x86_64'.signature.Length
+          if ($sigLen -lt 100) { throw "latest.json without a valid signature (len=$sigLen)" }
+          Write-Host "latest.json OK (signature $sigLen chars)"
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = "${{ steps.version.outputs.version }}"
+          $notes = "docs/releases/v$ver.md"
+          if (-not (Test-Path $notes)) { throw "Release notes $notes do not exist" }
+          $exe = "target\release\bundle\nsis\ClipaAe_${ver}_x64-setup.exe"
+          gh release create "v$ver" $exe target\release\bundle\nsis\latest.json --title "ClipaAe v$ver" --notes-file $notes
