@@ -87,7 +87,8 @@ test('Windows screen mode persists and explains full display and audio capture',
   await expect(clipPanel.getByLabel('System audio', { exact: true })).toBeVisible();
   await expect(clipPanel.getByLabel('Recording playback device', { exact: true })).toHaveCount(0);
   await clipPanel.getByRole('button', { name: 'Use applications', exact: true }).click();
-  await expect(clipPanel.getByText('The Game track records all audio', { exact: false })).toBeVisible();
+  await expect(clipPanel.getByText('In screen capture, a known game in front is recorded from the game itself', { exact: false })).toBeVisible();
+  await expect(clipPanel.getByText('the separate chat track turns off so chat is not recorded twice', { exact: false })).toBeVisible();
   await expect(clipPanel.getByRole('button', { name: 'System sound', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await page.getByRole('tab', { name: 'Capture & games', exact: true }).click();
   await expect(page.getByRole('radiogroup', { name: 'Capture mode', exact: true }).getByRole('radio', { name: 'Screen', exact: true })).toBeChecked();

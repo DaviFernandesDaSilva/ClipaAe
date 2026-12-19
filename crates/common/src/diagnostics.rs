@@ -870,8 +870,13 @@ impl ParsedClipAudio {
 
 /// Parse the audio parts of `ffmpeg -hide_banner -i` stderr output:
 /// the global `clipaae_audio` metadata and each audio stream's title.
+/// Older FFmpeg builds do not expose an MP4 track's `name` atom in
+/// this output, but they do expose the `handler_name` the writer
+/// sets to the same label, so a non-generic handler name is the
+/// fallback when no title/name is present.
 pub fn parse_ffmpeg_clip_audio(text: &str) -> ParsedClipAudio {
     let mut parsed = ParsedClipAudio::default();
+    let mut handler_titles: Vec<Option<String>> = Vec::new();
     let mut current_audio: Option<usize> = None;
     for line in text.lines() {
         let trimmed = line.trim();
@@ -888,6 +893,7 @@ pub fn parse_ffmpeg_clip_audio(text: &str) -> ParsedClipAudio {
             if trimmed.contains("Audio:") {
                 let index = parsed.stream_titles.len();
                 parsed.stream_titles.push(None);
+                handler_titles.push(None);
                 current_audio = Some(index);
             } else {
                 current_audio = None;
@@ -895,6 +901,18 @@ pub fn parse_ffmpeg_clip_audio(text: &str) -> ParsedClipAudio {
             continue;
         }
         if let Some(index) = current_audio {
+            if let Some(rest) = trimmed.strip_prefix("handler_name") {
+                if let Some(colon) = rest.find(':') {
+                    let handler = rest[colon + 1..].trim();
+                    if !handler.is_empty()
+                        && !is_generic_handler_name(handler)
+                        && handler_titles[index].is_none()
+                    {
+                        handler_titles[index] = Some(handler.to_string());
+                    }
+                }
+                continue;
+            }
             // The MP4 muxer stores a stream title as the track
             // `name`; ffmpeg shows it under that key, not `title`.
             let rest = trimmed
@@ -910,7 +928,24 @@ pub fn parse_ffmpeg_clip_audio(text: &str) -> ParsedClipAudio {
             }
         }
     }
+    for (title, handler) in parsed.stream_titles.iter_mut().zip(handler_titles) {
+        if title.is_none() {
+            *title = handler;
+        }
+    }
     parsed
+}
+
+fn is_generic_handler_name(value: &str) -> bool {
+    matches!(
+        value,
+        "SoundHandler"
+            | "VideoHandler"
+            | "SubtitleHandler"
+            | "TextHandler"
+            | "DataHandler"
+            | "HintHandler"
+    )
 }
 
 /// Parse `ffmpeg -i <clip> -f ffmetadata -` output for the global
@@ -2113,6 +2148,22 @@ mod tests {
         let effective = parsed.effective_metadata().expect("synthesized from titles");
         assert_eq!(effective.target, "monitor");
         assert_eq!(effective.track_role(0), Some(TrackRole::System));
+    }
+
+    #[test]
+    fn handler_name_is_the_title_fallback_for_older_ffmpeg() {
+        // FFmpeg 6.1 writes the MP4 track name but does not expose
+        // it in `ffmpeg -i` output; the handler name it does expose
+        // carries the same label. A real title/name still wins, and
+        // the generic SoundHandler is not a label.
+        let parsed = parse_ffmpeg_clip_audio(
+            "    Stream #0:1: Audio: aac (default)\n      Metadata:\n        handler_name    : System\n    Stream #0:2: Audio: aac\n      Metadata:\n        handler_name    : Chat\n        name            : Voice\n    Stream #0:3: Audio: aac\n      Metadata:\n        handler_name    : SoundHandler\n",
+        );
+        assert_eq!(
+            parsed.stream_titles,
+            [Some("System".into()), Some("Voice".into()), None]
+        );
+        assert_eq!(parsed.titles_for(3), ["System", "Voice", "Microphone"]);
     }
 
     #[test]

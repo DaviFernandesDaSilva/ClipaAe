@@ -83,7 +83,7 @@ test('game picker shows only big applications until asked for all', async ({ pag
   await expect(page.getByText('1400 MB')).toHaveCount(0);
   await expect(page.getByText('fullscreen', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add Untitled - Notepad', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Show all applications', exact: true }).click();
+  await page.getByRole('button', { name: 'Show all applications (1 hidden)', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Add Untitled - Notepad', exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Show main applications only', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Add Untitled - Notepad', exact: true })).toHaveCount(0);
