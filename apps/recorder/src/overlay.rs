@@ -383,8 +383,7 @@ unsafe fn tick(hwnd: HWND, state: &mut OverlayState) {
             Phase::FadeIn => {
                 // +17 per 16 ms tick: full fade-in in ~240 ms.
                 state.alpha = state.alpha.saturating_add(17);
-                if state.alpha >= 255 {
-                    state.alpha = 255;
+                if state.alpha == 255 {
                     state.phase = Phase::Hold;
                     state.hold_until_ms = now_ms() + state.duration_ms;
                 }

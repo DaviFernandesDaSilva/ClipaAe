@@ -490,8 +490,7 @@ unsafe fn tick(hwnd: HWND, state: &mut PromptState) {
         match state.phase {
             Phase::FadeIn => {
                 state.alpha = state.alpha.saturating_add(34);
-                if state.alpha >= 255 {
-                    state.alpha = 255;
+                if state.alpha == 255 {
                     state.phase = Phase::Hold;
                 }
                 push_frame(hwnd, state);
