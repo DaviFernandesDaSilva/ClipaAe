@@ -343,7 +343,7 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
                 ILFree(Some(pidl));
                 return Err("Shell could not clone the path".into());
             }
-            ILRemoveLastID(Some(folder));
+            let _ = ILRemoveLastID(Some(folder));
             // The child items must be relative to the folder pidl;
             // an absolute file pidl here makes Explorer open Desktop.
             let child = [ILFindLastID(pidl) as *const _];
