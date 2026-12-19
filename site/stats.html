@@ -433,7 +433,7 @@
       var fmtClock = new Intl.DateTimeFormat('pt-BR', {
         hour: '2-digit', minute: '2-digit', second: '2-digit', timeZone: 'America/Sao_Paulo'
       });
-      var REFRESH_MS = 30000;
+      var REFRESH_MS = 10000;
 
       function el(id) { return document.getElementById(id); }
       function setNum(id, value) { el(id).textContent = fmt.format(value || 0); }

@@ -36,6 +36,9 @@ const APP_KEY: &str = "clipaae-app-v1";
 const QUEUE_CAP: usize = 200;
 /// Intervalo entre lotes (o heartbeat vai junto de cada lote).
 const FLUSH_INTERVAL: Duration = Duration::from_secs(300);
+/// Atraso do primeiro lote apos abrir o app (presenca aparece rapido
+/// no painel sem virar martelada de rede).
+const FIRST_FLUSH_DELAY: Duration = Duration::from_secs(10);
 /// De quanto em quanto tempo a thread acorda pra reler o toggle e
 /// checar o encerramento.
 const TICK: Duration = Duration::from_secs(5);
@@ -259,7 +262,8 @@ fn run(config: Arc<Mutex<Config>>, queue: Arc<Mutex<Queue>>, enabled: Arc<Atomic
                 // a presenca desta sessao.
                 queue.lock().unwrap().push(Event::AppOpen);
                 was_enabled = true;
-                last_flush = Instant::now();
+                // Primeiro lote sai em FIRST_FLUSH_DELAY, nao em 5 min.
+                last_flush = Instant::now() - (FLUSH_INTERVAL - FIRST_FLUSH_DELAY);
             }
             let install_id = if install_id.trim().is_empty() {
                 ephemeral_id.get_or_insert_with(encore_common::generate_install_id).clone()
