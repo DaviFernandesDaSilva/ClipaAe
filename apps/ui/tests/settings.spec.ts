@@ -302,7 +302,7 @@ test('anonymous usage statistics toggle saves telemetry_enabled and survives reo
   expect(errors).toEqual([]);
 });
 
-test('usage statistics toggle starts off when the config says so and the public stats link opens externally', async ({ page }) => {
+test('usage statistics toggle starts off when the config says so and the privacy link opens externally', async ({ page }) => {
   await mockDesktop(page, { config: { telemetry_enabled: false } });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await page.getByRole('tab', { name: 'Support', exact: true }).click();
@@ -311,9 +311,10 @@ test('usage statistics toggle starts off when the config says so and the public 
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-pressed', 'true');
   await expect.poll(async () => (await calls(page, 'save_config')).at(-1)?.args.cfg.telemetry_enabled).toBe(true);
-  await page.getByRole('button', { name: 'View public statistics' }).click();
+  await expect(page.getByText(/The numbers stay in a private developer dashboard\./)).toBeVisible();
+  await page.getByRole('button', { name: 'See how privacy works' }).click();
   await expect.poll(() => calls(page, 'plugin:opener|open_url')).toHaveLength(1);
-  expect((await calls(page, 'plugin:opener|open_url'))[0].args.url).toBe('https://clipaae.vercel.app/stats.html');
+  expect((await calls(page, 'plugin:opener|open_url'))[0].args.url).toBe('https://clipaae.vercel.app/stats.html#privacidade');
 });
 
 test('usage statistics texts are in pt-BR', async ({ page }) => {
@@ -322,7 +323,8 @@ test('usage statistics texts are in pt-BR', async ({ page }) => {
   await page.getByRole('tab', { name: 'Suporte', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Enviar estatísticas anônimas de uso', exact: true })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/Nunca enviado: nome, email, jogos, arquivos, conteúdo dos clips ou IP\./)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Ver estatísticas públicas' })).toBeVisible();
+  await expect(page.getByText(/Os números ficam num painel privado do desenvolvedor\./)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ver como funciona a privacidade' })).toBeVisible();
 });
 
 test('open as administrator toggle saves open_as_administrator', async ({ page }) => {

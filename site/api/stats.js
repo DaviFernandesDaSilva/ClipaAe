@@ -1,4 +1,4 @@
-// GET /api/stats - numeros publicos e agregados do ClipaAe.
+// GET /api/stats - numeros agregados do painel privado do ClipaAe.
 //
 // Resposta:
 // {
@@ -37,6 +37,7 @@ import {
   ensureSchema,
   getClient,
   nowSec,
+  requireStatsAuth,
   sendJson,
   spDateString,
   startOfTodaySp,
@@ -80,6 +81,8 @@ export default async function handler(req, res) {
     sendJson(res, 405, { ok: false, error: 'method_not_allowed' });
     return;
   }
+
+  if (!requireStatsAuth(req, res)) return;
 
   const db = getClient();
   if (!db) {
@@ -207,7 +210,7 @@ export default async function handler(req, res) {
     const d1 = retentionRate(activeByDay, todayIdx, 1);
     const d7 = retentionRate(activeByDay, todayIdx, 7);
 
-    res.setHeader('Cache-Control', 'public, max-age=30');
+    res.setHeader('Cache-Control', 'private, no-store');
     sendJson(res, 200, {
       online_now: onlineNow,
       users_today: usersToday,

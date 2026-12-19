@@ -6,13 +6,15 @@
   <title>ClipaAe - painel de números</title>
   <link rel="canonical" href="https://clipaae.vercel.app/stats.html" />
   <meta name="theme-color" content="#100709" />
-  <meta name="description" content="Painel público do ClipaAe: usuários online agora, clips salvos, versões em uso e retenção. Estatísticas anônimas, sem nenhum dado pessoal." />
+  <meta name="robots" content="noindex, nofollow" />
+  <meta name="description" content="Painel privado do ClipaAe: usuários online agora, clips salvos, versões em uso e retenção. Estatísticas anônimas, sem nenhum dado pessoal." />
   <link rel="icon" type="image/png" href="assets/icon.png" />
   <link rel="preload" href="assets/fonts/BarlowCondensed-SemiBold.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="preload" href="assets/fonts/Manrope-Regular.ttf" as="font" type="font/ttf" crossorigin />
   <link rel="stylesheet" href="styles.css?v=21" />
   <style>
     .panel-hero { text-align: center; padding-top: 64px; }
+    .dashboard-top { padding-top: 0; }
     .panel-hero h1 { font-size: clamp(2.4rem, 6vw, 3.8rem); margin-bottom: 6px; }
     .panel-hero .hero-sub { margin-bottom: 26px; }
     .online-box {
@@ -47,6 +49,44 @@
     }
     .updated-note { font-size: 0.9rem; color: var(--text-faint); margin: 10px 0 0; }
     .error-note { font-size: 0.92rem; color: #ff8a5c; font-weight: 600; margin: 8px 0 0; }
+    .login-card {
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background: var(--onyx-2);
+      padding: 28px 24px 24px;
+      margin: 0 auto 16px;
+      max-width: 460px;
+      text-align: left;
+    }
+    .login-card h2 { text-align: center; font-size: 1.8rem; margin-bottom: 8px; }
+    .login-card p { color: var(--text-dim); text-align: center; margin: 0 0 18px; }
+    .login-card label { display: block; font-weight: 700; color: var(--text); margin-bottom: 8px; }
+    .login-row { display: flex; gap: 10px; }
+    .login-row input {
+      flex: 1 1 auto;
+      min-width: 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--onyx-3);
+      color: var(--text);
+      font: inherit;
+      padding: 12px 14px;
+    }
+    .login-row input:focus { outline: 2px solid var(--accent-lit); outline-offset: 2px; }
+    .login-row button, .logout-row button {
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 800;
+      padding: 12px 18px;
+      cursor: pointer;
+    }
+    .login-row button:disabled { opacity: 0.65; cursor: wait; }
+    .login-error { color: #ff8a5c; font-weight: 700; text-align: center; margin: 14px 0 0; }
+    .logout-row { display: flex; justify-content: flex-end; margin-bottom: 12px; }
+    .logout-row button { background: transparent; color: var(--text); border-color: var(--line); padding: 9px 14px; }
     .empty-banner {
       border: 1px dashed var(--line);
       border-radius: var(--radius);
@@ -176,6 +216,7 @@
       .privacy-grid { grid-template-columns: 1fr; }
     }
     @media (max-width: 640px) {
+      .login-row { flex-direction: column; }
       .chart { height: 130px; gap: 2px; }
       .chart-labels span { font-size: 0.6rem; }
       .version-row { grid-template-columns: 68px 1fr 92px; gap: 8px; }
@@ -201,9 +242,27 @@
 
   <main>
     <section class="panel-hero">
-      <p class="eyebrow">Painel público</p>
+      <p class="eyebrow">Painel privado</p>
       <h1>ClipaAe em <span class="accent-grad">números</span></h1>
-      <p class="hero-sub">Uso do app em tempo real, com estatísticas anônimas: sem nome, sem conta, sem rastreio.</p>
+      <p class="hero-sub">Uso do app em tempo real, só pra quem tem a senha. Estatísticas anônimas: sem nome, sem conta, sem rastreio.</p>
+
+      <form class="login-card" id="login-form" hidden>
+        <h2>Entrar no painel</h2>
+        <p>Este painel é privado. Digita a senha pra ver os números.</p>
+        <label for="stats-password">Senha</label>
+        <div class="login-row">
+          <input id="stats-password" name="password" type="password" autocomplete="current-password" required />
+          <button type="submit" id="login-button">Entrar</button>
+        </div>
+        <p class="login-error" id="login-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <div id="dashboard" hidden>
+    <section class="panel-hero dashboard-top">
+      <div class="logout-row">
+        <button type="button" id="logout-button">Sair</button>
+      </div>
 
       <div class="online-box">
         <strong id="stat-online">-</strong>
@@ -283,11 +342,12 @@
         </div>
       </div>
     </section>
+    </div>
 
-    <section class="panel-section">
+    <section class="panel-section" id="privacidade">
       <div class="privacy-card">
         <h2>Privacidade</h2>
-        <p style="text-align:center; max-width: 680px; margin: 0 auto;">O ClipaAe pode enviar estatísticas anônimas pra ajudar a saber se o app tá sendo usado e onde melhorar. São só contagens: nada que identifique você ou o teu PC.</p>
+        <p style="text-align:center; max-width: 680px; margin: 0 auto;">O ClipaAe pode enviar estatísticas anônimas pra ajudar a saber se o app tá sendo usado e onde melhorar. São só contagens: nada que identifique você ou o teu PC. Os números ficam num painel privado do desenvolvedor.</p>
         <div class="privacy-grid">
           <div>
             <h3>O que é enviado</h3>
@@ -318,6 +378,7 @@
         </div>
         <div class="privacy-en" lang="en">
           <h3>Privacy (English)</h3>
+          <p style="text-align:center; max-width: 680px; margin: 0 auto 18px;">The numbers stay in a private developer dashboard.</p>
           <div class="privacy-grid">
             <div>
               <h3>What is sent</h3>
@@ -477,7 +538,43 @@
         fill('ret-d7', 'ret-d7-note', ret.d7, ret.d7_cohort_days);
       }
 
+      var refreshTimer = null;
+
+      function stopRefresh() {
+        if (refreshTimer) {
+          clearInterval(refreshTimer);
+          refreshTimer = null;
+        }
+      }
+
+      function startRefresh() {
+        if (!refreshTimer) refreshTimer = setInterval(load, REFRESH_MS);
+      }
+
+      function showLogin(message, locked) {
+        stopRefresh();
+        el('dashboard').hidden = true;
+        el('login-form').hidden = false;
+        el('stats-password').disabled = !!locked;
+        el('login-button').disabled = !!locked;
+        var error = el('login-error');
+        if (message) {
+          error.textContent = message;
+          error.hidden = false;
+        } else {
+          error.hidden = true;
+        }
+        if (!locked) el('stats-password').focus();
+      }
+
+      function showDashboard() {
+        el('login-form').hidden = true;
+        el('dashboard').hidden = false;
+        startRefresh();
+      }
+
       function render(data) {
+        showDashboard();
         setNum('stat-online', data.online_now);
         setNum('stat-users-today', data.users_today);
         setNum('stat-clips-today', data.clips_today);
@@ -497,13 +594,27 @@
       }
 
       function load() {
-        fetch('/api/stats')
+        fetch('/api/stats', { credentials: 'same-origin', cache: 'no-store' })
           .then(function (r) {
+            if (r.status === 401) {
+              showLogin();
+              return null;
+            }
+            if (r.status === 503) {
+              showLogin('Painel bloqueado: falta definir a senha no servidor.', true);
+              return null;
+            }
             if (!r.ok) throw new Error('http ' + r.status);
             return r.json();
           })
-          .then(render)
+          .then(function (data) {
+            if (data) render(data);
+          })
           .catch(function () {
+            if (el('dashboard').hidden) {
+              showLogin('Não deu pra carregar os números agora. Tenta de novo.');
+              return;
+            }
             var note = el('error-note');
             note.textContent = 'Não deu pra atualizar agora. Tentando de novo em 30 segundos.';
             note.hidden = false;
@@ -513,8 +624,53 @@
           });
       }
 
+      el('login-form').addEventListener('submit', function (event) {
+        event.preventDefault();
+        var button = el('login-button');
+        var error = el('login-error');
+        button.disabled = true;
+        error.hidden = true;
+        fetch('/api/stats-login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: el('stats-password').value })
+        })
+          .then(function (r) {
+            if (r.ok) {
+              el('stats-password').value = '';
+              load();
+              return;
+            }
+            if (r.status === 503) {
+              showLogin('Painel bloqueado: falta definir a senha no servidor.', true);
+              return;
+            }
+            error.textContent = r.status === 401
+              ? 'Senha incorreta. Tenta de novo.'
+              : 'Não deu pra entrar agora. Tenta de novo.';
+            error.hidden = false;
+          })
+          .catch(function () {
+            error.textContent = 'Não deu pra entrar agora. Tenta de novo.';
+            error.hidden = false;
+          })
+          .finally(function () {
+            if (!el('stats-password').disabled) button.disabled = false;
+          });
+      });
+
+      el('logout-button').addEventListener('click', function () {
+        fetch('/api/stats-logout', { method: 'POST', credentials: 'same-origin' })
+          .catch(function () {})
+          .finally(function () {
+            el('stat-online').textContent = '-';
+            el('updated-note').textContent = 'Carregando números...';
+            showLogin();
+          });
+      });
+
       load();
-      setInterval(load, REFRESH_MS);
     })();
   </script>
 </body>

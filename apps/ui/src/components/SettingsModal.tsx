@@ -682,10 +682,10 @@ export function SettingsModal({
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [statsLinkError, setStatsLinkError] = useState<string | null>(null);
-  const openPublicStats = async () => {
+  const openStatsPrivacy = async () => {
     setStatsLinkError(null);
     try {
-      await openExternalUrl('https://clipaae.vercel.app/stats.html');
+      await openExternalUrl('https://clipaae.vercel.app/stats.html#privacidade');
     } catch {
       setStatsLinkError(t('settings.stats.linkError'));
     }
@@ -2177,10 +2177,10 @@ export function SettingsModal({
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick={() => void openPublicStats()}
+                  onClick={() => void openStatsPrivacy()}
                 >
                   <ExternalLink size={14} />
-                  {t('settings.stats.public')}
+                  {t('settings.stats.privacy')}
                 </button>
               </div>
               {statsLinkError && (
