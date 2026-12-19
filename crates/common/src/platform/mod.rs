@@ -271,10 +271,12 @@ pub fn reveal_path(path: &Path) -> Result<(), String> {
             return Ok(());
         }
         let mut command = Command::new("explorer.exe");
+        // Explorer's /select only understands backslash paths.
+        let shown = path.display().to_string().replace('/', "\\");
         if path.is_dir() {
-            command.arg(path);
+            command.arg(&shown);
         } else {
-            command.arg(format!("/select,\"{}\"", path.display()));
+            command.arg(format!("/select,\"{shown}\""));
         }
         command
             .background()
@@ -320,8 +322,17 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
         SHOpenFolderAndSelectItems,
     };
 
-    // Canonical form with backslashes: the shape the Shell expects.
+    // Absolute path with backslashes. canonicalize returns a verbatim
+    // (\\?\\) path on Windows, which the Shell resolves to the
+    // Desktop instead of the real folder, so strip that prefix.
     let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let canonical = {
+        let text = canonical.to_string_lossy();
+        match text.strip_prefix(r"\\?\") {
+            Some(stripped) => PathBuf::from(stripped),
+            None => canonical,
+        }
+    };
     let wide: Vec<u16> = canonical
         .as_os_str()
         .encode_wide()
