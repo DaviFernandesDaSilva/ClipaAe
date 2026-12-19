@@ -75,7 +75,7 @@ if (-not (Test-Path $exe)) { Falha "Instalador $exe nao gerado" }
 if (-not (Test-Path "$exe.sig")) {
   Passo "Assinando o instalador"
   Push-Location apps\ui
-  npx tauri signer sign "..\..\$exe"
+  npx tauri signer sign --app-version $ver "..\..\$exe"
   Pop-Location
   if (-not (Test-Path "$exe.sig")) { Falha "Assinatura $exe.sig nao gerada" }
   node apps/ui/scripts/make-latest-json.mjs
