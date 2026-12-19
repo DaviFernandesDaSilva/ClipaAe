@@ -316,7 +316,8 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::UI::Shell::{
-        ILClone, ILCreateFromPathW, ILFree, ILRemoveLastID, SHOpenFolderAndSelectItems,
+        ILClone, ILCreateFromPathW, ILFindLastID, ILFree, ILRemoveLastID,
+        SHOpenFolderAndSelectItems,
     };
 
     // Canonical form with backslashes: the shape the Shell expects.
@@ -343,7 +344,9 @@ fn reveal_with_shell(path: &Path) -> Result<(), String> {
                 return Err("Shell could not clone the path".into());
             }
             ILRemoveLastID(Some(folder));
-            let child = [pidl as *const _];
+            // The child items must be relative to the folder pidl;
+            // an absolute file pidl here makes Explorer open Desktop.
+            let child = [ILFindLastID(pidl) as *const _];
             let result = SHOpenFolderAndSelectItems(folder, Some(&child), 0);
             ILFree(Some(folder));
             result
