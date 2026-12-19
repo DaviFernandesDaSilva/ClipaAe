@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
-import type { AdminGameStatus, CaptureApplication, ClipRecord, Config, PerfStats, PublishBlocked, RecorderStatus } from '../src/types';
+import type { AdminGameStatus, CaptureApplication, ClipRecord, Config, DetectionStatus, PerfStats, PublishBlocked, RecorderStatus } from '../src/types';
 
 export const config: Config = {
   mode: 'GameDetection',
@@ -90,7 +90,7 @@ export async function mockDesktop(
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
     audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string;
     adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string;
-    detectionDiagnostic?: string; detectionDiagnosticError?: boolean } = {},
+    detectionDiagnostic?: string; detectionDiagnosticError?: boolean; detection?: DetectionStatus | null } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -134,6 +134,7 @@ export async function mockDesktop(
             publish_blocked: options.publishBlocked ?? null,
             config_problem: options.configProblem ?? null,
             storage_problem: options.storageProblem ?? null,
+            detection: options.detection ?? null,
             ...(options.screenTarget
               ? { screen_recording: { state: 'Recording' as const, target: options.screenTarget, last_file: null, error: null, audio_warnings: [] } }
               : {}),
@@ -249,9 +250,15 @@ export async function mockDesktop(
                   || (cfg.ignored_games ?? []).some((g: string) => g.toLowerCase() === pending);
                 if (resolved) status = { ...status, undetected_game: null };
               }
+              if (status?.detection?.exe) {
+                const detected = status.detection.exe.toLowerCase();
+                if (cfg.games.some((g: string) => g.toLowerCase() === detected)) {
+                  status = { ...status, detection: null };
+                }
+              }
               if (status && status.state === 'Idle' && cfg.mode === 'GameDetection') {
-                const running = captureApps.find((app) => cfg.games.some((g: string) => g.toLowerCase() === app.exe.toLowerCase()));
-                if (running) status = { ...status, state: 'Recording', target: running.exe, undetected_game: null };
+                const running = captureApps.find((app) => !app.window_missing && !app.minimized && cfg.games.some((g: string) => g.toLowerCase() === app.exe.toLowerCase()));
+                if (running) status = { ...status, state: 'Recording', target: running.exe, undetected_game: null, detection: null };
               }
               return;
             case 'export_diagnostics':

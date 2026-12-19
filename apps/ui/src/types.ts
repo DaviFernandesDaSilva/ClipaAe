@@ -188,6 +188,9 @@ export interface RecorderStatus {
   storage_problem?: string | null;
   /** Last capture-item creation failure, with its HRESULT, if any. */
   last_capture_error?: string | null;
+  /** Named detection state when a specific game explains the idle
+   * recorder (minimized, running but unlisted, not capturable). */
+  detection?: DetectionStatus | null;
   /** Audio routing of the current or last replay session. */
   audio_routing?: AudioRoutingInfo | null;
 }
@@ -195,6 +198,19 @@ export interface RecorderStatus {
 export interface ApplicationAudioOptions {
   supported: boolean;
   executables: string[];
+}
+
+export type DetectionKind = 'minimized_waiting' | 'known_game_not_listed' | 'not_capturable';
+
+/** Why detection is not capturing, naming the game involved. */
+export interface DetectionStatus {
+  kind: DetectionKind;
+  exe: string | null;
+  name: string | null;
+  /** Short error (with HRESULT) for a failed capture start. */
+  detail: string | null;
+  /** Stable machine-readable reason code. */
+  reason: string | null;
 }
 
 export interface CaptureApplication {
@@ -206,6 +222,11 @@ export interface CaptureApplication {
   fullscreen: boolean;
   /** Shown by default in the picker: fullscreen, large window, or heavy. */
   big: boolean;
+  /** The window is minimized (size/coverage use its restored rect). */
+  minimized?: boolean;
+  /** A known game's process runs but no window passed the picker
+   * gates; shown as a recovery row, not a normal entry. */
+  window_missing?: boolean;
   /** The executable's icon as a PNG data URL, when readable. */
   icon?: string | null;
 }

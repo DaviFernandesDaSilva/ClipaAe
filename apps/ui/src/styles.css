@@ -2191,6 +2191,9 @@ kbd {
   white-space: nowrap;
 }
 .game-picker-show-all { align-self: flex-start; }
+.game-picker-recovery { display: flex; flex-direction: column; gap: 8px; padding: 10px 0 2px; border-top: 1px solid var(--line); }
+.game-picker-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.game-picker-diagnostic-text { width: 100%; font-size: 11px; font-family: monospace; }
 .game-picker-feedback:empty { display: none; }
 .audio-tracks { display: flex; flex-direction: column; }
 .audio-track { padding: 12px 0; border-top: 1px solid var(--line); }

@@ -6,6 +6,7 @@ import {
   deleteClip,
   exportVertical,
   getConfig,
+  getDetectionDiagnostic,
   getRecorderStatus,
   ignoreAdminGameInRecorder,
   isLegacyPublishError,
@@ -562,6 +563,47 @@ export function App() {
     }
   };
 
+  // Header detection actions: adding a known game the recorder saw
+  // running outside the list is always this explicit click (a removed
+  // game is never re-added silently), and the not-capturable state
+  // copies the same diagnostic Settings > Support offers.
+  const [knownGameBusy, setKnownGameBusy] = useState(false);
+  const handleAddKnownGame = async (exe: string) => {
+    if (knownGameBusy) return;
+    setKnownGameBusy(true);
+    try {
+      await addGamePersisted(exe);
+      pushToast('success', t('undetected.added', { game: prettyGameName(exe) }));
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      pushToast('error', detail ? t('undetected.actionErrorDetail', { detail }) : t('undetected.actionError'));
+    } finally {
+      setKnownGameBusy(false);
+    }
+  };
+
+  const [diagnosticBusy, setDiagnosticBusy] = useState(false);
+  const handleCopyDiagnostic = async () => {
+    if (diagnosticBusy) return;
+    setDiagnosticBusy(true);
+    try {
+      const text = await getDetectionDiagnostic();
+      try {
+        await navigator.clipboard.writeText(text);
+        pushToast('success', t('settings.diagnostics.detectionCopied'));
+      } catch {
+        // No clipboard access: land on Support, where the same
+        // button shows the report for manual copying.
+        pushToast('info', t('settings.diagnostics.detectionManual'));
+        openSettings('support');
+      }
+    } catch (e) {
+      pushToast('error', t('settings.diagnostics.detectionCopyFailed', { error: String(e) }));
+    } finally {
+      setDiagnosticBusy(false);
+    }
+  };
+
   // Icon backfill: the cache only fills when a game is added through
   // the picker, so games that reach the library any other way — the
   // recorder prompt, the tray, a screen recording of an unlisted
@@ -869,6 +911,10 @@ export function App() {
         onRefreshClips={refreshClips}
         onOpenSettings={() => openSettings()}
         onAddGame={() => setGamePickerOpen(true)}
+        onAddKnownGame={(exe) => void handleAddKnownGame(exe)}
+        knownGameBusy={knownGameBusy}
+        onCopyDiagnostic={() => void handleCopyDiagnostic()}
+        diagnosticBusy={diagnosticBusy}
       />
 
       <UpdateNotice updater={updater} />

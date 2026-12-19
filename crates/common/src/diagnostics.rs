@@ -709,7 +709,9 @@ fn unescape_ffmetadata(value: &str) -> String {
 pub struct WindowFacts {
     pub hwnd: usize,
     pub pid: u32,
-    /// Executable from the process snapshot taken before enumeration.
+    /// Resolved executable: first snapshot, second snapshot, or the
+    /// image-name fallback for top-level candidates. `None` when no
+    /// source could name the pid.
     pub exe: Option<String>,
     pub pid_in_first_snapshot: bool,
     /// The pid appeared in a second snapshot taken after enumeration
@@ -740,17 +742,57 @@ impl WindowFacts {
             .unwrap_or(0)
     }
 
+    /// Size the window will have once restored, from
+    /// `GetWindowPlacement`'s `rcNormalPosition`.
+    pub fn restored_size(&self) -> Option<(i32, i32)> {
+        self.normal_rect.map(|(l, t, r, b)| (r - l, b - t))
+    }
+
+    /// The size every gate must judge: the restored size for a
+    /// minimized window (its client rect is empty or a stub), the
+    /// live client size otherwise.
+    pub fn effective_size(&self) -> Option<(i32, i32)> {
+        if self.minimized {
+            self.restored_size()
+        } else {
+            self.client_rect
+        }
+    }
+
+    pub fn effective_area(&self) -> u64 {
+        self.effective_size()
+            .map(|(w, h)| w.max(0) as u64 * h.max(0) as u64)
+            .unwrap_or(0)
+    }
+
     pub fn coverage(&self) -> f64 {
         if self.monitor_area > 0 {
-            self.client_area() as f64 / self.monitor_area as f64
+            self.effective_area() as f64 / self.monitor_area as f64
         } else {
             0.0
         }
     }
 
-    fn client_too_small(&self) -> bool {
-        self.client_rect
-            .is_some_and(|(w, h)| w < MIN_WINDOW_EDGE || h < MIN_WINDOW_EDGE)
+    /// The size gate's verdict for this window, naming which rect
+    /// failed so a minimized game never reports a client-rect reason.
+    fn size_discard(&self) -> Option<&'static str> {
+        if self.minimized {
+            match self.restored_size() {
+                None => Some("restored_rect_error"),
+                Some((w, h)) if w < MIN_WINDOW_EDGE || h < MIN_WINDOW_EDGE => {
+                    Some("restored_rect_too_small")
+                }
+                Some(_) => None,
+            }
+        } else {
+            match self.client_rect {
+                None => Some("client_rect_error"),
+                Some((w, h)) if w < MIN_WINDOW_EDGE || h < MIN_WINDOW_EDGE => {
+                    Some("client_rect_too_small")
+                }
+                Some(_) => None,
+            }
+        }
     }
 }
 
@@ -781,11 +823,7 @@ impl RecorderDecision {
     }
 }
 
-pub fn recorder_decision(
-    facts: &WindowFacts,
-    games: &[String],
-    preferred: Option<(usize, u32)>,
-) -> RecorderDecision {
+pub fn recorder_decision(facts: &WindowFacts, games: &[String]) -> RecorderDecision {
     if facts.pid == 0 {
         return RecorderDecision::Discarded("pid_zero");
     }
@@ -801,26 +839,55 @@ pub fn recorder_decision(
     if !facts.enumerated {
         return RecorderDecision::Discarded("window_not_enumerated");
     }
-    if !facts.pid_in_first_snapshot {
-        return RecorderDecision::Discarded("pid_missing_snapshot");
-    }
+    // A pid the first snapshot missed still counts when a later
+    // source resolved its executable: the snapshot race must not
+    // discard a game that started between the two enumerations.
     let Some(exe) = facts.exe.as_deref() else {
         return RecorderDecision::Discarded("pid_missing_snapshot");
     };
     if !exe_in_games(exe, games) {
         return RecorderDecision::Discarded("exe_not_listed");
     }
-    if facts.client_rect.is_none() {
-        return RecorderDecision::Discarded("client_rect_error");
-    }
-    let is_preferred = preferred == Some((facts.hwnd, facts.pid));
-    if facts.client_too_small() && !(facts.minimized && is_preferred) {
-        return RecorderDecision::Discarded("client_rect_too_small");
+    // A minimized listed game is judged by its restored size, with
+    // no dependence on already being the preferred target: a game
+    // that starts minimized must still become the waiting target.
+    if let Some(reason) = facts.size_discard() {
+        return RecorderDecision::Discarded(reason);
     }
     if facts.minimized {
         return RecorderDecision::MinimizedWaiting;
     }
     RecorderDecision::Capturable
+}
+
+/// The most informative discard reason among a game's windows: the
+/// gate closest to acceptance wins, so the status names the real
+/// blocker instead of whichever window happened to be first.
+pub fn best_discard_reason(decisions: &[RecorderDecision]) -> &'static str {
+    const PRIORITY: [&str; 10] = [
+        "capture_start_failed",
+        "restored_rect_error",
+        "client_rect_error",
+        "restored_rect_too_small",
+        "client_rect_too_small",
+        "window_not_enumerated",
+        "toolwindow",
+        "child_window",
+        "pid_missing_snapshot",
+        "not_visible",
+    ];
+    for reason in PRIORITY {
+        if decisions.iter().any(|d| d.code() == reason) {
+            return reason;
+        }
+    }
+    decisions
+        .iter()
+        .find_map(|d| match d {
+            RecorderDecision::Discarded(reason) => Some(*reason),
+            _ => None,
+        })
+        .unwrap_or("window_not_enumerated")
 }
 
 /// The game picker's verdict for one window, mirroring
@@ -849,6 +916,7 @@ impl PickerDecision {
 /// ranking (main window wins) so a losing window reports
 /// `duplicate_exe` instead of looking accepted.
 pub fn picker_decisions(facts: &[WindowFacts], own_pid: u32, shell_denylist: &[&str]) -> Vec<PickerDecision> {
+    let default_games = crate::default_games();
     let mut decisions: Vec<PickerDecision> = facts
         .iter()
         .map(|window| {
@@ -861,17 +929,10 @@ pub fn picker_decisions(facts: &[WindowFacts], own_pid: u32, shell_denylist: &[&
             if !window.visible {
                 return PickerDecision::Discarded("not_visible");
             }
-            if window.client_rect.is_none() {
-                return PickerDecision::Discarded("client_rect_error");
-            }
-            if window.client_too_small() {
-                return PickerDecision::Discarded("client_rect_too_small");
-            }
-            if window.title.trim().is_empty() {
-                return PickerDecision::Discarded("title_empty");
-            }
-            if !window.pid_in_first_snapshot {
-                return PickerDecision::Discarded("pid_missing_snapshot");
+            // Minimized windows are judged by their restored size:
+            // the live client rect of an iconic window is a stub.
+            if let Some(reason) = window.size_discard() {
+                return PickerDecision::Discarded(reason);
             }
             let Some(exe) = window.exe.as_deref() else {
                 return PickerDecision::Discarded("pid_missing_snapshot");
@@ -882,21 +943,28 @@ pub fn picker_decisions(facts: &[WindowFacts], own_pid: u32, shell_denylist: &[&
             if shell_denylist.iter().any(|d| d.eq_ignore_ascii_case(exe)) {
                 return PickerDecision::Discarded("shell_denylist");
             }
+            // An empty title no longer discards a real main window:
+            // the picker falls back to the executable's game name.
+            // Owned windows (dialogs, splashes) still need a title,
+            // so a crash dialog cannot pose as the game.
+            if window.title.trim().is_empty() && window.owned {
+                return PickerDecision::Discarded("title_empty");
+            }
             // Provisional: replaced by the dedupe pass below.
             PickerDecision::Listed { fullscreen: false }
         })
         .collect();
 
     // Dedupe by executable, preferring the main window: unowned, then
-    // larger client area, then the alphabetically first title (the
-    // picker's existing rank).
+    // larger effective area (restored area when minimized), then the
+    // alphabetically first title (the picker's existing rank).
     let mut winners: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (index, window) in facts.iter().enumerate() {
         if decisions[index].code() != "listed" {
             continue;
         }
         let key = window.exe.as_deref().unwrap_or_default().to_ascii_lowercase();
-        let rank = |w: &WindowFacts| (!w.owned, w.client_area(), std::cmp::Reverse(w.title.clone()));
+        let rank = |w: &WindowFacts| (!w.owned, w.effective_area(), std::cmp::Reverse(w.title.clone()));
         match winners.get(&key) {
             Some(&previous) if rank(&facts[previous]) >= rank(window) => {
                 decisions[index] = PickerDecision::Discarded("duplicate_exe");
@@ -917,9 +985,17 @@ pub fn picker_decisions(facts: &[WindowFacts], own_pid: u32, shell_denylist: &[&
         }
         let coverage = window.coverage();
         let fullscreen = coverage >= PICKER_FULLSCREEN_COVERAGE;
+        // A known/default game is always a main entry: a 4:3 window
+        // with unreadable memory (or a minimized game whose restored
+        // coverage is small) must not vanish behind "show all".
+        let known_game = window
+            .exe
+            .as_deref()
+            .is_some_and(|exe| exe_in_games(exe, &default_games));
         let big = fullscreen
             || coverage >= PICKER_BIG_COVERAGE
-            || window.memory_mb.unwrap_or(0) >= PICKER_BIG_MEMORY_MB;
+            || window.memory_mb.unwrap_or(0) >= PICKER_BIG_MEMORY_MB
+            || known_game;
         decisions[index] = if big {
             PickerDecision::Listed { fullscreen }
         } else {
@@ -927,6 +1003,164 @@ pub fn picker_decisions(facts: &[WindowFacts], own_pid: u32, shell_denylist: &[&
         };
     }
     decisions
+}
+
+// --- Named detection states --------------------------------------------------
+
+/// Why game detection is not capturing right now, when the reason is
+/// a specific game the user can act on. Exposed in the recorder
+/// status so the header names the real state instead of collapsing
+/// every failure into "no game detected".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DetectionKind {
+    /// A listed game is minimized; capture starts on restoration.
+    MinimizedWaiting,
+    /// A known/default game's process is running, but its exe is
+    /// not in the games list. Adding it is an explicit user action:
+    /// a removed game is never re-added silently.
+    KnownGameNotListed,
+    /// A listed game was detected but cannot be captured (window
+    /// gate failed, or capture-item creation failed).
+    NotCapturable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DetectionStatus {
+    pub kind: DetectionKind,
+    pub exe: Option<String>,
+    /// Pretty display name for `exe`, for surfaces without the map.
+    pub name: Option<String>,
+    /// Short user-facing error (e.g. with the HRESULT) for
+    /// `NotCapturable` after a failed capture start.
+    pub detail: Option<String>,
+    /// Stable machine-readable reason code, reusing the decision
+    /// codes above (`capture_start_failed`, `window_not_enumerated`,
+    /// ...).
+    pub reason: Option<String>,
+}
+
+impl DetectionStatus {
+    fn for_exe(kind: DetectionKind, exe: &str) -> Self {
+        Self {
+            kind,
+            exe: Some(exe.to_string()),
+            name: Some(crate::pretty_game_name(exe)),
+            detail: None,
+            reason: None,
+        }
+    }
+}
+
+/// Facts the supervisor resolved this poll, before the state policy
+/// below picks the one state worth naming.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DetectionInputs<'a> {
+    pub session_active: bool,
+    /// The selected listed game window: `(exe, minimized)`.
+    pub selected: Option<(&'a str, bool)>,
+    /// Last capture-start error for the selected target.
+    pub start_error: Option<&'a str>,
+    /// A listed game's process runs but no window passed the gates:
+    /// `(exe, best discard reason)`.
+    pub listed_without_window: Option<(&'a str, &'a str)>,
+    /// A known/default game's process runs outside the games list.
+    pub unlisted_known: Option<&'a str>,
+}
+
+/// The named detection state for this poll, or `None` when there is
+/// nothing specific to name (capturing, starting, or truly no game).
+/// Priority: a minimized selected game first (restoring it is the
+/// action), then a failed capture start, then a listed game whose
+/// window never passed, then an unlisted known game.
+pub fn detection_state(inputs: &DetectionInputs) -> Option<DetectionStatus> {
+    if inputs.session_active {
+        return None;
+    }
+    if let Some((exe, minimized)) = inputs.selected {
+        if minimized {
+            return Some(DetectionStatus::for_exe(DetectionKind::MinimizedWaiting, exe));
+        }
+        if let Some(error) = inputs.start_error {
+            let mut status = DetectionStatus::for_exe(DetectionKind::NotCapturable, exe);
+            status.detail = Some(short_capture_error(error));
+            status.reason = Some("capture_start_failed".into());
+            return Some(status);
+        }
+        // Selected and capturable, session starting this same poll.
+        return None;
+    }
+    if let Some((exe, reason)) = inputs.listed_without_window {
+        let mut status = DetectionStatus::for_exe(DetectionKind::NotCapturable, exe);
+        status.reason = Some(reason.to_string());
+        return Some(status);
+    }
+    if let Some(exe) = inputs.unlisted_known {
+        return Some(DetectionStatus::for_exe(DetectionKind::KnownGameNotListed, exe));
+    }
+    None
+}
+
+/// Shorten a capture-start error for the header: keep the failing
+/// operation and its HRESULT, drop the wrapper prose. The full text
+/// stays in `last_capture_error` and the copyable diagnostic.
+pub fn short_capture_error(error: &str) -> String {
+    for operation in ["CreateForWindow", "CreateForMonitor"] {
+        if let Some(pos) = error.find(operation) {
+            if let Some(hresult) = extract_hresult(&error[pos..]) {
+                return format!("{operation} failed (HRESULT {hresult})");
+            }
+        }
+    }
+    if let Some(hresult) = extract_hresult(error) {
+        return format!("Capture failed (HRESULT {hresult})");
+    }
+    let trimmed = error
+        .strip_prefix("Could not create the Windows capture source: ")
+        .unwrap_or(error)
+        .trim();
+    let mut short: String = trimmed.chars().take(100).collect();
+    if trimmed.chars().count() > 100 {
+        short.push('…');
+    }
+    short
+}
+
+fn extract_hresult(text: &str) -> Option<String> {
+    let pos = text.find("HRESULT 0x")?;
+    let hex: String = text[pos + "HRESULT 0x".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_hexdigit())
+        .take(8)
+        .collect();
+    (!hex.is_empty()).then(|| format!("0x{hex}"))
+}
+
+/// The known/default game to name as "running but not listed": a
+/// running process whose exe is a default game, absent from the
+/// games list, not on the user's ignore list, and not a shell or
+/// browser. Deterministic (alphabetically first) so the header does
+/// not flap between two open games.
+pub fn first_unlisted_known<'a>(
+    running_exes: impl IntoIterator<Item = &'a str>,
+    games: &[String],
+    ignored: &[String],
+    defaults: &[String],
+    denylist: &[&str],
+) -> Option<String> {
+    let mut candidates: Vec<&str> = running_exes
+        .into_iter()
+        .filter(|exe| {
+            crate::processes::valid_executable(exe)
+                && exe_in_games(exe, defaults)
+                && !exe_in_games(exe, games)
+                && !exe_in_games(exe, ignored)
+                && !denylist.iter().any(|d| d.eq_ignore_ascii_case(exe))
+        })
+        .collect();
+    candidates.sort_by_key(|exe| exe.to_ascii_lowercase());
+    candidates.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    candidates.first().map(|exe| exe.to_string())
 }
 
 /// One-line `key=value` rendering of a window's facts for the
@@ -941,8 +1175,12 @@ pub fn format_window_line(facts: &WindowFacts) -> String {
         .map(|(l, t, r, b)| format!("{}x{}", (r - l).max(0), (b - t).max(0)))
         .unwrap_or_else(|| "-".into());
     let title: String = facts.title.chars().take(80).collect();
+    let effective = facts
+        .effective_size()
+        .map(|(w, h)| format!("{w}x{h}"))
+        .unwrap_or_else(|| "error".into());
     format!(
-        "hwnd=0x{:x} pid={} exe={} title=\"{}\" visible={} minimized={} zoomed={} client={} normal={} placement_show_cmd={} style=0x{:08x} ex_style=0x{:08x} owned={} enumerated={} snapshot1={} snapshot2={} coverage={:.3} memory_mb={}",
+        "hwnd=0x{:x} pid={} exe={} title=\"{}\" visible={} minimized={} zoomed={} client={} normal={} effective={} placement_show_cmd={} style=0x{:08x} ex_style=0x{:08x} owned={} enumerated={} snapshot1={} snapshot2={} coverage={:.3} memory_mb={}",
         facts.hwnd,
         facts.pid,
         facts.exe.as_deref().unwrap_or("-"),
@@ -952,6 +1190,7 @@ pub fn format_window_line(facts: &WindowFacts) -> String {
         facts.zoomed,
         client,
         normal,
+        effective,
         facts.placement_show_cmd.map(|c| c.to_string()).unwrap_or_else(|| "-".into()),
         facts.style,
         facts.ex_style,
@@ -998,62 +1237,79 @@ mod tests {
 
     #[test]
     fn recorder_accepts_a_listed_visible_game() {
-        assert_eq!(recorder_decision(&facts(), &games(), None), RecorderDecision::Capturable);
+        assert_eq!(recorder_decision(&facts(), &games()), RecorderDecision::Capturable);
     }
 
     #[test]
     fn recorder_names_each_discard_reason() {
         let mut f = facts();
         f.visible = false;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "not_visible");
+        assert_eq!(recorder_decision(&f, &games()).code(), "not_visible");
 
         let mut f = facts();
         f.ex_style = EX_STYLE_TOOLWINDOW;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "toolwindow");
+        assert_eq!(recorder_decision(&f, &games()).code(), "toolwindow");
 
         let mut f = facts();
         f.style = STYLE_CHILD;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "child_window");
+        assert_eq!(recorder_decision(&f, &games()).code(), "child_window");
 
         let mut f = facts();
         f.enumerated = false;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "window_not_enumerated");
+        assert_eq!(recorder_decision(&f, &games()).code(), "window_not_enumerated");
 
         let mut f = facts();
         f.pid_in_first_snapshot = false;
         f.exe = None;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "pid_missing_snapshot");
+        assert_eq!(recorder_decision(&f, &games()).code(), "pid_missing_snapshot");
 
         let mut f = facts();
         f.exe = Some("notepad.exe".into());
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "exe_not_listed");
+        assert_eq!(recorder_decision(&f, &games()).code(), "exe_not_listed");
 
         let mut f = facts();
         f.client_rect = None;
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "client_rect_error");
+        assert_eq!(recorder_decision(&f, &games()).code(), "client_rect_error");
 
         let mut f = facts();
         f.client_rect = Some((0, 0));
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "client_rect_too_small");
+        assert_eq!(recorder_decision(&f, &games()).code(), "client_rect_too_small");
     }
 
     #[test]
-    fn recorder_minimized_bootstrap_matches_the_live_gate() {
-        // Minimized with a usable client rect: accepted, capture waits.
+    fn recorder_minimized_game_bootstraps_from_restored_size() {
+        // Minimized with an empty client rect but a real restored
+        // size: accepted as the waiting target even though it was
+        // never preferred before (the 0.1.11 bootstrap gap).
         let mut f = facts();
         f.minimized = true;
-        assert_eq!(recorder_decision(&f, &games(), None), RecorderDecision::MinimizedWaiting);
-
-        // Minimized with an empty client rect and no preferred target:
-        // the bootstrap gap the diagnostic exists to expose.
         f.client_rect = Some((0, 0));
-        assert_eq!(recorder_decision(&f, &games(), None).code(), "client_rect_too_small");
+        f.normal_rect = Some((0, 0, 1920, 1080));
+        assert_eq!(recorder_decision(&f, &games()), RecorderDecision::MinimizedWaiting);
 
-        // The same window as the already-preferred target is kept.
-        assert_eq!(
-            recorder_decision(&f, &games(), Some((f.hwnd, f.pid))),
-            RecorderDecision::MinimizedWaiting
-        );
+        // The restored size governs, not the stub client rect: a
+        // usable client rect cannot rescue a tiny restored window.
+        f.client_rect = Some((1920, 1080));
+        f.normal_rect = Some((0, 0, 120, 90));
+        assert_eq!(recorder_decision(&f, &games()).code(), "restored_rect_too_small");
+
+        // No placement at all: named as its own failure, never as a
+        // client-rect problem.
+        f.normal_rect = None;
+        assert_eq!(recorder_decision(&f, &games()).code(), "restored_rect_error");
+    }
+
+    #[test]
+    fn recorder_snapshot_race_resolves_instead_of_discarding() {
+        // The pid missed the first snapshot but a later source named
+        // its executable: the game is detected, not discarded.
+        let mut f = facts();
+        f.pid_in_first_snapshot = false;
+        f.pid_in_second_snapshot = true;
+        assert_eq!(recorder_decision(&f, &games()), RecorderDecision::Capturable);
+        // No source could name the pid: still pid_missing_snapshot.
+        f.exe = None;
+        assert_eq!(recorder_decision(&f, &games()).code(), "pid_missing_snapshot");
     }
 
     #[test]
@@ -1075,9 +1331,15 @@ mod tests {
         f.client_rect = Some((100, 100));
         assert_eq!(decide(f), "client_rect_too_small");
 
+        // An empty title on an owned window (a dialog) still
+        // discards; on the main window the exe-name fallback lists it.
         let mut f = facts();
         f.title = String::new();
+        f.owned = true;
         assert_eq!(decide(f), "title_empty");
+        let mut f = facts();
+        f.title = String::new();
+        assert_eq!(decide(f), "listed");
 
         let mut f = facts();
         f.pid_in_first_snapshot = false;
@@ -1095,18 +1357,45 @@ mod tests {
 
     #[test]
     fn picker_hides_small_light_windows_as_not_big() {
-        // 1280x960 on a 2560x1440 monitor with unreadable memory: the
-        // 4:3 case that used to vanish from the initial list silently.
+        // 1280x960 on a 2560x1440 monitor with unreadable memory: an
+        // unknown app stays behind "show all"...
         let mut f = facts();
+        f.exe = Some("someapp.exe".into());
         f.client_rect = Some((1280, 960));
         f.monitor_area = 2560 * 1440;
         f.memory_mb = Some(0);
         let decisions = picker_decisions(&[f.clone()], 999, &[]);
         assert_eq!(decisions[0].code(), "not_big");
-        // Memory alone rescues it.
+        // ...memory alone rescues it...
         f.memory_mb = Some(3000);
         let decisions = picker_decisions(&[f], 999, &[]);
         assert_eq!(decisions[0].code(), "listed");
+        // ...and a known/default game is a main entry even at 4:3
+        // with unreadable memory (the CS2 case from the feedback).
+        let mut f = facts();
+        f.client_rect = Some((1280, 960));
+        f.monitor_area = 2560 * 1440;
+        f.memory_mb = Some(0);
+        let decisions = picker_decisions(&[f], 999, &[]);
+        assert_eq!(decisions[0].code(), "listed");
+    }
+
+    #[test]
+    fn picker_lists_a_minimized_game_by_restored_size_without_title() {
+        // CS2 alt-tabbed out of exclusive fullscreen: client rect
+        // empty, title unreadable, memory unreadable. The restored
+        // size and the exe-name fallback keep it listed.
+        let mut f = facts();
+        f.minimized = true;
+        f.client_rect = Some((0, 0));
+        f.normal_rect = Some((0, 0, 1280, 960));
+        f.monitor_area = 2560 * 1440;
+        f.memory_mb = Some(0);
+        f.title = String::new();
+        let decisions = picker_decisions(&[f.clone()], 999, &[]);
+        assert_eq!(decisions[0].code(), "listed");
+        // Coverage uses the restored area, not the empty client rect.
+        assert!((f.coverage() - (1280.0 * 960.0) / (2560.0 * 1440.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -1362,6 +1651,112 @@ mod tests {
         let line = format_window_line(&facts());
         assert!(line.contains("exe=cs2.exe"), "{line}");
         assert!(line.contains("client=1920x1080"), "{line}");
+        assert!(line.contains("effective=1920x1080"), "{line}");
         assert!(line.contains("enumerated=true"), "{line}");
+    }
+
+    #[test]
+    fn detection_state_names_minimized_waiting() {
+        let inputs = DetectionInputs {
+            selected: Some(("cs2.exe", true)),
+            ..Default::default()
+        };
+        let state = detection_state(&inputs).expect("minimized state");
+        assert_eq!(state.kind, DetectionKind::MinimizedWaiting);
+        assert_eq!(state.exe.as_deref(), Some("cs2.exe"));
+        assert_eq!(state.name.as_deref(), Some("Counter-Strike 2"));
+        // A working session names nothing.
+        let inputs = DetectionInputs { session_active: true, ..inputs };
+        assert!(detection_state(&inputs).is_none());
+    }
+
+    #[test]
+    fn detection_state_names_failed_capture_start_with_hresult() {
+        let inputs = DetectionInputs {
+            selected: Some(("cs2.exe", false)),
+            start_error: Some(
+                "Could not create the Windows capture source: CreateForWindow failed: HRESULT 0x80070005 (Access is denied.)",
+            ),
+            ..Default::default()
+        };
+        let state = detection_state(&inputs).expect("not capturable state");
+        assert_eq!(state.kind, DetectionKind::NotCapturable);
+        assert_eq!(state.reason.as_deref(), Some("capture_start_failed"));
+        assert_eq!(state.detail.as_deref(), Some("CreateForWindow failed (HRESULT 0x80070005)"));
+        // Selected, capturable, no error yet: still starting.
+        let inputs = DetectionInputs { start_error: None, ..inputs };
+        assert!(detection_state(&inputs).is_none());
+    }
+
+    #[test]
+    fn detection_state_prioritizes_listed_without_window_over_unlisted() {
+        let inputs = DetectionInputs {
+            listed_without_window: Some(("cs2.exe", "window_not_enumerated")),
+            unlisted_known: Some("RocketLeague.exe"),
+            ..Default::default()
+        };
+        let state = detection_state(&inputs).expect("listed without window");
+        assert_eq!(state.kind, DetectionKind::NotCapturable);
+        assert_eq!(state.reason.as_deref(), Some("window_not_enumerated"));
+
+        let inputs = DetectionInputs { listed_without_window: None, ..inputs };
+        let state = detection_state(&inputs).expect("unlisted known");
+        assert_eq!(state.kind, DetectionKind::KnownGameNotListed);
+        assert_eq!(state.name.as_deref(), Some("Rocket League"));
+
+        assert!(detection_state(&DetectionInputs::default()).is_none());
+    }
+
+    #[test]
+    fn short_capture_error_keeps_operation_and_hresult() {
+        assert_eq!(
+            short_capture_error("CreateForMonitor failed: HRESULT 0x887A0005 (device removed)"),
+            "CreateForMonitor failed (HRESULT 0x887A0005)"
+        );
+        assert_eq!(
+            short_capture_error("GraphicsCaptureItem factory failed: HRESULT 0x80004005 (E_FAIL)"),
+            "Capture failed (HRESULT 0x80004005)"
+        );
+        assert_eq!(short_capture_error("GPU/MF initialization failed: no adapter"), "GPU/MF initialization failed: no adapter");
+        let long = "x".repeat(150);
+        let short = short_capture_error(&long);
+        assert_eq!(short.chars().count(), 101);
+        assert!(short.ends_with('…'));
+    }
+
+    #[test]
+    fn best_discard_reason_names_the_closest_gate() {
+        let decisions = [
+            RecorderDecision::Discarded("not_visible"),
+            RecorderDecision::Discarded("client_rect_too_small"),
+            RecorderDecision::Discarded("toolwindow"),
+        ];
+        assert_eq!(best_discard_reason(&decisions), "client_rect_too_small");
+        assert_eq!(best_discard_reason(&[]), "window_not_enumerated");
+        assert_eq!(
+            best_discard_reason(&[RecorderDecision::Discarded("exe_not_listed")]),
+            "exe_not_listed"
+        );
+    }
+
+    #[test]
+    fn unlisted_known_respects_list_ignore_and_denylist() {
+        let defaults = crate::default_games();
+        let running = ["cs2.exe", "RocketLeague.exe", "brave.exe", "notepad.exe"];
+        // cs2 listed, Rocket League unlisted: Rocket League is named.
+        assert_eq!(
+            first_unlisted_known(running, &games(), &[], &defaults, &["brave.exe"]).as_deref(),
+            Some("RocketLeague.exe")
+        );
+        // Ignored games are never offered again.
+        assert_eq!(
+            first_unlisted_known(running, &games(), &["RocketLeague.exe".into()], &defaults, &[]),
+            None
+        );
+        // Nothing known running: no state to name.
+        assert_eq!(
+            first_unlisted_known(["notepad.exe"], &games(), &[], &defaults, &[]),
+            None
+        );
     }
 }

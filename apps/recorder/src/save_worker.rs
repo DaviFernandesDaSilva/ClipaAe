@@ -178,6 +178,7 @@ mod tests {
             config_problem: None,
             storage_problem: None,
             last_capture_error: None,
+            detection: None,
             audio_routing: None,
         }));
         let (started_tx, started_rx) = mpsc::channel();
@@ -249,6 +250,7 @@ mod tests {
             config_problem: None,
             storage_problem: None,
             last_capture_error: None,
+            detection: None,
             audio_routing: None,
         }));
         let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));

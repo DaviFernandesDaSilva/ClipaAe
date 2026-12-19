@@ -304,6 +304,7 @@ mod tests {
             config_problem: None,
             storage_problem: None,
             last_capture_error: None,
+            detection: None,
             audio_routing: None,
         }));
         let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());

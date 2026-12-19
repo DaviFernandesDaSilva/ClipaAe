@@ -342,6 +342,7 @@ fn run() -> Result<(), String> {
         config_problem: None,
         storage_problem: None,
         last_capture_error: None,
+        detection: None,
         audio_routing: None,
     }));
     let server = Arc::new(ipc::LocalServer::bind(ipc::PIPE_NAME)?);

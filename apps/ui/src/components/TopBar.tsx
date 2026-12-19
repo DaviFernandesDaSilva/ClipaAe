@@ -36,6 +36,13 @@ interface TopBarProps {
   onRefreshClips: () => void;
   onOpenSettings: () => void;
   onAddGame: () => void;
+  /** Explicitly add a known game the recorder detected running
+   * outside the games list (never added silently). */
+  onAddKnownGame?: (exe: string) => void;
+  knownGameBusy?: boolean;
+  /** Copy the Patch A detection diagnostic (not-capturable state). */
+  onCopyDiagnostic?: () => void;
+  diagnosticBusy?: boolean;
 }
 
 function prettyTarget(target: string | null, t: ReturnType<typeof useT>): string {
@@ -104,6 +111,10 @@ export function TopBar({
   onRefreshClips,
   onOpenSettings,
   onAddGame,
+  onAddKnownGame,
+  knownGameBusy = false,
+  onCopyDiagnostic,
+  diagnosticBusy = false,
 }: TopBarProps) {
   const platform = usePlatform();
   const t = useT();
@@ -130,6 +141,9 @@ export function TopBar({
     ? t('topbar.recorderOffline')
     : platform.recording ? t('topbar.clipperOff') : t('topbar.previewOnly');
   let showAddGame = false;
+  let addKnownGame: { exe: string; name: string } | null = null;
+  let showCopyDiagnostic = false;
+  let detectionDetail: string | null = null;
   if (screenActive) {
     dotClass = screenSaving ? 'saving' : 'recording';
     const target = status?.screen_recording?.target;
@@ -150,6 +164,22 @@ export function TopBar({
     } else if (status.state === 'Saving') {
       dotClass = 'saving';
       statusText = t('topbar.savingClip');
+    } else if (mode === 'GameDetection' && status.detection) {
+      // A specific game explains the idle recorder: name it and its
+      // action instead of collapsing into "no game detected".
+      const detection = status.detection;
+      const name = detection.exe ? prettyGameName(detection.exe) : (detection.name ?? '');
+      dotClass = 'no-game';
+      if (detection.kind === 'minimized_waiting') {
+        statusText = t('topbar.gameMinimized', { name });
+      } else if (detection.kind === 'known_game_not_listed') {
+        statusText = t('topbar.knownGameNotListed', { name });
+        if (detection.exe) addKnownGame = { exe: detection.exe, name };
+      } else {
+        statusText = t('topbar.gameNotCapturable', { name });
+        detectionDetail = detection.detail;
+        showCopyDiagnostic = true;
+      }
     } else if (mode === 'GameDetection' && !status.target) {
       // Idle with no game running: saying "ready to capture" here is
       // what made a tester play a whole session with nothing buffered.
@@ -249,7 +279,7 @@ export function TopBar({
           </>
         ))}
 
-        <div className={`status-pill ${dotClass}`} role="status" title={isLegacyPublishError(status?.error) ? t('publish.legacyError') : ((screenActive ? (recording?.error ?? recording?.capture_method) : status?.error) ?? statusText)}>
+        <div className={`status-pill ${dotClass}`} role="status" title={detectionDetail ?? (isLegacyPublishError(status?.error) ? t('publish.legacyError') : ((screenActive ? (recording?.error ?? recording?.capture_method) : status?.error) ?? statusText))}>
           <span className={`status-dot ${dotClass}`} />
           <span className="status-label">{statusText}</span>
           {status?.elevated && (
@@ -263,6 +293,21 @@ export function TopBar({
           <button type="button" className="btn-secondary add-game-btn" onClick={onAddGame}>
             <Plus size={13} />
             {t('topbar.addGame')}
+          </button>
+        )}
+
+        {addKnownGame && onAddKnownGame && (
+          <button type="button" className="btn-secondary add-game-btn" disabled={knownGameBusy}
+            onClick={() => onAddKnownGame(addKnownGame.exe)}>
+            <Plus size={13} />
+            {t('topbar.addKnownGame', { name: addKnownGame.name })}
+          </button>
+        )}
+
+        {showCopyDiagnostic && onCopyDiagnostic && (
+          <button type="button" className="btn-secondary add-game-btn" disabled={diagnosticBusy}
+            onClick={onCopyDiagnostic}>
+            {t('topbar.copyDiagnostic')}
           </button>
         )}
       </div>

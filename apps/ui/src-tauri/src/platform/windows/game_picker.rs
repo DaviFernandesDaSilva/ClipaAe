@@ -33,6 +33,12 @@ pub struct CaptureApplication {
     memory_mb: u64,
     fullscreen: bool,
     big: bool,
+    /// The window is minimized; size/coverage use its restored rect.
+    minimized: bool,
+    /// A known game's process is running but no window passed the
+    /// picker gates: the UI offers an explicit recovery row instead
+    /// of pretending the game is not open.
+    window_missing: bool,
     icon: Option<String>,
 }
 
@@ -42,6 +48,7 @@ struct Candidate {
     area: u64,
     monitor_area: u64,
     owned: bool,
+    minimized: bool,
 }
 
 /// A window counts as fullscreen when it covers this share of its monitor.
@@ -63,6 +70,18 @@ const SHELL_DENYLIST: &[&str] = &[
     "textinputhost.exe",
 ];
 
+/// Restored size of a minimized window from `GetWindowPlacement`'s
+/// `rcNormalPosition` (`length` must carry the struct size).
+fn restored_size(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
+    let rect = placement.rcNormalPosition;
+    Some((rect.right - rect.left, rect.bottom - rect.top))
+}
+
 unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
     if !IsWindowVisible(hwnd).as_bool() {
         return true.into();
@@ -73,36 +92,55 @@ unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::c
     if pid == 0 || pid == std::process::id() {
         return true.into();
     }
-    let mut rect = RECT::default();
-    if GetClientRect(hwnd, &mut rect).is_err()
-        || rect.right - rect.left < 200
-        || rect.bottom - rect.top < 200
-    {
+    // A minimized window (CS2 alt-tabbed out of exclusive
+    // fullscreen) is judged by its restored size: its live client
+    // rect is empty or a stub and would discard the game here.
+    let minimized = IsIconic(hwnd).as_bool();
+    let (width, height) = if minimized {
+        let Some(size) = restored_size(hwnd) else {
+            return true.into();
+        };
+        size
+    } else {
+        let mut rect = RECT::default();
+        if GetClientRect(hwnd, &mut rect).is_err() {
+            return true.into();
+        }
+        (rect.right - rect.left, rect.bottom - rect.top)
+    };
+    if width < 200 || height < 200 {
         return true.into();
     }
+    // An empty title no longer discards the window here:
+    // `select_applications` falls back to the executable's game name
+    // for real main windows.
     let mut text = [0u16; 512];
     let len = GetWindowTextW(hwnd, &mut text);
-    if len > 0 {
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
-        let monitor_area = if GetMonitorInfoW(monitor, &mut info).as_bool() {
-            let mon = info.rcMonitor;
-            (mon.right - mon.left).max(0) as u64 * (mon.bottom - mon.top).max(0) as u64
-        } else {
-            0
-        };
-        let candidates = &mut *(data.0 as *mut Vec<Candidate>);
-        candidates.push(Candidate {
-            pid,
-            title: String::from_utf16_lossy(&text[..len as usize]),
-            area: (rect.right - rect.left) as u64 * (rect.bottom - rect.top) as u64,
-            monitor_area,
-            owned: GetWindow(hwnd, GW_OWNER).is_ok(),
-        });
-    }
+    let title = if len > 0 {
+        String::from_utf16_lossy(&text[..len as usize])
+    } else {
+        String::new()
+    };
+    let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    let monitor_area = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+        let mon = info.rcMonitor;
+        (mon.right - mon.left).max(0) as u64 * (mon.bottom - mon.top).max(0) as u64
+    } else {
+        0
+    };
+    let candidates = &mut *(data.0 as *mut Vec<Candidate>);
+    candidates.push(Candidate {
+        pid,
+        title,
+        area: width.max(0) as u64 * height.max(0) as u64,
+        monitor_area,
+        owned: GetWindow(hwnd, GW_OWNER).is_ok(),
+        minimized,
+    });
     true.into()
 }
 
@@ -149,16 +187,23 @@ fn select_applications(
     memory_mb: &HashMap<String, u64>,
 ) -> Vec<(CaptureApplication, u32)> {
     let filenames: HashMap<_, _> = processes.iter().map(|p| (p.pid, &p.exe)).collect();
+    let default_games: std::collections::HashSet<String> = encore_common::default_games()
+        .iter()
+        .map(|g| g.to_ascii_lowercase())
+        .collect();
     let mut selected: HashMap<String, (String, Candidate)> = HashMap::new();
     for candidate in candidates {
         let Some(exe) = filenames.get(&candidate.pid) else {
             continue;
         };
         let key = exe.to_ascii_lowercase();
-        if !processes::valid_executable(exe)
-            || candidate.title.trim().is_empty()
-            || SHELL_DENYLIST.contains(&key.as_str())
-        {
+        if !processes::valid_executable(exe) || SHELL_DENYLIST.contains(&key.as_str()) {
+            continue;
+        }
+        // Empty title: accepted for a real main window (unowned
+        // top-level) with the executable's game name as the title;
+        // owned dialogs still need a title of their own.
+        if candidate.title.trim().is_empty() && candidate.owned {
             continue;
         }
         let rank = |w: &Candidate| (!w.owned, w.area, std::cmp::Reverse(w.title.clone()));
@@ -182,14 +227,25 @@ fn select_applications(
                 .get(&exe.to_ascii_lowercase())
                 .copied()
                 .unwrap_or(0);
-            let big = fullscreen || coverage >= BIG_COVERAGE || memory >= BIG_MEMORY_MB;
+            // A known/default game is always a main entry, minimized
+            // or 4:3 with unreadable memory included: the initial
+            // list must never hide the game the user opened this for.
+            let known_game = default_games.contains(&exe.to_ascii_lowercase());
+            let big = fullscreen || coverage >= BIG_COVERAGE || memory >= BIG_MEMORY_MB || known_game;
+            let title = if window.title.trim().is_empty() {
+                encore_common::pretty_game_name(&exe)
+            } else {
+                window.title
+            };
             (
                 CaptureApplication {
                     exe,
-                    title: window.title,
+                    title,
                     memory_mb: memory,
                     fullscreen,
                     big,
+                    minimized: window.minimized,
+                    window_missing: false,
                     icon: None,
                 },
                 window.pid,
@@ -197,12 +253,45 @@ fn select_applications(
         })
         .collect();
     result.sort_by(|(a, _), (b, _)| {
-        b.fullscreen
-            .cmp(&a.fullscreen)
+        let known = |app: &CaptureApplication| default_games.contains(&app.exe.to_ascii_lowercase());
+        known(b)
+            .cmp(&known(a))
+            .then(b.fullscreen.cmp(&a.fullscreen))
             .then(b.memory_mb.cmp(&a.memory_mb))
             .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
     result
+}
+
+/// Known/default games whose process is running but whose window
+/// never became a picker entry: `(exe, pid)` for the UI's recovery
+/// row. Pure over the process list so the selection is testable.
+fn missing_default_games(
+    processes: &[ProcessInfo],
+    selected_exes: &std::collections::HashSet<String>,
+) -> Vec<(String, u32)> {
+    let default_games: std::collections::HashSet<String> = encore_common::default_games()
+        .iter()
+        .map(|g| g.to_ascii_lowercase())
+        .collect();
+    let mut by_exe: HashMap<String, (String, u32)> = HashMap::new();
+    for process in processes {
+        let key = process.exe.to_ascii_lowercase();
+        if !default_games.contains(&key)
+            || selected_exes.contains(&key)
+            || !processes::valid_executable(&process.exe)
+            || SHELL_DENYLIST.contains(&key.as_str())
+        {
+            continue;
+        }
+        by_exe
+            .entry(key)
+            .and_modify(|(_, pid)| *pid = (*pid).min(process.pid))
+            .or_insert_with(|| (process.exe.clone(), process.pid));
+    }
+    let mut missing: Vec<(String, u32)> = by_exe.into_values().collect();
+    missing.sort_by_key(|(exe, _)| exe.to_ascii_lowercase());
+    missing
 }
 
 // --- Detection diagnostic ---------------------------------------------------
@@ -219,7 +308,7 @@ unsafe extern "system" fn collect_hwnd(hwnd: HWND, data: LPARAM) -> windows::cor
 fn window_facts(
     hwnd_raw: usize,
     by_pid_first: &HashMap<u32, String>,
-    pids_second: &std::collections::HashSet<u32>,
+    by_pid_second: &HashMap<u32, String>,
     memory_mb: &HashMap<String, u64>,
     own_pid: u32,
 ) -> encore_common::diagnostics::WindowFacts {
@@ -268,7 +357,17 @@ fn window_facts(
         } else {
             0
         };
-        let exe = by_pid_first.get(&pid).cloned();
+        // Same resolution order as the live picker: first snapshot,
+        // second snapshot, then the image-name fallback.
+        let exe = by_pid_first
+            .get(&pid)
+            .or_else(|| by_pid_second.get(&pid))
+            .cloned()
+            .or_else(|| {
+                (pid != 0 && pid != own_pid)
+                    .then(|| processes::exe_name_for_pid(pid))
+                    .flatten()
+            });
         let memory = exe
             .as_ref()
             .and_then(|exe| memory_mb.get(&exe.to_ascii_lowercase()).copied());
@@ -277,7 +376,7 @@ fn window_facts(
             pid,
             exe,
             pid_in_first_snapshot: by_pid_first.contains_key(&pid),
-            pid_in_second_snapshot: pids_second.contains(&pid),
+            pid_in_second_snapshot: by_pid_second.contains_key(&pid),
             visible: IsWindowVisible(hwnd).as_bool(),
             minimized: IsIconic(hwnd).as_bool(),
             zoomed: IsZoomed(hwnd).as_bool(),
@@ -311,14 +410,14 @@ pub fn detection_diagnostic(games: &[String]) -> Result<String, String> {
     }
     .map_err(|e| format!("Could not enumerate windows for the picker diagnostic: {e}"))?;
     let processes_second = processes::snapshot();
-    let pids_second: std::collections::HashSet<u32> =
-        processes_second.iter().map(|p| p.pid).collect();
+    let by_pid_second: HashMap<u32, String> =
+        processes_second.iter().map(|p| (p.pid, p.exe.clone())).collect();
     let memory = memory_by_exe(&processes_second);
     let own_pid = std::process::id();
     let foreground = unsafe { GetForegroundWindow() }.0 as usize;
     let facts: Vec<_> = hwnds
         .iter()
-        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &pids_second, &memory, own_pid))
+        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &by_pid_second, &memory, own_pid))
         .collect();
     let decisions = picker_decisions(&facts, own_pid, SHELL_DENYLIST);
 
@@ -348,11 +447,12 @@ pub fn detection_diagnostic(games: &[String]) -> Result<String, String> {
         };
         accepted += 1;
         out.push_str(&format!(
-            "- exe={} title=\"{}\" fullscreen={} big={} coverage={:.3} memory_mb={}\n",
+            "- exe={} title=\"{}\" fullscreen={} big={} minimized={} coverage={:.3} memory_mb={}\n",
             window.exe.as_deref().unwrap_or("-"),
             window.title.chars().take(80).collect::<String>(),
             fullscreen,
             big,
+            window.minimized,
             window.coverage(),
             window.memory_mb.map(|v| v.to_string()).unwrap_or_else(|| "-".into()),
         ));
@@ -397,7 +497,7 @@ pub fn detection_diagnostic(games: &[String]) -> Result<String, String> {
 }
 
 pub fn running_applications() -> Result<Vec<CaptureApplication>, String> {
-    let processes = processes::snapshot();
+    let mut processes = processes::snapshot();
     let mut candidates = Vec::<Candidate>::new();
     unsafe {
         EnumWindows(
@@ -406,18 +506,66 @@ pub fn running_applications() -> Result<Vec<CaptureApplication>, String> {
         )
     }
     .map_err(|e| format!("Could not list running applications: {e}"))?;
+    // Snapshot race: a window whose pid the first snapshot missed
+    // gets a second snapshot, then the image-name fallback, instead
+    // of vanishing from the list.
+    let known_pids: std::collections::HashSet<u32> = processes.iter().map(|p| p.pid).collect();
+    let missing_pids: Vec<u32> = candidates
+        .iter()
+        .map(|c| c.pid)
+        .filter(|pid| !known_pids.contains(pid))
+        .collect();
+    if !missing_pids.is_empty() {
+        let second = processes::snapshot();
+        let second_by_pid: HashMap<u32, &ProcessInfo> =
+            second.iter().map(|p| (p.pid, p)).collect();
+        for pid in missing_pids {
+            if let Some(process) = second_by_pid.get(&pid) {
+                processes.push(ProcessInfo {
+                    pid: process.pid,
+                    parent: process.parent,
+                    exe: process.exe.clone(),
+                });
+            } else if let Some(exe) = processes::exe_name_for_pid(pid) {
+                processes.push(ProcessInfo { pid, parent: 0, exe });
+            }
+        }
+    }
     let memory = memory_by_exe(&processes);
     let mut icons: HashMap<String, Option<String>> = HashMap::new();
-    Ok(select_applications(candidates, &processes, &memory)
-        .into_iter()
-        .map(|(mut app, pid)| {
-            app.icon = icons
-                .entry(app.exe.to_ascii_lowercase())
-                .or_insert_with(|| icon_data_url(pid))
-                .clone();
-            app
-        })
-        .collect())
+    let mut applications: Vec<CaptureApplication> =
+        select_applications(candidates, &processes, &memory)
+            .into_iter()
+            .map(|(mut app, pid)| {
+                app.icon = icons
+                    .entry(app.exe.to_ascii_lowercase())
+                    .or_insert_with(|| icon_data_url(pid))
+                    .clone();
+                app
+            })
+            .collect();
+    // Recovery entries: a known game's process is running but no
+    // window passed the gates. The UI names it and offers to add
+    // the exe anyway, browse for it, or copy the diagnostic.
+    let selected_exes: std::collections::HashSet<String> =
+        applications.iter().map(|a| a.exe.to_ascii_lowercase()).collect();
+    for (exe, pid) in missing_default_games(&processes, &selected_exes) {
+        let icon = icons
+            .entry(exe.to_ascii_lowercase())
+            .or_insert_with(|| icon_data_url(pid))
+            .clone();
+        applications.push(CaptureApplication {
+            title: encore_common::pretty_game_name(&exe),
+            memory_mb: memory.get(&exe.to_ascii_lowercase()).copied().unwrap_or(0),
+            exe,
+            fullscreen: false,
+            big: true,
+            minimized: false,
+            window_missing: true,
+            icon,
+        });
+    }
+    Ok(applications)
 }
 
 // --- Executable icons ------------------------------------------------------
@@ -660,6 +808,7 @@ mod tests {
             area,
             monitor_area,
             owned,
+            minimized: false,
         }
     }
 
@@ -749,6 +898,59 @@ mod tests {
         );
         assert!(apps[2].0.big, "memory alone counts as big");
         assert!(!apps[3].0.big, "small light app is not big");
+    }
+
+    #[test]
+    fn picker_lists_minimized_known_game_with_empty_title_as_main() {
+        // CS2 alt-tabbed out of exclusive fullscreen: restored area
+        // 1280x960 on a 2560x1440 monitor, unreadable memory, empty
+        // title. It must appear in the initial list, named by exe.
+        let processes = vec![
+            ProcessInfo { pid: 1, parent: 0, exe: "cs2.exe".into() },
+            ProcessInfo { pid: 2, parent: 0, exe: "notepad.exe".into() },
+        ];
+        let monitor = 2560 * 1440;
+        let mut cs2 = window(1, "", 1280 * 960, monitor, false);
+        cs2.minimized = true;
+        let apps = select_applications(
+            vec![window(2, "Notes", 400 * 300, monitor, false), cs2],
+            &processes,
+            &HashMap::new(),
+        );
+        assert_eq!(apps.len(), 2);
+        let (cs2_app, _) = &apps[0];
+        assert_eq!(cs2_app.exe, "cs2.exe");
+        assert_eq!(cs2_app.title, "Counter-Strike 2");
+        assert!(cs2_app.minimized);
+        assert!(cs2_app.big, "known game is a main entry even minimized at 4:3");
+        assert!(!cs2_app.window_missing);
+        assert!(!apps[1].0.big);
+    }
+
+    #[test]
+    fn picker_empty_title_owned_dialog_still_discards() {
+        let processes = vec![ProcessInfo { pid: 1, parent: 0, exe: "cs2.exe".into() }];
+        let monitor = 1920 * 1080;
+        let apps = select_applications(
+            vec![window(1, "", 800 * 600, monitor, true)],
+            &processes,
+            &HashMap::new(),
+        );
+        assert!(apps.is_empty(), "an untitled owned dialog is not the game");
+    }
+
+    #[test]
+    fn missing_default_games_names_running_games_without_windows() {
+        let processes = vec![
+            ProcessInfo { pid: 5, parent: 0, exe: "cs2.exe".into() },
+            ProcessInfo { pid: 3, parent: 5, exe: "cs2.exe".into() },
+            ProcessInfo { pid: 7, parent: 0, exe: "RocketLeague.exe".into() },
+            ProcessInfo { pid: 9, parent: 0, exe: "notepad.exe".into() },
+        ];
+        let selected: std::collections::HashSet<String> =
+            ["rocketleague.exe".to_string()].into_iter().collect();
+        let missing = missing_default_games(&processes, &selected);
+        assert_eq!(missing, [("cs2.exe".to_string(), 3)]);
     }
 
     #[test]

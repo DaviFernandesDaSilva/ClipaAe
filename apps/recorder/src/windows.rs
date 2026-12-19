@@ -211,13 +211,38 @@ fn format_status_text(st: &RecorderStatus, language: encore_common::Language) ->
     }
     let recording = if pt { "Gravando" } else { "Recording" };
     let saving_clip = if pt { "Salvando clip..." } else { "Saving clip..." };
+    // Idle with a named detection state says what is actually
+    // happening (minimized game, unlisted known game, capture
+    // failure) instead of a generic "ready".
+    let idle_text = match &st.detection {
+        Some(detection) => {
+            use encore_common::diagnostics::DetectionKind;
+            let name = detection
+                .name
+                .as_deref()
+                .or(detection.exe.as_deref())
+                .unwrap_or(if pt { "Jogo" } else { "Game" });
+            match detection.kind {
+                DetectionKind::MinimizedWaiting => {
+                    if pt { format!("{name} minimizado") } else { format!("{name} minimized") }
+                }
+                DetectionKind::KnownGameNotListed => {
+                    if pt { format!("{name} aberto, fora da lista") } else { format!("{name} running, not listed") }
+                }
+                DetectionKind::NotCapturable => {
+                    if pt { format!("{name} detectado, sem captura") } else { format!("{name} detected, not capturable") }
+                }
+            }
+        }
+        None => if pt { "Pronto para capturar".into() } else { "Ready to capture".into() },
+    };
     let tip = match st.state {
-        RecorderState::Idle => format!("ClipaAe - {} ({:?})", if pt { "Pronto" } else { "Ready" }, st.mode),
+        RecorderState::Idle => format!("ClipaAe - {idle_text}"),
         RecorderState::Recording => format!("ClipaAe - {recording} {}", st.target.as_deref().unwrap_or("")),
         RecorderState::Saving => format!("ClipaAe - {saving_clip}"),
     };
     let menu = match st.state {
-        RecorderState::Idle => format!("Status: {}", if pt { "Pronto para capturar" } else { "Ready to capture" }),
+        RecorderState::Idle => format!("Status: {idle_text}"),
         RecorderState::Recording => format!("Status: {recording} {}", st.target.as_deref().unwrap_or("")),
         RecorderState::Saving => format!("Status: {saving_clip}"),
     };
@@ -502,6 +527,7 @@ pub fn main() {
         config_problem,
         storage_problem: probe_storage_problem(),
         last_capture_error: None,
+        detection: None,
         audio_routing: None,
     }));
     let cfg_shared = Arc::new(Mutex::new(initial_cfg.clone()));

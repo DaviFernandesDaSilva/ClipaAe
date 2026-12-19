@@ -31,6 +31,41 @@ pub fn snapshot() -> Vec<ProcessInfo> {
     out
 }
 
+/// Resolve one pid's executable file name through its image path.
+/// Snapshot-race fallback for top-level window owners the Toolhelp
+/// snapshot missed: `PROCESS_QUERY_LIMITED_INFORMATION` only, never
+/// `PROCESS_VM_READ`, and the result is validated as a bare `.exe`
+/// file name before it can name a game.
+pub fn exe_name_for_pid(pid: u32) -> Option<String> {
+    use windows::core::PWSTR;
+    use windows::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let queried = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        );
+        let _ = CloseHandle(handle);
+        queried.ok()?;
+        if len == 0 {
+            return None;
+        }
+        let path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+        let exe = path.rsplit(['\\', '/']).next()?.to_string();
+        valid_executable(&exe).then_some(exe)
+    }
+}
+
 pub fn valid_executable(exe: &str) -> bool {
     exe.len() > 4 && exe.to_ascii_lowercase().ends_with(".exe")
         && !exe.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))

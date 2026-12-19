@@ -13,6 +13,10 @@ pub struct CaptureApplication {
     #[serde(default = "default_big")]
     pub big: bool,
     #[serde(default)]
+    pub minimized: bool,
+    #[serde(default)]
+    pub window_missing: bool,
+    #[serde(default)]
     pub icon: Option<String>,
 }
 

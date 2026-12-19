@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, FolderOpen, Gamepad2, Plus, RefreshCw } from 'lucide-react';
-import { listCaptureApplications, pickGameExecutable } from '../api';
+import { getDetectionDiagnostic, listCaptureApplications, pickGameExecutable } from '../api';
 import type { CaptureApplication } from '../types';
 import { usePlatform } from '../platform';
 import { useT } from '../i18n';
@@ -30,6 +30,10 @@ export function GamePicker({ games, onAdd, autoOpen = false, immediate = false }
   const [manual, setManual] = useState('');
   const [manualError, setManualError] = useState<string | null>(null);
   const [addedMessage, setAddedMessage] = useState<string | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagMessage, setDiagMessage] = useState<string | null>(null);
+  const [diagError, setDiagError] = useState<string | null>(null);
+  const [diagText, setDiagText] = useState<string | null>(null);
   const refreshing = useRef(false);
   const hasGame = (exe: string) => games.some((game) => game.toLowerCase() === exe.toLowerCase());
 
@@ -105,16 +109,45 @@ export function GamePicker({ games, onAdd, autoOpen = false, immediate = false }
     setManual('');
   };
 
+  const copyDiagnostic = async () => {
+    if (diagBusy) return;
+    setDiagBusy(true);
+    setDiagMessage(null);
+    setDiagError(null);
+    setDiagText(null);
+    try {
+      const text = await getDetectionDiagnostic();
+      try {
+        await navigator.clipboard.writeText(text);
+        setDiagMessage(t('settings.diagnostics.detectionCopied'));
+      } catch {
+        // No clipboard access: show the report for manual copying
+        // instead of failing silently.
+        setDiagText(text);
+      }
+    } catch (e) {
+      setDiagError(t('settings.diagnostics.detectionCopyFailed', { error: String(e) }));
+    } finally {
+      setDiagBusy(false);
+    }
+  };
+
   const query = search.trim().toLowerCase();
+  // Window entries list normally; window-missing entries (a known
+  // game's process runs but no window passed) get recovery rows.
+  const windowApps = applications.filter((app) => !app.window_missing);
+  const missingApps = applications.filter((app) => app.window_missing
+    && (!query || `${app.title} ${app.exe} ${prettyGameName(app.exe)}`.toLowerCase().includes(query)));
   // Searching looks at every application; browsing shows only the big
-  // ones (fullscreen, large window, or heavy) until "show all" is on.
-  const visible = applications.filter((app) => {
+  // ones (fullscreen, large window, heavy, or a known game) until
+  // "show all" is on. A known game never hides behind the filter.
+  const visible = windowApps.filter((app) => {
     if (query) {
       return `${app.title} ${app.exe} ${prettyGameName(app.exe)}`.toLowerCase().includes(query);
     }
-    return showAll || app.big;
+    return showAll || app.big || knownGameName(app.exe) !== undefined;
   });
-  const hiddenCount = applications.filter((app) => !app.big).length;
+  const hiddenCount = windowApps.filter((app) => !app.big && knownGameName(app.exe) === undefined).length;
 
   return (
     <div className="game-picker">
@@ -137,39 +170,74 @@ export function GamePicker({ games, onAdd, autoOpen = false, immediate = false }
           </button>
         </div>
         {loading ? <p className="capture-mode-help" role="status">{t('gamepicker.loadingApps')}</p>
-          : !error && visible.length === 0 ? <p className="capture-mode-help" role="status">
+          : !error && visible.length === 0 && missingApps.length === 0 ? <p className="capture-mode-help" role="status">
             {applications.length === 0 ? t('gamepicker.noWindows')
               : t('gamepicker.noMatches')}
           </p>
-          : <ul className="running-games">
-            {visible.map((app) => {
-              const added = hasGame(app.exe);
-              const displayName = knownGameName(app.exe) ?? app.title;
-              return <li key={app.exe.toLowerCase()}>
-                <span className="running-game-icon" aria-hidden="true">
-                  {app.icon
-                    ? <img src={app.icon} alt="" width={28} height={28} />
-                    : <Gamepad2 size={20} />}
-                </span>
-                <div className="running-game-info">
-                  <strong>{displayName}</strong>
-                  <span className="running-game-meta">
-                    <span className="mono">{app.exe}</span>
-                    {app.fullscreen && <span className="app-badge">{t('gamepicker.fullscreen')}</span>}
+          : <>
+            {visible.length > 0 && <ul className="running-games">
+              {visible.map((app) => {
+                const added = hasGame(app.exe);
+                const displayName = knownGameName(app.exe) ?? (app.title.trim() ? app.title : prettyGameName(app.exe));
+                return <li key={app.exe.toLowerCase()}>
+                  <span className="running-game-icon" aria-hidden="true">
+                    {app.icon
+                      ? <img src={app.icon} alt="" width={28} height={28} />
+                      : <Gamepad2 size={20} />}
                   </span>
+                  <div className="running-game-info">
+                    <strong>{displayName}</strong>
+                    <span className="running-game-meta">
+                      <span className="mono">{app.exe}</span>
+                      {app.fullscreen && <span className="app-badge">{t('gamepicker.fullscreen')}</span>}
+                      {app.minimized && <span className="app-badge">{t('gamepicker.minimized')}</span>}
+                    </span>
+                  </div>
+                  <button type="button" className="btn-secondary" disabled={added || adding !== null}
+                    aria-label={added ? t('gamepicker.addedAria', { title: displayName }) : t('gamepicker.addAria', { title: displayName })} onClick={() => void add(app.exe, app.icon)}>
+                    {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
+                  </button>
+                </li>;
+              })}
+            </ul>}
+            {visible.length === 0 && !error && <p className="capture-mode-help" role="status">
+              {t('gamepicker.noMatches')}
+            </p>}
+            {missingApps.map((app) => {
+              const added = hasGame(app.exe);
+              const displayName = knownGameName(app.exe) ?? prettyGameName(app.exe);
+              return <div key={app.exe.toLowerCase()} className="game-picker-recovery">
+                <p className="capture-mode-help" role="status">
+                  {t('gamepicker.windowMissing', { name: displayName })}
+                </p>
+                <div className="game-picker-recovery-actions">
+                  <button type="button" className="btn-secondary" disabled={added || adding !== null}
+                    onClick={() => void add(app.exe, app.icon)}>
+                    {added ? <Check size={14} /> : <Plus size={14} />}
+                    {added ? t('gamepicker.addedBtn') : t('gamepicker.addAnyway', { exe: app.exe })}
+                  </button>
+                  <button type="button" className="btn-secondary" disabled={browsing} onClick={() => void browse()}>
+                    <FolderOpen size={14} /> {browsing ? t('gamepicker.choosing') : windows ? t('gamepicker.browseExe') : t('gamepicker.browseApp')}
+                  </button>
+                  <button type="button" className="btn-secondary" disabled={diagBusy} onClick={() => void copyDiagnostic()}>
+                    {diagBusy ? t('settings.diagnostics.copyingDetection') : t('gamepicker.copyDiagnostic')}
+                  </button>
                 </div>
-                <button type="button" className="btn-secondary" disabled={added || adding !== null}
-                  aria-label={added ? t('gamepicker.addedAria', { title: app.title }) : t('gamepicker.addAria', { title: app.title })} onClick={() => void add(app.exe, app.icon)}>
-                  {added ? <Check size={14} /> : <Plus size={14} />} {added ? t('gamepicker.addedBtn') : t('gamepicker.addBtn')}
-                </button>
-              </li>;
+              </div>;
             })}
-          </ul>}
+            {diagMessage && <p className="capture-mode-help" role="status">{diagMessage}</p>}
+            {diagError && <p className="update-error" role="alert">{diagError}</p>}
+            {diagText && <>
+              <p className="update-error" role="alert">{t('settings.diagnostics.detectionManual')}</p>
+              <textarea className="game-picker-diagnostic-text" readOnly value={diagText} rows={8}
+                onFocus={(e) => e.currentTarget.select()} />
+            </>}
+          </>}
         {!loading && !query && hiddenCount > 0 && (
           <button type="button" className="btn-secondary game-picker-show-all" aria-expanded={showAll}
             onClick={() => setShowAll(!showAll)}>
             {showAll ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-            {showAll ? t('gamepicker.showBigOnly') : t('gamepicker.showAll')}
+            {showAll ? t('gamepicker.showBigOnly') : t('gamepicker.showAll', { count: hiddenCount })}
           </button>
         )}
       </div>}

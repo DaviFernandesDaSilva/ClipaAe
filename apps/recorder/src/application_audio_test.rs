@@ -134,6 +134,7 @@ fn application_audio_filters_tree_and_reconnects() {
             config_problem: None,
             storage_problem: None,
             last_capture_error: None,
+            detection: None,
             audio_routing: None,
     }));
     let stop = Arc::new(AtomicBool::new(false));

@@ -5,6 +5,21 @@ const calls = (page: Page, command: string) => page.evaluate(
   (name) => window.__uiCalls.filter((call) => call.command === name), command,
 );
 
+async function stubClipboard(page: Page) {
+  await page.addInitScript(() => {
+    const clipboard = {
+      writeText: async (text: string) => {
+        (window as unknown as { __copiedText?: string }).__copiedText = text;
+      },
+    };
+    Object.defineProperty(navigator, 'clipboard', { value: clipboard, configurable: true });
+  });
+}
+
+const copiedText = (page: Page) => page.evaluate(
+  () => (window as unknown as { __copiedText?: string }).__copiedText,
+);
+
 test('adds a running game by its window title, prevents duplicates and only scans on request', async ({ page }, testInfo) => {
   // Library icons pre-cached so the icon backfill does not scan
   // on load; this test measures the picker's own scan discipline.
@@ -391,4 +406,115 @@ test('config problem banner shows the human text and dismisses', async ({ page }
   await expect(page.getByText('Your settings file could not be read. ClipaAe is using defaults for now.')).toBeVisible();
   await page.getByRole('button', { name: 'Dismiss', exact: true }).click();
   await expect(page.getByText('Your settings file could not be read. ClipaAe is using defaults for now.')).toHaveCount(0);
+});
+
+test('picker lists a minimized known game with badge, name fallback and hidden count', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    config: { games: ['RocketLeague.exe'] },
+    captureApplications: [
+      // Minimized CS2: empty title, unreadable memory, not big. The
+      // known-game rule keeps it in the initial list anyway.
+      { exe: 'cs2.exe', title: '', memory_mb: 0, fullscreen: false, big: false, minimized: true, icon: null },
+      { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
+    ],
+  });
+  await page.getByRole('button', { name: 'Add game', exact: true }).click();
+  await expect(page.locator('.running-games strong', { hasText: 'Counter-Strike 2' })).toBeVisible();
+  await expect(page.getByText('minimized', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show all applications (1 hidden)', exact: true })).toBeVisible();
+  await expect(page.getByText('Untitled - Notepad', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Add Counter-Strike 2', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('cs2.exe');
+  expect(errors).toEqual([]);
+});
+
+test('picker show-all button names the hidden count and reveals them', async ({ page }) => {
+  await mockDesktop(page, {
+    idle: true,
+    captureApplications: [
+      { exe: 'Brawlhalla.exe', title: 'Brawlhalla', memory_mb: 2442, fullscreen: true, big: true, icon: null },
+      { exe: 'notepad.exe', title: 'Untitled - Notepad', memory_mb: 12, fullscreen: false, big: false, icon: null },
+      { exe: 'calc.exe', title: 'Calculator', memory_mb: 30, fullscreen: false, big: false, icon: null },
+    ],
+  });
+  await page.getByRole('button', { name: 'Add game', exact: true }).click();
+  const showAll = page.getByRole('button', { name: 'Show all applications (2 hidden)', exact: true });
+  await expect(showAll).toBeVisible();
+  await expect(page.getByText('Calculator', { exact: true })).toHaveCount(0);
+  await showAll.click();
+  await expect(page.getByText('Calculator', { exact: true })).toBeVisible();
+  await expect(page.getByText('Untitled - Notepad', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show main applications only', exact: true })).toBeVisible();
+});
+
+test('picker recovery row adds a running known game whose window never appeared', async ({ page }) => {
+  await stubClipboard(page);
+  const errors = await mockDesktop(page, {
+    idle: true,
+    config: { games: ['RocketLeague.exe'] },
+    captureApplications: [
+      { exe: 'cs2.exe', title: 'Counter-Strike 2', memory_mb: 3000, fullscreen: false, big: true, minimized: false, window_missing: true, icon: null },
+    ],
+    detectionDiagnostic: 'RECOVERY-DIAGNOSTIC',
+  });
+  await page.getByRole('button', { name: 'Add game', exact: true }).click();
+  await expect(page.getByText("Counter-Strike 2 is running, but its window didn't show up.", { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Copy diagnostic', exact: true }).click();
+  await expect(page.getByText('Detection diagnostic copied. Paste it in your report.')).toBeVisible();
+  expect(await copiedText(page)).toBe('RECOVERY-DIAGNOSTIC');
+  await page.getByRole('button', { name: 'Add cs2.exe anyway', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('cs2.exe');
+  expect(errors).toEqual([]);
+});
+
+test('header names a minimized game instead of no game detected', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    detection: { kind: 'minimized_waiting', exe: 'cs2.exe', name: 'Counter-Strike 2', detail: null, reason: null },
+  });
+  await expect(page.getByText('Counter-Strike 2 is minimized — go back to the game to record', { exact: true })).toBeVisible();
+  await expect(page.getByText('No game detected', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add game', exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('header offers an explicit add for a known game running outside the list', async ({ page }) => {
+  const errors = await mockDesktop(page, {
+    idle: true,
+    config: { games: ['RocketLeague.exe'] },
+    detection: { kind: 'known_game_not_listed', exe: 'cs2.exe', name: 'Counter-Strike 2', detail: null, reason: null },
+    captureApplications: [
+      { exe: 'cs2.exe', title: 'Counter-Strike 2', memory_mb: 3000, fullscreen: true, big: true, icon: null },
+    ],
+  });
+  await expect(page.getByText('Counter-Strike 2 is running but not in your games', { exact: true })).toBeVisible();
+  // Nothing was added silently before the click.
+  expect(await calls(page, 'save_config')).toHaveLength(0);
+  await page.getByRole('button', { name: 'Add Counter-Strike 2', exact: true }).click();
+  await expect.poll(async () => (await calls(page, 'save_config')).length).toBeGreaterThan(0);
+  expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('cs2.exe');
+  await expect(page.getByText('ClipaAe recording — Counter-Strike 2', { exact: true })).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test('header names a detected-but-not-capturable game and copies its diagnostic', async ({ page }) => {
+  await stubClipboard(page);
+  const errors = await mockDesktop(page, {
+    idle: true,
+    detection: {
+      kind: 'not_capturable', exe: 'cs2.exe', name: 'Counter-Strike 2',
+      detail: 'CreateForWindow failed (HRESULT 0x80070005)', reason: 'capture_start_failed',
+    },
+    detectionDiagnostic: 'NOT-CAPTURABLE-DIAGNOSTIC',
+  });
+  await expect(page.getByText("Counter-Strike 2 was detected but can't be captured", { exact: true })).toBeVisible();
+  await expect(page.locator('.status-pill')).toHaveAttribute('title', /HRESULT 0x80070005/);
+  await page.getByRole('button', { name: 'Copy diagnostic', exact: true }).click();
+  await expect(page.getByText('Detection diagnostic copied. Paste it in your report.')).toBeVisible();
+  expect(await copiedText(page)).toBe('NOT-CAPTURABLE-DIAGNOSTIC');
+  expect(await calls(page, 'get_detection_diagnostic')).toHaveLength(1);
+  expect(errors).toEqual([]);
 });

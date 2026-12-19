@@ -107,6 +107,12 @@ pub struct RecorderStatus {
     /// collapses into "no game".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_capture_error: Option<String>,
+    /// Named game-detection state when capture is not running for a
+    /// specific, actionable reason (minimized game waiting, known
+    /// game running outside the list, detected but not capturable).
+    /// `None` while capturing or when no game is involved at all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detection: Option<crate::diagnostics::DetectionStatus>,
     /// Audio routing of the current (or last) replay capture session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_routing: Option<crate::diagnostics::AudioRoutingInfo>,

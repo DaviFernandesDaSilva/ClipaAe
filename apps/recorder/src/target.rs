@@ -9,7 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use encore_common::diagnostics::{
-    exe_in_games, format_window_line, recorder_decision, RecorderDecision, WindowFacts,
+    best_discard_reason, detection_state, exe_in_games, first_unlisted_known, format_window_line,
+    recorder_decision, DetectionInputs, RecorderDecision, WindowFacts,
 };
 use encore_common::ipc::{AdminGameStatus, RecorderState, RecorderStatus};
 use encore_common::processes::{current_process_elevated, process_elevation, ProcessElevation};
@@ -649,44 +650,179 @@ fn select_game_window(
     })
 }
 
-fn enumerate_game_windows(games: &[String], preferred: Option<Target>) -> Vec<GameWindow> {
-    let processes = procs::snapshot();
+/// Restored size of a minimized window from `GetWindowPlacement`'s
+/// `rcNormalPosition`. `length` must carry the struct size or the
+/// call fails; `showCmd` is a plain `u32` in windows 0.62.2, so
+/// minimized-ness comes from `IsIconic`, never a `showCmd` compare.
+fn restored_size(hwnd: HWND) -> Option<(i32, i32)> {
+    let mut placement = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    unsafe { GetWindowPlacement(hwnd, &mut placement) }.ok()?;
+    let rect = placement.rcNormalPosition;
+    Some((rect.right - rect.left, rect.bottom - rect.top))
+}
+
+/// Name every window-owner pid the first snapshot missed: a second
+/// snapshot first, then the image-name fallback for pids still
+/// unknown. A game that started between the snapshot and the window
+/// enumeration must not be discarded as `pid_missing_snapshot`.
+fn resolve_window_exes(pids: &[u32], processes: &mut HashMap<u32, String>) {
+    let missing: Vec<u32> = pids
+        .iter()
+        .copied()
+        .filter(|pid| *pid != 0 && !processes.contains_key(pid))
+        .collect();
+    if missing.is_empty() {
+        return;
+    }
+    let second = procs::snapshot();
+    for pid in &missing {
+        if let Some(exe) = second.get(pid) {
+            processes.insert(*pid, exe.clone());
+        }
+    }
+    for pid in missing {
+        if !processes.contains_key(&pid) {
+            if let Some(exe) = encore_common::processes::exe_name_for_pid(pid) {
+                processes.insert(pid, exe);
+            }
+        }
+    }
+}
+
+/// One supervisor scan: the capturable/minimized candidates plus the
+/// facts the named detection states are decided from.
+struct GameScan {
+    candidates: Vec<GameWindow>,
+    /// A listed game's process runs but no window passed the gates:
+    /// `(exe, best discard reason)`.
+    listed_without_window: Option<(String, &'static str)>,
+    /// A known/default game's process runs outside the games list.
+    unlisted_known: Option<String>,
+}
+
+fn scan_game_windows(games: &[String], ignored: &[String]) -> GameScan {
+    let mut processes = procs::snapshot();
+    let windows = Window::enumerate().unwrap_or_default();
+    let enumerated: HashSet<usize> =
+        windows.iter().map(|w| w.as_raw_hwnd() as usize).collect();
+    let raw: Vec<(usize, u32)> = windows
+        .iter()
+        .filter_map(|w| w.process_id().ok().map(|pid| (w.as_raw_hwnd() as usize, pid)))
+        .collect();
+    let pids: Vec<u32> = raw.iter().map(|(_, pid)| *pid).collect();
+    resolve_window_exes(&pids, &mut processes);
+
     let mut candidates = Vec::new();
-    let Ok(windows) = Window::enumerate() else { return candidates };
-    for w in windows {
-        let Ok(pid) = w.process_id() else { continue };
-        let Some(name) = processes.get(&pid) else { continue };
+    for (hwnd_raw, pid) in &raw {
+        let Some(name) = processes.get(pid) else { continue };
         if !is_game(name, games) {
             continue;
         }
-        let target = Target { hwnd: w.as_raw_hwnd() as usize, pid };
-        let hwnd = HWND(w.as_raw_hwnd());
+        let hwnd = HWND(*hwnd_raw as *mut _);
         let minimized = unsafe { IsIconic(hwnd).as_bool() };
-        let mut rect = RECT::default();
-        if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() {
-            continue;
-        }
-        let width = rect.right - rect.left;
-        let height = rect.bottom - rect.top;
-        if (width < 200 || height < 200) && !(minimized && preferred == Some(target)) {
+        // A minimized game is judged by its restored size, never by
+        // the stub client rect and never by already being preferred:
+        // a game that starts minimized becomes the waiting target
+        // and capture assumes on restoration without reopening the app.
+        let (width, height) = if minimized {
+            let Some(size) = restored_size(hwnd) else { continue };
+            size
+        } else {
+            let mut rect = RECT::default();
+            if unsafe { GetClientRect(hwnd, &mut rect) }.is_err() {
+                continue;
+            }
+            (rect.right - rect.left, rect.bottom - rect.top)
+        };
+        if width < 200 || height < 200 {
             continue;
         }
         candidates.push(GameWindow {
-            target, name: name.clone(),
+            target: Target { hwnd: *hwnd_raw, pid: *pid },
+            name: name.clone(),
             area: width.max(0) as u64 * height.max(0) as u64,
-            owned: unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok(), minimized,
+            owned: unsafe { GetWindow(hwnd, GW_OWNER) }.is_ok(),
+            minimized,
         });
     }
-    candidates
+
+    let candidate_exes: HashSet<String> =
+        candidates.iter().map(|w| w.name.to_ascii_lowercase()).collect();
+    let mut listed_running: Vec<String> = processes
+        .values()
+        .filter(|exe| is_game(exe, games))
+        .cloned()
+        .collect();
+    listed_running.sort_by_key(|exe| exe.to_ascii_lowercase());
+    listed_running.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    let listed_without_window = listed_running
+        .iter()
+        .find(|exe| !candidate_exes.contains(&exe.to_ascii_lowercase()))
+        .map(|exe| {
+            (
+                exe.clone(),
+                discard_reason_for_exe(exe, games, &processes, &enumerated),
+            )
+        });
+    let defaults = encore_common::default_games();
+    let unlisted_known = first_unlisted_known(
+        processes.values().map(|exe| exe.as_str()),
+        games,
+        ignored,
+        &defaults,
+        &PROMPT_DENYLIST,
+    );
+    GameScan { candidates, listed_without_window, unlisted_known }
+}
+
+/// Why a listed game's windows all failed the gates, for the
+/// `NotCapturable` state. Runs only when a listed process has no
+/// candidate window, so the extra enumeration stays bounded.
+fn discard_reason_for_exe(
+    exe: &str,
+    games: &[String],
+    processes: &HashMap<u32, String>,
+    enumerated: &HashSet<usize>,
+) -> &'static str {
+    let pids: HashSet<u32> = processes
+        .iter()
+        .filter(|(_, name)| name.eq_ignore_ascii_case(exe))
+        .map(|(pid, _)| *pid)
+        .collect();
+    let mut hwnds: Vec<usize> = Vec::new();
+    if unsafe { EnumWindows(Some(collect_hwnd), LPARAM(&mut hwnds as *mut _ as isize)) }.is_err() {
+        return "window_not_enumerated";
+    }
+    let own_pid = std::process::id();
+    let decisions: Vec<RecorderDecision> = hwnds
+        .iter()
+        .filter_map(|&hwnd_raw| {
+            let hwnd = HWND(hwnd_raw as *mut _);
+            let mut pid = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+            pids.contains(&pid).then(|| {
+                let facts = window_facts(hwnd_raw, processes, processes, enumerated, own_pid);
+                recorder_decision(&facts, games)
+            })
+        })
+        .collect();
+    best_discard_reason(&decisions)
+}
+
+fn enumerate_game_windows(games: &[String]) -> Vec<GameWindow> {
+    scan_game_windows(games, &[]).candidates
 }
 
 fn foreground_hwnd() -> Option<usize> {
     Window::foreground().ok().map(|w| w.as_raw_hwnd() as usize)
 }
 
-fn find_game_window(games: &[String], preferred: Option<Target>) -> Option<GameWindow> {
-    let candidates = enumerate_game_windows(games, preferred);
-    select_game_window(&candidates, preferred.map(|p| p.pid), preferred, foreground_hwnd()).cloned()
+fn find_game_window(games: &[String], previous: Option<Target>) -> Option<GameWindow> {
+    let candidates = enumerate_game_windows(games);
+    select_game_window(&candidates, previous.map(|p| p.pid), previous, foreground_hwnd()).cloned()
 }
 
 // --- Detection diagnostic ---------------------------------------------------
@@ -703,7 +839,7 @@ unsafe extern "system" fn collect_hwnd(hwnd: HWND, data: LPARAM) -> windows::cor
 fn window_facts(
     hwnd_raw: usize,
     by_pid_first: &HashMap<u32, String>,
-    pids_second: &HashSet<u32>,
+    by_pid_second: &HashMap<u32, String>,
     enumerated: &HashSet<usize>,
     own_pid: u32,
 ) -> WindowFacts {
@@ -755,9 +891,20 @@ fn window_facts(
         WindowFacts {
             hwnd: hwnd_raw,
             pid,
-            exe: by_pid_first.get(&pid).cloned(),
+            // Same resolution order as the live scan: first snapshot,
+            // second snapshot, then the image-name fallback, so the
+            // diagnostic verdict matches the supervisor's.
+            exe: by_pid_first
+                .get(&pid)
+                .or_else(|| by_pid_second.get(&pid))
+                .cloned()
+                .or_else(|| {
+                    (pid != 0 && pid != own_pid)
+                        .then(|| encore_common::processes::exe_name_for_pid(pid))
+                        .flatten()
+                }),
             pid_in_first_snapshot: by_pid_first.contains_key(&pid),
-            pid_in_second_snapshot: pids_second.contains(&pid),
+            pid_in_second_snapshot: by_pid_second.contains_key(&pid),
             visible: IsWindowVisible(hwnd).as_bool(),
             minimized: IsIconic(hwnd).as_bool(),
             zoomed: IsZoomed(hwnd).as_bool(),
@@ -798,18 +945,16 @@ pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Res
     }
     .map_err(|e| format!("Could not enumerate windows for the diagnostic: {e}"))?;
     let processes_second = encore_common::processes::snapshot();
-    let pids_second: HashSet<u32> = processes_second.iter().map(|p| p.pid).collect();
+    let by_pid_second: HashMap<u32, String> =
+        processes_second.iter().map(|p| (p.pid, p.exe.clone())).collect();
     let own_pid = std::process::id();
     let foreground = foreground_hwnd();
     let facts: Vec<WindowFacts> = hwnds
         .iter()
-        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &pids_second, &enumerated, own_pid))
+        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &by_pid_second, &enumerated, own_pid))
         .collect();
-    // The supervisor's preferred target is thread-local, so minimized
-    // windows are judged with bootstrap rules (no preferred
-    // exception) and the report says so.
     let decisions: Vec<RecorderDecision> =
-        facts.iter().map(|f| recorder_decision(f, &cfg.games, None)).collect();
+        facts.iter().map(|f| recorder_decision(f, &cfg.games)).collect();
 
     crate::encoder::ensure_com_mta();
     let mut attempts: HashMap<usize, String> = HashMap::new();
@@ -870,7 +1015,15 @@ pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Res
     if let Some(error) = enumerate_error {
         out.push_str(&format!("window_enumerate_error: {error}\n"));
     }
-    out.push_str("note: minimized windows judged with bootstrap rules (supervisor preferred target is not visible to this scan)\n");
+    out.push_str("note: minimized windows judged by restored size (GetWindowPlacement rcNormalPosition)\n");
+    out.push_str(&format!(
+        "detection: {}\n",
+        status
+            .detection
+            .as_ref()
+            .map(|d| format!("{:?} exe={} reason={} detail={}", d.kind, d.exe.as_deref().unwrap_or("-"), d.reason.as_deref().unwrap_or("-"), d.detail.as_deref().unwrap_or("-")))
+            .unwrap_or_else(|| "none".into())
+    ));
 
     out.push_str("\n[audio routing: replay]\n");
     match &status.audio_routing {
@@ -966,12 +1119,12 @@ pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Res
 /// games, let [`crate::focus::FocusFollow`] decide whether focus moved
 /// capture to another game, then pick that game's best window.
 fn desired_game(
-    cfg: &Config,
     follow: &mut crate::focus::FocusFollow,
     current: Option<Target>,
     saving: bool,
+    scan: &GameScan,
 ) -> Option<CaptureSelection> {
-    let candidates = enumerate_game_windows(&cfg.games, current);
+    let candidates = &scan.candidates;
     let foreground = foreground_hwnd();
     let foreground_pid = candidates
         .iter()
@@ -981,7 +1134,7 @@ fn desired_game(
     running.sort_unstable();
     running.dedup();
     let preferred_pid = follow.observe(current.map(|t| t.pid), &running, foreground_pid, saving);
-    select_game_window(&candidates, preferred_pid, current, foreground).map(|window| CaptureSelection {
+    select_game_window(candidates, preferred_pid, current, foreground).map(|window| CaptureSelection {
         target: CaptureTarget::Window(window.target.hwnd),
         name: window.name.clone(),
         game_window: Some(window.target),
@@ -1047,6 +1200,10 @@ pub fn supervise(
         let mut current: Option<(CaptureTarget, Option<Target>, CaptureControl)> = None;
         let mut last_perf_key: Option<(bool, Option<(CaptureTarget, Option<Target>)>)> = None;
         let mut preferred = None;
+        // Last capture-start failure per game target: while it stands,
+        // the detection state names the game as not capturable with
+        // the short error instead of "no game detected".
+        let mut capture_failure: Option<(Target, String)> = None;
         let mut announced_wait = false;
         let mut watch = UndetectedWatch::default();
         let mut admin_watch = AdminWatch::default();
@@ -1069,15 +1226,23 @@ pub fn supervise(
                     st.elevated,
                 )
             };
+            let scan = if enabled && cfg_snap.mode == CaptureMode::GameDetection {
+                Some(scan_game_windows(&cfg_snap.games, &cfg_snap.ignored_games))
+            } else {
+                None
+            };
             let selected = if !enabled {
                 None
-            } else if cfg_snap.mode == CaptureMode::GameDetection {
-                desired_game(&cfg_snap, &mut follow, preferred, saving)
+            } else if let Some(scan) = &scan {
+                desired_game(&mut follow, preferred, saving, scan)
             } else {
                 desired(&cfg_snap, preferred)
             };
             preferred = selected.as_ref().and_then(|w| w.game_window);
             let selected_key = selected.as_ref().map(|s| (s.target, s.game_window));
+            let selected_game = selected
+                .as_ref()
+                .and_then(|s| s.game_window.map(|target| (target, s.name.clone(), s.minimized)));
             // Keep the minimized game selected, but stop capture until restoration.
             // The new session starts a fresh replay history.
             let want = selected.filter(|w| !w.minimized);
@@ -1213,6 +1378,7 @@ pub fn supervise(
                     on_status_change();
                     match start_session(perf.clone(), selected, &cfg_snap, save.clone(), status.clone(), notifier.clone()) {
                         Ok(ctl) => {
+                            capture_failure = None;
                             current = Some((t, selected.game_window, ctl));
                             {
                                 static FIRST_SESSION: std::sync::atomic::AtomicBool =
@@ -1245,6 +1411,14 @@ pub fn supervise(
                         }
                         Err(e) => {
                             eprintln!("could not start capture: {e}");
+                            // The game was detected; capture failed
+                            // (CreateForWindow failures carry their
+                            // HRESULT in this text and in
+                            // last_capture_error). The detection state
+                            // below names it until a start succeeds.
+                            if let Some(game) = selected.game_window {
+                                capture_failure = Some((game, e.to_string()));
+                            }
                             {
                                 let mut st = status.lock().unwrap();
                                 st.state = RecorderState::Idle;
@@ -1270,6 +1444,40 @@ pub fn supervise(
             } else if enabled && !announced_wait && cfg_snap.mode == CaptureMode::GameDetection {
                 println!("Waiting for a game window (minimized games are paused)...");
                 announced_wait = true;
+            }
+            // Named detection state for the header/tray: recomputed
+            // every poll (the session branches above only run on
+            // change), written only when it actually changes.
+            let session_active =
+                current.as_ref().is_some_and(|(_, _, ctl)| !ctl.is_finished());
+            let start_error = capture_failure
+                .as_ref()
+                .filter(|(target, _)| {
+                    selected_game.as_ref().is_some_and(|(selected, _, _)| selected == target)
+                })
+                .map(|(_, error)| error.as_str());
+            let detection = match &scan {
+                Some(scan) => detection_state(&DetectionInputs {
+                    session_active,
+                    selected: selected_game
+                        .as_ref()
+                        .map(|(_, name, minimized)| (name.as_str(), *minimized)),
+                    start_error,
+                    listed_without_window: scan
+                        .listed_without_window
+                        .as_ref()
+                        .map(|(exe, reason)| (exe.as_str(), *reason)),
+                    unlisted_known: scan.unlisted_known.as_deref(),
+                }),
+                None => None,
+            };
+            {
+                let mut st = status.lock().unwrap();
+                if st.detection != detection {
+                    st.detection = detection;
+                    drop(st);
+                    on_status_change();
+                }
             }
             for _ in 0..20 {
                 if stop.load(Ordering::Relaxed) || reload.load(Ordering::Relaxed) {
@@ -1631,6 +1839,20 @@ mod tests {
     }
 
     #[test]
+    fn minimized_main_window_wins_by_restored_area_without_previous_target() {
+        // Both windows minimized before ClipaAe ever saw the game:
+        // the main window's restored area beats the splash, so the
+        // waiting target is the game window itself.
+        let mut splash = candidate(10, 1, 400 * 300);
+        splash.minimized = true;
+        let mut main = candidate(11, 1, 1920 * 1080);
+        main.minimized = true;
+        let selected = select_game_window(&[splash, main], Some(1), None, None).unwrap();
+        assert_eq!(selected.target.hwnd, 11);
+        assert!(selected.minimized);
+    }
+
+    #[test]
     fn minimized_game_stays_selected_and_reused_hwnd_changes_identity() {
         let mut minimized = candidate(10, 1, 0);
         minimized.minimized = true;
@@ -1648,9 +1870,30 @@ mod tests {
         let window = crate::test_window::TestWindow::new();
         let exe = std::env::current_exe().unwrap();
         let games = vec![exe.file_name().unwrap().to_string_lossy().into_owned()];
-        let initial = find_game_window(&games, None).expect("own test window must be capturable");
-        assert_eq!(initial.target.hwnd, window.hwnd);
-        assert_eq!(initial.target.pid, std::process::id());
+        // Bootstrap: the window is minimized before the first scan,
+        // with no previous target. The restored size must still make
+        // it the waiting game (the 0.1.11 CS2 failure). ShowWindow
+        // crosses to the window's own thread, so poll briefly for
+        // the minimized state to land.
+        unsafe { let _ = ShowWindow(window.handle(), SW_MINIMIZE); }
+        let mut waiting = None;
+        for _ in 0..100 {
+            if let Some(found) = find_game_window(&games, None).filter(|w| w.minimized) {
+                waiting = Some(found);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let waiting = waiting
+            .expect("minimized own test window must be found before any preferred target");
+        assert_eq!(waiting.target.hwnd, window.hwnd);
+        assert_eq!(waiting.target.pid, std::process::id());
+        assert!(waiting.minimized);
+        assert!(waiting.area >= 200 * 200, "restored area, got {}", waiting.area);
+        unsafe { let _ = ShowWindow(window.handle(), SW_SHOWNOACTIVATE); }
+        let initial = find_game_window(&games, Some(waiting.target)).expect("restored window must be capturable");
+        assert_eq!(initial.target, waiting.target);
+        assert!(!initial.minimized);
         unsafe { SetWindowTextW(window.handle(), w!("Completely different title - channel name")).unwrap(); }
         assert_eq!(find_game_window(&games, Some(initial.target)).unwrap().target, initial.target);
         unsafe { let _ = ShowWindow(window.handle(), SW_MINIMIZE); }

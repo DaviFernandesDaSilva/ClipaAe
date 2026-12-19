@@ -177,6 +177,7 @@ mod tests {
             config_problem: None,
             storage_problem: None,
             last_capture_error: None,
+            detection: None,
             audio_routing: None,
         });
         let s = serde_json::to_string(&resp).unwrap();
