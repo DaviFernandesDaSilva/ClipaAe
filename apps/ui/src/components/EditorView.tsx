@@ -478,6 +478,10 @@ export function EditorView({
   };
 
   const trackCount = Math.max(1, Math.min(3, clip.audio_tracks || 1));
+  // Monitor captures record the whole system output on track 0, not
+  // the isolated game. Clips saved before the routing metadata
+  // existed keep the historical Game label.
+  const primaryIsSystem = clip.audio_meta?.tracks.find((track) => track.i === 0)?.role === 'system';
   const visibleTracks = useMemo(
     () => Array.from({ length: trackCount }, (_, idx) => idx),
     [trackCount],
@@ -1017,7 +1021,11 @@ export function EditorView({
 
           {/* Audio Tracks with Waveforms, Per-Track Volume & Mute */}
           {visibleTracks.map((idx) => {
-            const meta = trackCount === 1 ? { ...TRACK_META[0], labelKey: 'editor.trackAudio' as const, icon: Volume2 } : TRACK_META[idx];
+            const meta = trackCount === 1
+              ? { ...TRACK_META[0], labelKey: 'editor.trackAudio' as const, icon: Volume2 }
+              : idx === 0 && primaryIsSystem
+                ? { ...TRACK_META[0], labelKey: 'editor.trackSystem' as const, icon: Volume2 }
+                : TRACK_META[idx];
             const Icon = meta.icon;
             const isMuted = Boolean(mutedTracks[idx]);
             const trackVol = trackVolumes[idx] ?? 1;
@@ -1096,6 +1104,9 @@ export function EditorView({
             );
           })}
         </div>
+        {primaryIsSystem && trackCount >= 2 && (
+          <p className="system-track-warning">{t('editor.systemTrackWarning')}</p>
+        )}
         <p className="timeline-help">{t('editor.timelineHelp')}</p>
       </section>
     </div>

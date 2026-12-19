@@ -220,6 +220,14 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         });
                         IpcResponse::Ok
                     }
+                    Ok(IpcRequest::GetDetectionDiagnostic) => {
+                        let cfg = shared.config.lock().unwrap().clone();
+                        let status = shared.screen.lock().unwrap().status_snapshot();
+                        match crate::target::detection_diagnostic(&cfg, &status) {
+                            Ok(text) => IpcResponse::DetectionDiagnostic(text),
+                            Err(error) => IpcResponse::Err(error),
+                        }
+                    }
                     Ok(IpcRequest::SetTrayVisible(visible)) => {
                         if hwnd_raw != 0 {
                             unsafe {
@@ -295,6 +303,8 @@ mod tests {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
         }));
         let screen = crate::screen_recording::ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let shared = Arc::new(IpcShared {

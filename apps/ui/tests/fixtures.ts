@@ -89,7 +89,8 @@ export async function mockDesktop(
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
     audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string;
-    adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string } = {},
+    adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string;
+    detectionDiagnostic?: string; detectionDiagnosticError?: boolean } = {},
 ) {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -255,6 +256,9 @@ export async function mockDesktop(
               return;
             case 'export_diagnostics':
               return 'C:\\Users\\Test\\Downloads\\clipaae-diagnostico-20261216-2330.zip';
+            case 'get_detection_diagnostic':
+              if (options.detectionDiagnosticError) throw new Error('Recorder is not running');
+              return options.detectionDiagnostic ?? 'ClipaAe detection diagnostic\n[recorder]\ncs2.exe in games: true\n';
             case 'add_game_to_recorder':
               if (status) status = { ...status, undetected_game: null };
               cfg = { ...cfg, games: [...cfg.games, args.exe] };

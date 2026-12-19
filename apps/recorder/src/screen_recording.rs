@@ -131,9 +131,10 @@ impl ScreenRecorder {
     }
 
     pub(crate) fn start(&mut self, config: &Config) -> Result<(), String> {
+        let chat_off_from_profile = config.recording.chat_off_fullscreen.is_some();
         let config = config.for_recording();
         let (target, name) = target::recording_target(&config)?;
-        self.start_target(target, name, &config)
+        self.start_target(target, name, &config, chat_off_from_profile)
     }
 
     pub(crate) fn status_snapshot(&self) -> RecorderStatus {
@@ -161,6 +162,7 @@ impl ScreenRecorder {
         target: CaptureTarget,
         name: String,
         config: &Config,
+        chat_off_from_profile: bool,
     ) -> Result<(), String> {
         {
             let mut status = self.session.status.lock().unwrap();
@@ -183,6 +185,7 @@ impl ScreenRecorder {
         match recorder::start_screen(
             target,
             config,
+            chat_off_from_profile,
             self.session.status.clone(),
             self.session.clone(),
         ) {
@@ -349,6 +352,7 @@ impl RecordingFile {
         mut self,
         writer: SampleWriter,
         interruption: Option<String>,
+        routing: &encore_common::diagnostics::AudioRoutingInfo,
     ) -> Result<SavedRecording, Err> {
         self.keep_temporary = true;
         writer.finalize().map_err(|error| {
@@ -357,16 +361,37 @@ impl RecordingFile {
                 self.temporary.display()
             )
         })?;
+        // Label the audio tracks (titles, disposition, persisted
+        // routing) with the same stream-copy pass replay clips get.
+        // The recording itself is already complete: if labelling
+        // fails, publish the unlabelled file and log why, instead of
+        // losing a finished recording over metadata.
+        let parent = self.temporary.parent().unwrap_or_else(|| Path::new("."));
+        let ready = crate::clip::unique_temp_path(parent, "screen_recording", "ready");
+        let labelled = match crate::clip::apply_clip_metadata(&self.temporary, &ready, None, routing, 3) {
+            Ok(()) => Some(ready.clone()),
+            Err(error) => {
+                eprintln!(
+                    "screen recording saved without audio track labels: {}",
+                    error.detail
+                );
+                None
+            }
+        };
         // Same robust publish as replay clips: rename retries, then a
         // copy fallback; on failure the temporary stays and the error
         // names its path.
-        let published = crate::clip::publish_file(&self.temporary, &self.output).map_err(|failure| {
+        let source = labelled.as_deref().unwrap_or(&self.temporary);
+        let published = crate::clip::publish_file(source, &self.output).map_err(|failure| {
             format!(
                 "Could not move the screen recording into the library: {}. The MP4 is at {}",
                 failure.detail,
-                self.temporary.display()
+                source.display()
             )
         })?;
+        if labelled.is_some() {
+            let _ = fs::remove_file(&self.temporary);
+        }
         Ok(SavedRecording {
             path: published,
             interruption,

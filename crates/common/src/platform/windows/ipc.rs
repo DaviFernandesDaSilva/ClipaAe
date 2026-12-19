@@ -176,6 +176,8 @@ mod tests {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
         });
         let s = serde_json::to_string(&resp).unwrap();
         let r2: IpcResponse = serde_json::from_str(&s).unwrap();

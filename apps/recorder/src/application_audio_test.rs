@@ -133,6 +133,8 @@ fn application_audio_filters_tree_and_reconnects() {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
     }));
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel(32);

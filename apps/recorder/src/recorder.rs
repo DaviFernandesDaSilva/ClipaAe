@@ -6,6 +6,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use encore_common::diagnostics::{
+    build_audio_routing, AudioSourceSpec, RoutingTargetKind, SessionKind,
+};
 use encore_common::ipc::{RecorderState, RecorderStatus, ScreenRecordingState};
 use encore_common::{AudioMode, Config, FilenameParts};
 
@@ -273,14 +276,34 @@ fn free_gpu_slot(st: &SharedFrames) -> Option<usize> {
     })
 }
 
-fn create_capture_item(target: CaptureTarget) -> Result<GraphicsCaptureItem, Err> {
+/// Create the WGC capture item for a target. Failures name the exact
+/// interop call and its HRESULT so the detection diagnostic can tell
+/// "detected but not capturable" apart from "not detected".
+pub(crate) fn create_capture_item(target: CaptureTarget) -> Result<GraphicsCaptureItem, Err> {
     let interop: IGraphicsCaptureItemInterop =
-        windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-    let item = match target {
-        CaptureTarget::Monitor(h) => unsafe { interop.CreateForMonitor(HMONITOR(h as *mut _))? },
-        CaptureTarget::Window(h) => unsafe { interop.CreateForWindow(HWND(h as *mut _))? },
+        windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>().map_err(|e| {
+            format!(
+                "GraphicsCaptureItem factory failed: HRESULT 0x{:08X} ({e})",
+                e.code().0 as u32
+            )
+        })?;
+    let (operation, item) = match target {
+        CaptureTarget::Monitor(h) => (
+            "CreateForMonitor",
+            unsafe { interop.CreateForMonitor(HMONITOR(h as *mut _)) },
+        ),
+        CaptureTarget::Window(h) => (
+            "CreateForWindow",
+            unsafe { interop.CreateForWindow(HWND(h as *mut _)) },
+        ),
     };
-    Ok(item)
+    item.map_err(|e| {
+        format!(
+            "{operation} failed: HRESULT 0x{:08X} ({e})",
+            e.code().0 as u32
+        )
+        .into()
+    })
 }
 
 fn target_process_id(target: CaptureTarget) -> Option<u32> {
@@ -371,22 +394,35 @@ fn stretch_active(cfg: &Config, target: CaptureTarget) -> (Option<(u32, u32)>, b
     (display, stretch)
 }
 
-fn application_game_audio(target: CaptureTarget, owner_pid: Option<u32>, enabled: bool) -> Option<audio::AudioSource> {
-    if !enabled { return None; }
-    match target {
-        CaptureTarget::Monitor(_) => Some(audio::AudioSource::Device(audio::AudioSourceKind::Loopback, None)),
-        CaptureTarget::Window(_) => owner_pid.map(audio::AudioSource::Process),
+/// Map one resolved routing spec to the WASAPI source the recorder
+/// spawns. The routing itself is decided by
+/// [`build_audio_routing`], the same value that is logged and written
+/// into saved clips.
+fn spec_to_source(spec: &AudioSourceSpec) -> audio::AudioSource {
+    match spec {
+        AudioSourceSpec::Process { pid } => audio::AudioSource::Process(*pid),
+        AudioSourceSpec::Application { exe } => audio::AudioSource::Application(exe.clone()),
+        AudioSourceSpec::LoopbackDevice { device } => {
+            audio::AudioSource::Device(audio::AudioSourceKind::Loopback, device.clone())
+        }
+        AudioSourceSpec::CaptureDevice { device } => {
+            audio::AudioSource::Device(audio::AudioSourceKind::Capture, device.clone())
+        }
     }
 }
 
-fn primary_audio_source(target: CaptureTarget, owner_pid: Option<u32>, cfg: &Config) -> Option<audio::AudioSource> {
-    let device_enabled = !cfg.audio_device.as_deref().is_some_and(|device| device.eq_ignore_ascii_case("off"));
-    match cfg.audio_mode {
-        AudioMode::Devices => device_enabled.then(|| {
-            audio::AudioSource::Device(audio::AudioSourceKind::Loopback, cfg.audio_device.clone())
-        }),
-        AudioMode::Applications => application_game_audio(target, owner_pid, cfg.game_audio_enabled),
+fn routing_target_kind(target: CaptureTarget) -> RoutingTargetKind {
+    match target {
+        CaptureTarget::Monitor(_) => RoutingTargetKind::Monitor,
+        CaptureTarget::Window(_) => RoutingTargetKind::Window,
     }
+}
+
+fn unix_ms_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn spawn_audio_track(
@@ -720,6 +756,7 @@ fn run_session(
     target: CaptureTarget,
     purpose: CapturePurpose,
     cfg: Config,
+    chat_off_from_profile: bool,
     stop: Arc<AtomicBool>,
     shared: Arc<Mutex<SharedFrames>>,
     notify: Arc<Condvar>,
@@ -732,8 +769,49 @@ fn run_session(
     if !target_is_available(target, owner_pid) {
         return Err("The capture source is unavailable".into());
     }
+    // Resolve the audio routing once: the same value spawns the WASAPI
+    // sources below, lands in the status/diagnostic log, and is
+    // written into every clip this session saves.
+    let (session_kind, target_name) = match &purpose {
+        CapturePurpose::Replay { game, .. } => (
+            SessionKind::Replay,
+            match target {
+                CaptureTarget::Monitor(_) => Some("Primary display".to_string()),
+                CaptureTarget::Window(_) => game.clone(),
+            },
+        ),
+        CapturePurpose::Screen(_) => (
+            SessionKind::ScreenRecording,
+            status.lock().unwrap().screen_recording.target.clone(),
+        ),
+    };
+    let sonar_outputs = if cfg.audio_mode == AudioMode::Devices && cfg.audio_device.as_deref() == Some("sonar") {
+        audio::sonar_system_outputs(cfg.chat_device.as_deref())
+    } else {
+        Vec::new()
+    };
+    let mut routing = build_audio_routing(
+        &cfg,
+        routing_target_kind(target),
+        target_name,
+        owner_pid,
+        &sonar_outputs,
+        session_kind,
+        chat_off_from_profile,
+    );
+    routing.started_unix_ms = unix_ms_now();
     let gpu = Arc::new(MfGpu::new().map_err(|e| format!("GPU/MF initialization failed: {e}"))?);
-    let item = create_capture_item(target).map_err(|e| format!("Could not create the Windows capture source: {e}"))?;
+    let item = match create_capture_item(target) {
+        Ok(item) => {
+            status.lock().unwrap().last_capture_error = None;
+            item
+        }
+        Err(e) => {
+            let message = format!("Could not create the Windows capture source: {e}");
+            status.lock().unwrap().last_capture_error = Some(message.clone());
+            return Err(message.into());
+        }
+    };
     let init_size = item.Size()?;
     if init_size.Width < 2 || init_size.Height < 2 {
         return Err("The capture source has no visible area".into());
@@ -752,7 +830,7 @@ fn run_session(
                 .map_err(|error| format!("RAM replay encoder initialization failed: {error}"))?;
             let out = encore_common::output_dimensions(init_dims.0, init_dims.1, cfg.height, stretch_active(&cfg, target).0, stretch_active(&cfg, target).1);
             perf.set_session(buffer.clone(), encoder::encoder_display_name_for(&gpu.device).to_string(), out.0, out.1);
-            let saver = SaveWorker::new(gpu.clone(), game.clone(), status.clone(), notifier);
+            let saver = SaveWorker::new(gpu.clone(), game.clone(), routing.clone(), status.clone(), notifier);
             (None, Some(ReplaySession { buffer, saver, save, game }), CaptureWriter::Replay(writer))
         }
         CapturePurpose::Screen(session) => {
@@ -773,39 +851,39 @@ fn run_session(
     let mut audio_threads: Vec<JoinHandle<()>> = Vec::new();
 
     if screen.is_none() { status.lock().unwrap().audio_warnings = Default::default(); }
-    let enabled = |s: &Option<String>| s.as_deref().is_some_and(|s| !s.is_empty() && !s.eq_ignore_ascii_case("off"));
-    let primary = if cfg.audio_mode == AudioMode::Devices && cfg.audio_device.as_deref() == Some("sonar") {
-        let outputs = audio::sonar_system_outputs(cfg.chat_device.as_deref());
-        if outputs.is_empty() {
-            let warning = Some("Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into());
-            let mut status = status.lock().unwrap();
-            if screen.is_some() {
-                status.screen_recording.audio_warnings[0] = warning;
-            } else {
-                status.audio_warnings[0] = warning;
-            }
+    {
+        let mut status = status.lock().unwrap();
+        if screen.is_some() {
+            status.screen_recording.audio_routing = Some(routing.clone());
+        } else {
+            status.audio_routing = Some(routing.clone());
         }
-        outputs.into_iter().map(|device| audio::AudioSource::Device(audio::AudioSourceKind::Loopback, Some(device))).collect()
-    } else {
-        primary_audio_source(target, owner_pid, &cfg).into_iter().collect::<Vec<_>>()
-    };
-    // Full-screen capture hears the whole desktop mix, voice chat
-    // included; a separate Chat track would record it twice. Game
-    // window capture only hears the game, so chat stays there.
-    let chat = if cfg.chat_off_fullscreen && matches!(target, CaptureTarget::Monitor(_)) {
-        None
-    } else { match cfg.audio_mode {
-        AudioMode::Devices => enabled(&cfg.chat_device)
-            .then(|| audio::AudioSource::Device(audio::AudioSourceKind::Loopback, cfg.chat_device.clone())),
-        AudioMode::Applications => cfg.chat_application.as_deref().filter(|exe| encore_common::processes::valid_executable(exe))
-            .map(|exe| audio::AudioSource::Application(exe.to_string())),
-    } };
-    let mic = enabled(&cfg.mic_device).then(|| audio::AudioSource::Device(audio::AudioSourceKind::Capture, cfg.mic_device.clone()));
-    let primary_label = if matches!(target, CaptureTarget::Monitor(_)) { "System" } else { "Game" };
-    for (track, (sources, label)) in [primary, chat.into_iter().collect(), mic.into_iter().collect()].into_iter().zip([primary_label, "Chat", "Microphone"]).enumerate() {
-        for source in sources {
-            let (rx, thread) = spawn_audio_track(source, track, label, &audio_stop, &status, screen.is_some());
-            audio_rxs[track].push(rx);
+    }
+    eprintln!(
+        "[audio-routing] {}",
+        serde_json::to_string(&routing).unwrap_or_default()
+    );
+    if routing.tracks[0].reason.as_deref() == Some("sonar_outputs_unavailable") {
+        let warning = Some("Sonar playback channels are unavailable. Check Sonar or choose a playback device in Settings.".into());
+        let mut status = status.lock().unwrap();
+        if screen.is_some() {
+            status.screen_recording.audio_warnings[0] = warning;
+        } else {
+            status.audio_warnings[0] = warning;
+        }
+    }
+    let labels = [routing.primary_role().title(), "Chat", "Microphone"];
+    for track in &routing.tracks {
+        for spec in &track.sources {
+            let (rx, thread) = spawn_audio_track(
+                spec_to_source(spec),
+                track.index,
+                labels[track.index],
+                &audio_stop,
+                &status,
+                screen.is_some(),
+            );
+            audio_rxs[track.index].push(rx);
             audio_threads.push(thread);
         }
     }
@@ -1183,7 +1261,7 @@ fn run_session(
         Some(CaptureWriter::Screen(writer)) => {
             if recorded_frame {
                 let (_, file) = screen.unwrap();
-                return file.finalize(writer, interruption).map(Some);
+                return file.finalize(writer, interruption, &routing).map(Some);
             }
         }
         None => {}
@@ -1203,24 +1281,27 @@ pub fn start(
     status: Arc<Mutex<RecorderStatus>>,
     notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
-    spawn_session(perf, target, CapturePurpose::Replay { game: game_name, save }, cfg, status, notifier)
+    spawn_session(perf, target, CapturePurpose::Replay { game: game_name, save }, cfg, false, status, notifier)
 }
 
 pub(crate) fn start_screen(
     target: CaptureTarget,
     cfg: &Config,
+    chat_off_from_profile: bool,
     status: Arc<Mutex<RecorderStatus>>,
     session: ScreenSession,
 ) -> Result<CaptureControl, Err> {
     // Screen recordings announce through their session, not the replay saver.
-    spawn_session(Arc::new(crate::perf::PerfShared::new()), target, CapturePurpose::Screen(session), cfg, status, crate::notify::noop_notifier())
+    spawn_session(Arc::new(crate::perf::PerfShared::new()), target, CapturePurpose::Screen(session), cfg, chat_off_from_profile, status, crate::notify::noop_notifier())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_session(
     perf: Arc<crate::perf::PerfShared>,
     target: CaptureTarget,
     purpose: CapturePurpose,
     cfg: &Config,
+    chat_off_from_profile: bool,
     status: Arc<Mutex<RecorderStatus>>,
     notifier: SaveNotifier,
 ) -> Result<CaptureControl, Err> {
@@ -1237,7 +1318,7 @@ fn spawn_session(
         CapturePurpose::Replay { .. } => None,
     };
     let thread = thread::Builder::new().spawn(move || {
-        let result = run_session(perf.clone(), target, purpose, cfg_c, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone(), notifier);
+        let result = run_session(perf.clone(), target, purpose, cfg_c, chat_off_from_profile, stop_c.clone(), shared_c.clone(), notify_c.clone(), status.clone(), notifier);
         perf.clear_session();
         if let Some(session) = &screen {
             session.finished(result);
@@ -1263,14 +1344,30 @@ mod tests {
     use super::*;
     use std::process::Command;
 
+    fn primary_source(cfg: &Config, target: CaptureTarget, owner_pid: Option<u32>) -> Option<audio::AudioSource> {
+        let routing = build_audio_routing(
+            cfg,
+            routing_target_kind(target),
+            None,
+            owner_pid,
+            &[],
+            SessionKind::Replay,
+            false,
+        );
+        routing.tracks[0].sources.first().map(spec_to_source)
+    }
+
     #[test]
     fn screen_audio_uses_system_loopback_while_game_audio_keeps_its_process() {
-        assert!(matches!(application_game_audio(CaptureTarget::Monitor(1), None, true),
+        let mut cfg = Config::default();
+        cfg.audio_mode = AudioMode::Applications;
+        assert!(matches!(primary_source(&cfg, CaptureTarget::Monitor(1), None),
             Some(audio::AudioSource::Device(audio::AudioSourceKind::Loopback, None))));
-        assert!(matches!(application_game_audio(CaptureTarget::Window(2), Some(42), true),
+        assert!(matches!(primary_source(&cfg, CaptureTarget::Window(2), Some(42)),
             Some(audio::AudioSource::Process(42))));
-        assert!(application_game_audio(CaptureTarget::Monitor(1), None, false).is_none());
-        assert!(application_game_audio(CaptureTarget::Window(2), Some(42), false).is_none());
+        cfg.game_audio_enabled = false;
+        assert!(primary_source(&cfg, CaptureTarget::Monitor(1), None).is_none());
+        assert!(primary_source(&cfg, CaptureTarget::Window(2), Some(42)).is_none());
     }
 
     #[test]
@@ -1280,16 +1377,16 @@ mod tests {
         let screen = CaptureTarget::Monitor(1);
         let game = CaptureTarget::Window(2);
         for target in [screen, game] {
-            assert!(matches!(primary_audio_source(target, Some(42), &cfg), Some(AudioSource::Device(AudioSourceKind::Loopback, Some(device))) if device == "Secondary output"));
+            assert!(matches!(primary_source(&cfg, target, Some(42)), Some(AudioSource::Device(AudioSourceKind::Loopback, Some(device))) if device == "Secondary output"));
         }
         cfg.audio_device = Some("OFF".into());
-        assert!(primary_audio_source(screen, None, &cfg).is_none());
+        assert!(primary_source(&cfg, screen, None).is_none());
         cfg.audio_mode = AudioMode::Applications;
-        assert!(matches!(primary_audio_source(game, Some(42), &cfg), Some(AudioSource::Process(42))));
-        assert!(matches!(primary_audio_source(screen, None, &cfg), Some(AudioSource::Device(AudioSourceKind::Loopback, None))));
+        assert!(matches!(primary_source(&cfg, game, Some(42)), Some(AudioSource::Process(42))));
+        assert!(matches!(primary_source(&cfg, screen, None), Some(AudioSource::Device(AudioSourceKind::Loopback, None))));
         cfg.game_audio_enabled = false;
-        assert!(primary_audio_source(game, Some(42), &cfg).is_none());
-        assert!(primary_audio_source(screen, None, &cfg).is_none());
+        assert!(primary_source(&cfg, game, Some(42)).is_none());
+        assert!(primary_source(&cfg, screen, None).is_none());
     }
 
     #[test]
@@ -1444,6 +1541,8 @@ mod tests {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
         }))
     }
 
@@ -1489,8 +1588,8 @@ mod tests {
         let session = ScreenSession::new(status.clone(), Arc::new(|| {}), crate::notify::noop_notifier());
         let mut recorder = ScreenRecorder::new(session);
         let target = CaptureTarget::Window(window.hwnd);
-        recorder.start_target(target, "Test game".into(), &cfg).unwrap();
-        assert!(recorder.start_target(target, "Test game".into(), &cfg).is_err());
+        recorder.start_target(target, "Test game".into(), &cfg, false).unwrap();
+        assert!(recorder.start_target(target, "Test game".into(), &cfg, false).is_err());
 
         let deadline = Instant::now() + Duration::from_secs(12);
         loop {
@@ -1803,7 +1902,16 @@ mod tests {
         assert!(staged.next().unwrap().unwrap().file_name().to_string_lossy().starts_with(".tmp_screen_recording_"));
         assert!(staged.next().is_none());
         drop(staged);
-        let out = recording.finalize(w, None).unwrap().path;
+        let routing = build_audio_routing(
+            &Config::default(),
+            RoutingTargetKind::Monitor,
+            Some("Primary display".into()),
+            None,
+            &[],
+            SessionKind::ScreenRecording,
+            false,
+        );
+        let out = recording.finalize(w, None, &routing).unwrap().path;
 
         let ff = clip::ffmpeg_path();
         let probe = Command::new(&ff)

@@ -21,7 +21,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import { exportDiagnostics, getRecorderStatus, listAudioApplications, listAudioDevices, listCaptureApplications, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
+import { exportDiagnostics, getDetectionDiagnostic, getRecorderStatus, listAudioApplications, listAudioDevices, listCaptureApplications, openExternalUrl, pickClipsFolder, previewClipSound, previewOverlay, revealConfigDir, revealInExplorer, selectCaptureSource } from '../api';
 import { assumedWidth, estimateClipBytes, formatMB, formatMbps, formatSecs, targetBitrateBps } from '../perf';
 import { version as APP_VERSION } from '../../package.json';
 import { prettyGameName } from '../prettyGameName';
@@ -701,6 +701,10 @@ export function SettingsModal({
   const [diagnosticsState, setDiagnosticsState] = useState<'idle' | 'exporting'>('idle');
   const [diagnosticsPath, setDiagnosticsPath] = useState<string | null>(null);
   const [diagnosticsError, setDiagnosticsError] = useState<string | null>(null);
+  const [detectionState, setDetectionState] = useState<'idle' | 'collecting'>('idle');
+  const [detectionCopied, setDetectionCopied] = useState(false);
+  const [detectionError, setDetectionError] = useState<string | null>(null);
+  const [detectionText, setDetectionText] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [statsLinkError, setStatsLinkError] = useState<string | null>(null);
   const openStatsPrivacy = async () => {
@@ -731,6 +735,28 @@ export function SettingsModal({
       setDiagnosticsError(t('settings.diagnostics.failed', { error: String(e) }));
     } finally {
       setDiagnosticsState('idle');
+    }
+  };
+
+  const onCopyDetectionDiagnostic = async () => {
+    setDetectionState('collecting');
+    setDetectionCopied(false);
+    setDetectionError(null);
+    setDetectionText(null);
+    try {
+      const text = await getDetectionDiagnostic();
+      try {
+        await navigator.clipboard.writeText(text);
+        setDetectionCopied(true);
+      } catch {
+        // No clipboard access: show the text for manual copying
+        // instead of failing silently.
+        setDetectionText(text);
+      }
+    } catch (e) {
+      setDetectionError(t('settings.diagnostics.detectionCopyFailed', { error: String(e) }));
+    } finally {
+      setDetectionState('idle');
     }
   };
 
@@ -2166,6 +2192,39 @@ export function SettingsModal({
               )}
               {diagnosticsError && (
                 <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{diagnosticsError}</div>
+              )}
+              <div style={{ fontSize: 12, color: 'var(--ink-engraved)' }}>
+                {t('settings.diagnostics.detectionHelp')}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  disabled={detectionState === 'collecting'}
+                  onClick={() => void onCopyDetectionDiagnostic()}
+                >
+                  {detectionState === 'collecting' ? t('settings.diagnostics.copyingDetection') : t('settings.diagnostics.copyDetection')}
+                </button>
+              </div>
+              {detectionCopied && (
+                <div style={{ fontSize: 12 }}>{t('settings.diagnostics.detectionCopied')}</div>
+              )}
+              {detectionError && (
+                <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>{detectionError}</div>
+              )}
+              {detectionText && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>
+                    {t('settings.diagnostics.detectionManual')}
+                  </div>
+                  <textarea
+                    readOnly
+                    value={detectionText}
+                    rows={10}
+                    onFocus={(e) => e.currentTarget.select()}
+                    style={{ width: '100%', fontSize: 11, fontFamily: 'monospace' }}
+                  />
+                </div>
               )}
             </section>
 

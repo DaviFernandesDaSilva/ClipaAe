@@ -388,8 +388,38 @@ pub fn export_share_clip(
     Ok(dst.to_path_buf())
 }
 
+/// The source clip's persisted audio metadata and stream titles, read
+/// from `ffmpeg -i` output. Legacy clips report neither and the trim
+/// falls back to the historical Game/Chat/Microphone titles.
+fn probe_clip_audio(ffmpeg: &Path, src: &Path) -> encore_common::diagnostics::ParsedClipAudio {
+    let out = Command::new(ffmpeg).background().args(["-hide_banner", "-i"]).arg(src).output();
+    let mut parsed = match out {
+        Ok(out) => encore_common::diagnostics::parse_ffmpeg_clip_audio(&String::from_utf8_lossy(&out.stderr)),
+        Err(_) => Default::default(),
+    };
+    // `ffmpeg -i` truncates metadata values at 256 chars, cutting
+    // the routing JSON; ffmetadata prints it whole.
+    if let Ok(meta_out) = Command::new(ffmpeg)
+        .background()
+        .args(["-hide_banner", "-i"])
+        .arg(src)
+        .args(["-f", "ffmetadata", "-"])
+        .output()
+    {
+        if let Some(metadata) =
+            encore_common::diagnostics::parse_ffmetadata(&String::from_utf8_lossy(&meta_out.stdout))
+        {
+            parsed.metadata = Some(metadata);
+        }
+    }
+    parsed
+}
+
 /// Trim `src` to `[start_secs, end_secs]`. Uses instant stream copy when all audio tracks stay at 100%;
 /// otherwise stream-copies video and applies per-track volume/mute filters while preserving track layout.
+/// Both paths label the audio tracks (titles, track 0 as default) and
+/// carry the source's persisted audio routing metadata over, so a
+/// trimmed monitor clip still says its first track is System.
 pub fn trim_clip(
     ffmpeg: &Path,
     src: &Path,
@@ -409,25 +439,33 @@ pub fn trim_clip(
         .map(|i| effective_track_volume(opts.muted_tracks, opts.track_volumes, i))
         .collect();
     let needs_audio_filter = volumes.iter().any(|&v| (v - 1.0).abs() >= 0.005);
+    let source_audio = probe_clip_audio(ffmpeg, src);
+    let titles = source_audio.titles_for(opts.audio_tracks as usize);
+    let label_args = encore_common::diagnostics::audio_stream_ffmpeg_args(
+        &titles,
+        source_audio.metadata.as_ref(),
+    );
 
     if !needs_audio_filter {
-        let args = [
-            OsStr::new("-y"),
-            OsStr::new("-ss"),
-            OsStr::new(&ss),
-            OsStr::new("-to"),
-            OsStr::new(&to),
-            OsStr::new("-i"),
-            src.as_os_str(),
-            OsStr::new("-map"),
-            OsStr::new("0"),
-            OsStr::new("-c"),
-            OsStr::new("copy"),
-            OsStr::new("-movflags"),
-            OsStr::new("+faststart"),
-            dst.as_os_str(),
+        let mut owned: Vec<String> = vec![
+            "-y".into(),
+            "-ss".into(),
+            ss.clone(),
+            "-to".into(),
+            to.clone(),
+            "-i".into(),
+            src.to_string_lossy().into_owned(),
+            "-map".into(),
+            "0".into(),
+            "-c".into(),
+            "copy".into(),
+            "-movflags".into(),
+            "+faststart+use_metadata_tags".into(),
         ];
-        run_ffmpeg_progress(ffmpeg, &args, opts.end_secs - opts.start_secs, on_progress)?;
+        owned.extend(label_args);
+        owned.push(dst.to_string_lossy().into_owned());
+        let refs: Vec<&OsStr> = owned.iter().map(OsStr::new).collect();
+        run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress)?;
     } else {
         let mut owned: Vec<String> = vec![
             "-y".into(),
@@ -459,9 +497,10 @@ pub fn trim_clip(
             "-b:a".into(),
             "192k".into(),
             "-movflags".into(),
-            "+faststart".into(),
-            dst.to_string_lossy().into_owned(),
+            "+faststart+use_metadata_tags".into(),
         ]);
+        owned.extend(label_args);
+        owned.push(dst.to_string_lossy().into_owned());
         let refs: Vec<&OsStr> = owned.iter().map(OsStr::new).collect();
         run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress)?;
     }
@@ -875,6 +914,146 @@ mod tests {
         }
         assert_eq!(std::fs::read(&src).unwrap(), original, "source clip was modified");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// (title, is_default) per audio stream, from `ffmpeg -i` output.
+    fn audio_stream_labels(ff: &Path, path: &Path) -> Vec<(Option<String>, bool)> {
+        let out = Command::new(ff).args(["-hide_banner", "-i"]).arg(path).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stderr);
+        let parsed = encore_common::diagnostics::parse_ffmpeg_clip_audio(&text);
+        let mut defaults = Vec::new();
+        for line in text.lines() {
+            let trimmed = line.trim();
+            if trimmed.contains("Stream #") && trimmed.contains("Audio:") {
+                defaults.push(trimmed.contains("(default)"));
+            }
+        }
+        parsed
+            .stream_titles
+            .into_iter()
+            .zip(defaults)
+            .collect()
+    }
+
+    #[test]
+    fn trim_writes_track_titles_disposition_and_preserves_audio_metadata() {
+        let ff = test_ffmpeg();
+        let dir = std::env::temp_dir().join(format!("encore_trim_labels_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("monitor.mp4");
+        // A monitor-capture clip: System/Chat/Microphone titles and
+        // the persisted routing metadata, distinct tones per track.
+        let metadata = encore_common::diagnostics::AudioClipMetadata {
+            v: 1,
+            target: "monitor".into(),
+            audio_mode: "Applications".into(),
+            chat_off_fullscreen: Some(true),
+            chat_off_source: "base".into(),
+            tracks: vec![
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 0, role: "system".into(), source_kind: "loopback_device".into(),
+                    source: "default".into(), suppressed: false, reason: None,
+                },
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 1, role: "chat".into(), source_kind: "none".into(),
+                    source: String::new(), suppressed: true,
+                    reason: Some("chat_off_fullscreen_monitor".into()),
+                },
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 2, role: "microphone".into(), source_kind: "capture_device".into(),
+                    source: "default".into(), suppressed: false, reason: None,
+                },
+            ],
+        };
+        let metadata_arg = format!(
+            "{}={}",
+            encore_common::diagnostics::CLIP_AUDIO_METADATA_KEY,
+            metadata.to_metadata_value()
+        );
+        let st = Command::new(&ff)
+            .args([
+                "-y",
+                "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30:duration=3",
+                "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3",
+                "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=48000:duration=3",
+                "-f", "lavfi", "-i", "sine=frequency=1320:sample_rate=48000:duration=3",
+                "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
+                "-c:v", "libx264", "-c:a", "aac",
+                "-metadata", &metadata_arg,
+                "-metadata:s:a:0", "title=System",
+                "-metadata:s:a:1", "title=Chat",
+                "-metadata:s:a:2", "title=Microphone",
+                "-movflags", "+faststart+use_metadata_tags",
+            ])
+            .arg(&src)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+
+        // Stream-copy trim (all volumes at 100%).
+        let copied = dir.join("copied.mp4");
+        trim_clip(&ff, &src, &copied, &TrimOpts {
+            start_secs: 0.5, end_secs: 2.5, audio_tracks: 3,
+            muted_tracks: &[], track_volumes: &[], target_bytes: 0,
+        }, &|_| {}).unwrap();
+        assert_eq!(
+            audio_stream_labels(&ff, &copied),
+            [
+                (Some("System".to_string()), true),
+                (Some("Chat".to_string()), false),
+                (Some("Microphone".to_string()), false),
+            ],
+            "stream-copy trim must label tracks with only track 0 default"
+        );
+        let parsed = probe_clip_audio(&ff, &copied);
+        assert_eq!(parsed.metadata.as_ref(), Some(&metadata), "routing metadata survives the trim");
+        // Content stayed on its own track through the copy.
+        assert!(track_peak(&ff, &copied, 0) > 0.05);
+        assert!(track_peak(&ff, &copied, 1) > 0.05);
+        assert!(track_peak(&ff, &copied, 2) > 0.05);
+
+        // Filtered trim (chat zeroed): labels and metadata still hold,
+        // and zeroing Chat silences only track 1.
+        let filtered = dir.join("filtered.mp4");
+        trim_clip(&ff, &src, &filtered, &TrimOpts {
+            start_secs: 0.5, end_secs: 2.5, audio_tracks: 3,
+            muted_tracks: &[false, true, false], track_volumes: &[1.0, 1.0, 1.0], target_bytes: 0,
+        }, &|_| {}).unwrap();
+        assert_eq!(
+            audio_stream_labels(&ff, &filtered),
+            [
+                (Some("System".to_string()), true),
+                (Some("Chat".to_string()), false),
+                (Some("Microphone".to_string()), false),
+            ]
+        );
+        assert_eq!(probe_clip_audio(&ff, &filtered).metadata.as_ref(), Some(&metadata));
+        assert!(track_peak(&ff, &filtered, 0) > 0.05, "System keeps its content");
+        assert!(track_peak(&ff, &filtered, 1) < 0.005, "zeroed Chat is silent");
+        assert!(track_peak(&ff, &filtered, 2) > 0.05);
+
+        // A legacy clip without metadata gets the historical titles.
+        let legacy = dir.join("legacy.mp4");
+        make_clip(&ff, &legacy, 320, 180, 2);
+        let legacy_trim = dir.join("legacy_trim.mp4");
+        trim_clip(&ff, &legacy, &legacy_trim, &TrimOpts {
+            start_secs: 0.0, end_secs: 1.5, audio_tracks: 3,
+            muted_tracks: &[], track_volumes: &[], target_bytes: 0,
+        }, &|_| {}).unwrap();
+        assert_eq!(
+            audio_stream_labels(&ff, &legacy_trim),
+            [
+                (Some("Game".to_string()), true),
+                (Some("Chat".to_string()), false),
+                (Some("Microphone".to_string()), false),
+            ]
+        );
+        assert!(probe_clip_audio(&ff, &legacy_trim).metadata.is_none());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

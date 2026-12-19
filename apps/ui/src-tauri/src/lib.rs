@@ -408,8 +408,95 @@ fn write_diagnostics_zip(path: &Path) -> Result<(), String> {
     zip.start_file("clips.txt", options).map_err(|e| e.to_string())?;
     zip.write_all(listing.as_bytes()).map_err(|e| e.to_string())?;
 
+    let detection = match collect_detection_diagnostic() {
+        Ok(text) => text,
+        Err(error) => format!("Detection diagnostic collection failed: {error}\n"),
+    };
+    zip.start_file("deteccao.txt", options).map_err(|e| e.to_string())?;
+    zip.write_all(detection.as_bytes()).map_err(|e| e.to_string())?;
+
     zip.finish().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Copyable game-detection diagnostic: config header, the recorder's
+/// per-window verdicts and audio routing (via IPC), and the game
+/// picker's per-window verdicts. A partial failure still returns the
+/// rest with a `[collection errors]` section; only a total failure
+/// is an error, so the UI never copies a silently incomplete report.
+#[cfg(windows)]
+fn collect_detection_diagnostic() -> Result<String, String> {
+    let cfg = Config::load();
+    let mut out = String::new();
+    out.push_str("ClipaAe detection diagnostic\n");
+    out.push_str(&format!("app_version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("generated: {}\n", now_stamp()));
+    out.push_str(&format!("mode: {:?}\n", cfg.mode));
+    out.push_str(&format!("games_count: {}\n", cfg.games.len()));
+    out.push_str(&format!(
+        "cs2.exe in games: {}\n",
+        encore_common::diagnostics::exe_in_games("cs2.exe", &cfg.games)
+    ));
+    out.push_str(&format!(
+        "cs2.exe in ignored_games: {}\n",
+        encore_common::diagnostics::exe_in_games("cs2.exe", &cfg.ignored_games)
+    ));
+    out.push_str(&format!("defaults_version: {}\n", cfg.defaults_version));
+
+    let mut errors: Vec<String> = Vec::new();
+    let recorder = match ipc::send_request(&IpcRequest::GetDetectionDiagnostic) {
+        Ok(IpcResponse::DetectionDiagnostic(text)) => Some(text),
+        Ok(IpcResponse::Err(e)) => {
+            errors.push(format!("recorder: {e}"));
+            None
+        }
+        Ok(_) => {
+            errors.push("recorder: unexpected response".into());
+            None
+        }
+        Err(e) => {
+            errors.push(format!("recorder: {e}"));
+            None
+        }
+    };
+    let picker = match game_picker::detection_diagnostic(&cfg.games) {
+        Ok(text) => Some(text),
+        Err(e) => {
+            errors.push(format!("game picker: {e}"));
+            None
+        }
+    };
+    if recorder.is_none() && picker.is_none() {
+        return Err(format!(
+            "Could not collect the detection diagnostic: {}",
+            errors.join("; ")
+        ));
+    }
+    if let Some(text) = recorder {
+        out.push('\n');
+        out.push_str(&text);
+    }
+    if let Some(text) = picker {
+        out.push('\n');
+        out.push_str(&text);
+    }
+    if !errors.is_empty() {
+        out.push_str("\n[collection errors]\n");
+        for error in &errors {
+            out.push_str(&format!("- {error}\n"));
+        }
+    }
+    Ok(out)
+}
+
+#[cfg(not(windows))]
+fn collect_detection_diagnostic() -> Result<String, String> {
+    Err("Detection diagnostics are only available on Windows".into())
+}
+
+#[tauri::command]
+async fn get_detection_diagnostic() -> Result<String, String> {
+    run_blocking(collect_detection_diagnostic).await
 }
 
 #[tauri::command]
@@ -1370,6 +1457,7 @@ pub fn run() {
             copy_clip_to_clipboard,
             reveal_in_explorer,
             export_diagnostics,
+            get_detection_diagnostic,
             reveal_config_dir,
         ])
         .run(tauri::generate_context!())

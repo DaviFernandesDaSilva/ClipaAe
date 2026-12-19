@@ -43,6 +43,9 @@ pub struct ScreenRecordingStatus {
     #[serde(default)]
     pub elapsed_ms: u64,
     pub shortcut_error: Option<String>,
+    /// Audio routing of the current (or last) screen recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_routing: Option<crate::diagnostics::AudioRoutingInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +100,16 @@ pub struct RecorderStatus {
     /// under mixed elevation); the library may be unavailable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub storage_problem: Option<String>,
+    /// Last Windows capture-source creation failure, with its
+    /// HRESULT (`CreateForWindow` / `CreateForMonitor`). Cleared by
+    /// the next successful session start. Feeds the copyable
+    /// detection diagnostic so "detected but not capturable" never
+    /// collapses into "no game".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_capture_error: Option<String>,
+    /// Audio routing of the current (or last) replay capture session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_routing: Option<crate::diagnostics::AudioRoutingInfo>,
 }
 
 /// An elevated game the non-elevated recorder cannot capture.
@@ -184,6 +197,11 @@ pub enum IpcRequest {
     /// Show a sample on-screen notice so Settings can preview it.
     #[cfg(windows)]
     PreviewOverlay,
+    /// Run a one-shot game-detection scan and return the copyable
+    /// diagnostic text (per-window discard reasons, capture-attempt
+    /// HRESULTs, last audio routing).
+    #[cfg(windows)]
+    GetDetectionDiagnostic,
     SetTrayVisible(bool),
     Shutdown,
     #[cfg(unix)]
@@ -209,6 +227,9 @@ pub enum NativeCommand {
 pub enum IpcResponse {
     Status(RecorderStatus),
     AudioDevices(Vec<AudioDeviceInfo>),
+    /// Copyable detection diagnostic text (Windows recorder).
+    #[cfg(windows)]
+    DetectionDiagnostic(String),
     Ok,
     Err(String),
     #[cfg(unix)]

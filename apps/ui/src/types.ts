@@ -72,6 +72,53 @@ export type Language = 'pt-BR' | 'en';
 
 export type RecorderState = 'Idle' | 'Recording' | 'Saving';
 
+export type TrackRole = 'game' | 'system' | 'chat' | 'microphone';
+
+export type AudioSourceSpec =
+  | { kind: 'process'; pid: number }
+  | { kind: 'application'; exe: string }
+  | { kind: 'loopback_device'; device: string | null }
+  | { kind: 'capture_device'; device: string | null };
+
+export interface TrackRouting {
+  index: number;
+  role: TrackRole;
+  sources: AudioSourceSpec[];
+  suppressed: boolean;
+  reason: string | null;
+}
+
+/** The audio routing a capture session actually used (recorder status). */
+export interface AudioRoutingInfo {
+  target: 'window' | 'monitor';
+  target_name: string | null;
+  session: 'replay' | 'screen_recording';
+  audio_mode: AudioMode;
+  chat_off_fullscreen: boolean;
+  chat_off_source: string;
+  tracks: TrackRouting[];
+  started_unix_ms: number;
+}
+
+export interface ClipTrackMetadata {
+  i: number;
+  role: string;
+  source_kind: string;
+  source: string;
+  suppressed: boolean;
+  reason: string | null;
+}
+
+/** Audio routing persisted inside a clip file; absent on older clips. */
+export interface AudioClipMetadata {
+  v: number;
+  target: string;
+  audio_mode: string;
+  chat_off_fullscreen: boolean | null;
+  chat_off_source: string;
+  tracks: ClipTrackMetadata[];
+}
+
 export interface ScreenRecordingStatus {
   state: 'Idle' | 'Starting' | 'Recording' | 'Paused' | 'Saving';
   target?: string | null;
@@ -82,6 +129,7 @@ export interface ScreenRecordingStatus {
   audio_peaks?: number[];
   elapsed_ms?: number;
   shortcut_error?: string | null;
+  audio_routing?: AudioRoutingInfo | null;
 }
 
 export interface PerfStats {
@@ -138,6 +186,10 @@ export interface RecorderStatus {
   config_problem?: string | null;
   /** Human-readable storage problem (e.g. clip database unreadable). */
   storage_problem?: string | null;
+  /** Last capture-item creation failure, with its HRESULT, if any. */
+  last_capture_error?: string | null;
+  /** Audio routing of the current or last replay session. */
+  audio_routing?: AudioRoutingInfo | null;
 }
 
 export interface ApplicationAudioOptions {
@@ -181,6 +233,8 @@ export interface ClipRecord {
   created_at: number;
   thumb_path: string;
   seen: boolean;
+  /** Persisted audio routing; null on clips saved before it existed. */
+  audio_meta?: AudioClipMetadata | null;
 }
 
 export type SortOrder = 'Newest' | 'Oldest' | 'Longest' | 'FavoritesFirst';

@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::UNIX_EPOCH;
 
+use encore_common::diagnostics::{parse_ffmpeg_clip_audio, AudioClipMetadata};
 use encore_common::Config;
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -31,6 +32,10 @@ pub struct ClipRecord {
     /// False until the user has had the clip in front of them (opened,
     /// clicked, or the new-clip notice expired); drives the "new" badge.
     pub seen: bool,
+    /// Audio routing persisted in the clip file (track roles/sources).
+    /// `None` for clips saved before the metadata existed: the editor
+    /// keeps the historical Game/Chat/Microphone labels for those.
+    pub audio_meta: Option<AudioClipMetadata>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,6 +82,7 @@ struct ProbedMedia {
     fps: f64,
     audio_tracks: u32,
     game: Option<String>,
+    audio_meta: Option<AudioClipMetadata>,
 }
 
 fn parse_duration_ms(line: &str) -> Option<u64> {
@@ -133,10 +139,28 @@ fn probe_media(ffmpeg: &Path, path: &Path) -> ProbedMedia {
         fps: 60.0,
         audio_tracks: 0,
         game: None,
+        audio_meta: None,
     };
 
     let Ok(out) = out else { return probed };
     let text = String::from_utf8_lossy(&out.stderr);
+    let mut parsed_audio = parse_ffmpeg_clip_audio(&text);
+    // `ffmpeg -i` truncates metadata values at 256 chars, cutting
+    // the routing JSON; ffmetadata prints it whole.
+    if let Ok(meta_out) = Command::new(ffmpeg)
+        .background()
+        .args(["-hide_banner", "-i"])
+        .arg(path)
+        .args(["-f", "ffmetadata", "-"])
+        .output()
+    {
+        if let Some(metadata) =
+            encore_common::diagnostics::parse_ffmetadata(&String::from_utf8_lossy(&meta_out.stdout))
+        {
+            parsed_audio.metadata = Some(metadata);
+        }
+    }
+    probed.audio_meta = parsed_audio.effective_metadata();
     for line in text.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("Duration:") {
@@ -158,6 +182,14 @@ fn probe_media(ffmpeg: &Path, path: &Path) -> ProbedMedia {
         }
     }
     probed
+}
+
+fn parse_audio_meta(text: &str) -> Option<AudioClipMetadata> {
+    if text.trim().is_empty() {
+        None
+    } else {
+        AudioClipMetadata::from_metadata_value(text)
+    }
 }
 
 fn infer_game_name(path: &Path, probed_game: Option<String>) -> String {
@@ -272,6 +304,22 @@ impl ClipStore {
             )
             .map_err(|e| e.to_string())?;
         }
+        // audio_meta (the clip's persisted audio routing, as JSON)
+        // arrived with the 0.1.12 diagnostics work. Existing rows keep
+        // the empty default: their files predate the metadata, and
+        // absence means the historical track labels.
+        let has_audio_meta: bool = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('clips') WHERE name = 'audio_meta'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .unwrap_or(false);
+        if !has_audio_meta {
+            conn.execute_batch("ALTER TABLE clips ADD COLUMN audio_meta TEXT NOT NULL DEFAULT '';")
+                .map_err(|e| e.to_string())?;
+        }
         Ok(Self {
             conn,
             thumbs_dir: thumbs_dir.to_path_buf(),
@@ -384,10 +432,15 @@ impl ClipStore {
                 } else {
                     String::new()
                 };
+                let audio_meta = probed
+                    .audio_meta
+                    .as_ref()
+                    .map(|meta| meta.to_metadata_value())
+                    .unwrap_or_default();
                 self.conn
                     .execute(
-                        "INSERT INTO clips (id, path, title, game, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                        "INSERT INTO clips (id, path, title, game, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, audio_meta)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                          ON CONFLICT(id) DO UPDATE SET
                            duration_ms = excluded.duration_ms,
                            width = excluded.width,
@@ -395,7 +448,8 @@ impl ClipStore {
                            fps = excluded.fps,
                            audio_tracks = excluded.audio_tracks,
                            size_bytes = excluded.size_bytes,
-                           thumb_path = excluded.thumb_path",
+                           thumb_path = excluded.thumb_path,
+                           audio_meta = excluded.audio_meta",
                         params![
                             &id,
                             path.to_string_lossy().as_ref(),
@@ -409,6 +463,7 @@ impl ClipStore {
                             size_bytes as i64,
                             created_at,
                             &thumb_str,
+                            &audio_meta,
                         ],
                     )
                     .map_err(|e| e.to_string())?;
@@ -437,7 +492,7 @@ impl ClipStore {
         let mut stmt = self
             .conn
             .prepare(
-                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at
+                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at, audio_meta
                  FROM clips",
             )
             .map_err(|e| e.to_string())?;
@@ -460,6 +515,7 @@ impl ClipStore {
                     created_at: r.get(13)?,
                     thumb_path: r.get(14)?,
                     seen: r.get::<_, Option<i64>>(15)?.is_some(),
+                    audio_meta: parse_audio_meta(&r.get::<_, String>(16)?),
                 })
             })
             .map_err(|e| e.to_string())?
@@ -499,7 +555,7 @@ impl ClipStore {
     pub fn get(&self, id: &str) -> Result<ClipRecord, String> {
         self.conn
             .query_row(
-                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at
+                "SELECT id, path, title, game, tag, description, favorite, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, seen_at, audio_meta
                  FROM clips WHERE id = ?1",
                 params![id],
                 |r| {
@@ -520,6 +576,7 @@ impl ClipStore {
                         created_at: r.get(13)?,
                         thumb_path: r.get(14)?,
                         seen: r.get::<_, Option<i64>>(15)?.is_some(),
+                        audio_meta: parse_audio_meta(&r.get::<_, String>(16)?),
                     })
                 },
             )
@@ -660,7 +717,46 @@ mod tests {
         std::fs::create_dir_all(&clips_dir).unwrap();
         let clip_path = clips_dir.join("ClipaAe_test_clip.mp4");
 
-        // Create a 2-second 3-track synthetic MP4 using FFmpeg lavfi.
+        // Create a 2-second 3-track synthetic MP4 using FFmpeg lavfi,
+        // with the audio routing metadata a monitor capture writes.
+        let audio_meta = encore_common::diagnostics::AudioClipMetadata {
+            v: 1,
+            target: "monitor".into(),
+            audio_mode: "Applications".into(),
+            chat_off_fullscreen: Some(true),
+            chat_off_source: "base".into(),
+            tracks: vec![
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 0,
+                    role: "system".into(),
+                    source_kind: "loopback_device".into(),
+                    source: "default".into(),
+                    suppressed: false,
+                    reason: None,
+                },
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 1,
+                    role: "chat".into(),
+                    source_kind: "none".into(),
+                    source: String::new(),
+                    suppressed: true,
+                    reason: Some("chat_off_fullscreen_monitor".into()),
+                },
+                encore_common::diagnostics::ClipTrackMetadata {
+                    i: 2,
+                    role: "microphone".into(),
+                    source_kind: "capture_device".into(),
+                    source: "default".into(),
+                    suppressed: false,
+                    reason: None,
+                },
+            ],
+        };
+        let audio_meta_arg = format!(
+            "{}={}",
+            encore_common::diagnostics::CLIP_AUDIO_METADATA_KEY,
+            audio_meta.to_metadata_value()
+        );
         let st = Command::new(&ff)
             .args([
                 "-y",
@@ -671,6 +767,11 @@ mod tests {
                 "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map", "3:a",
                 "-c:v", "libx264", "-c:a", "aac",
                 "-metadata", "comment=encore_game:VALORANT",
+                "-metadata", &audio_meta_arg,
+                "-metadata:s:a:0", "title=System",
+                "-metadata:s:a:1", "title=Chat",
+                "-metadata:s:a:2", "title=Microphone",
+                "-movflags", "+faststart+use_metadata_tags",
             ])
             .arg(&clip_path)
             .stdout(Stdio::null())
@@ -687,6 +788,11 @@ mod tests {
         let rec = &items[0];
         assert_eq!(rec.game, "VALORANT");
         assert_eq!(rec.audio_tracks, 3);
+        let meta = rec.audio_meta.as_ref().expect("persisted audio metadata");
+        assert_eq!(meta.target, "monitor");
+        assert_eq!(meta.track_role(0), Some(encore_common::diagnostics::TrackRole::System));
+        assert!(meta.tracks[1].suppressed);
+        assert_eq!(meta.tracks[1].reason.as_deref(), Some("chat_off_fullscreen_monitor"));
         assert_eq!(rec.width, 640);
         assert_eq!(rec.height, 360);
         assert!(rec.duration_ms >= 1900 && rec.duration_ms <= 2200);

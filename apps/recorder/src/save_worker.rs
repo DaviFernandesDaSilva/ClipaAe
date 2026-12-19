@@ -29,12 +29,13 @@ impl SaveWorker {
     pub fn new(
         gpu: Arc<MfGpu>,
         game: Option<String>,
+        routing: encore_common::diagnostics::AudioRoutingInfo,
         status: Arc<Mutex<RecorderStatus>>,
         notifier: SaveNotifier,
     ) -> Self {
         Self::with_executor(status, notifier, game.clone(), move |snapshot, output| {
             let _gpu_lifetime = &gpu;
-            crate::clip::save_replay(snapshot, output, game.as_deref())
+            crate::clip::save_replay(snapshot, output, game.as_deref(), &routing)
         })
     }
 
@@ -176,6 +177,8 @@ mod tests {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
         }));
         let (started_tx, started_rx) = mpsc::channel();
         let (permit_tx, permit_rx) = mpsc::channel();
@@ -245,6 +248,8 @@ mod tests {
             publish_blocked: None,
             config_problem: None,
             storage_problem: None,
+            last_capture_error: None,
+            audio_routing: None,
         }));
         let dir = std::env::temp_dir().join(format!("clipaae-save-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

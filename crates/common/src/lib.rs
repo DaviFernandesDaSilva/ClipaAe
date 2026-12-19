@@ -5,6 +5,7 @@ pub mod autostart;
 #[cfg(not(windows))]
 #[path = "platform/portable/autostart.rs"]
 pub mod autostart;
+pub mod diagnostics;
 pub mod ipc;
 #[cfg(windows)]
 #[path = "platform/windows/processes.rs"]

@@ -193,6 +193,9 @@ export const openExternalUrl = async (url: string): Promise<void> => {
 export const exportDiagnostics = (): Promise<string | null> =>
   invoke<string | null>('export_diagnostics');
 
+export const getDetectionDiagnostic = (): Promise<string> =>
+  invoke<string>('get_detection_diagnostic');
+
 export const revealConfigDir = (): Promise<void> =>
   invoke<void>('reveal_config_dir');
 

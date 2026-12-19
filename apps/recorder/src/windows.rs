@@ -501,6 +501,8 @@ pub fn main() {
         publish_blocked: None,
         config_problem,
         storage_problem: probe_storage_problem(),
+        last_capture_error: None,
+        audio_routing: None,
     }));
     let cfg_shared = Arc::new(Mutex::new(initial_cfg.clone()));
     let save = Arc::new(AtomicBool::new(false));

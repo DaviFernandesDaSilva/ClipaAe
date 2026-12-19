@@ -20,8 +20,10 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DestroyIcon, DrawIconEx, EnumWindows, GetClientRect, GetWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, DI_NORMAL, GW_OWNER, HICON,
+    DestroyIcon, DrawIconEx, EnumWindows, GetClientRect, GetForegroundWindow, GetWindow,
+    GetWindowLongW, GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+    IsIconic, IsWindowVisible, IsZoomed, DI_NORMAL, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, HICON,
+    WINDOWPLACEMENT,
 };
 
 #[derive(Debug, Serialize)]
@@ -47,6 +49,19 @@ const FULLSCREEN_COVERAGE: f64 = 0.90;
 /// A window counts as "big" at this share of its monitor, or by memory.
 const BIG_COVERAGE: f64 = 0.35;
 const BIG_MEMORY_MB: u64 = 200;
+
+/// Shell surfaces and ClipaAe itself never appear in the picker.
+const SHELL_DENYLIST: &[&str] = &[
+    "encore-ui.exe",
+    "clipaae-ui.exe",
+    "clipaae-recorder.exe",
+    "msedgewebview2.exe",
+    "explorer.exe",
+    "searchhost.exe",
+    "shellexperiencehost.exe",
+    "startmenuexperiencehost.exe",
+    "textinputhost.exe",
+];
 
 unsafe extern "system" fn collect_window(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
     if !IsWindowVisible(hwnd).as_bool() {
@@ -142,18 +157,7 @@ fn select_applications(
         let key = exe.to_ascii_lowercase();
         if !processes::valid_executable(exe)
             || candidate.title.trim().is_empty()
-            || matches!(
-                key.as_str(),
-                "encore-ui.exe"
-                    | "clipaae-ui.exe"
-                    | "clipaae-recorder.exe"
-                    | "msedgewebview2.exe"
-                    | "explorer.exe"
-                    | "searchhost.exe"
-                    | "shellexperiencehost.exe"
-                    | "startmenuexperiencehost.exe"
-                    | "textinputhost.exe"
-            )
+            || SHELL_DENYLIST.contains(&key.as_str())
         {
             continue;
         }
@@ -199,6 +203,197 @@ fn select_applications(
             .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
     result
+}
+
+// --- Detection diagnostic ---------------------------------------------------
+
+unsafe extern "system" fn collect_hwnd(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+    let hwnds = &mut *(data.0 as *mut Vec<usize>);
+    hwnds.push(hwnd.0 as usize);
+    true.into()
+}
+
+/// Raw facts for one top-level window, including windows the picker
+/// would discard. The title is never read for ClipaAe's own windows:
+/// `GetWindowTextW` would send WM_GETTEXT to the UI thread.
+fn window_facts(
+    hwnd_raw: usize,
+    by_pid_first: &HashMap<u32, String>,
+    pids_second: &std::collections::HashSet<u32>,
+    memory_mb: &HashMap<String, u64>,
+    own_pid: u32,
+) -> encore_common::diagnostics::WindowFacts {
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let title = if pid == own_pid || pid == 0 {
+            String::new()
+        } else {
+            let mut buf = [0u16; 512];
+            let len = GetWindowTextW(hwnd, &mut buf);
+            if len > 0 {
+                String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+            } else {
+                String::new()
+            }
+        };
+        let mut client = RECT::default();
+        let client_rect = GetClientRect(hwnd, &mut client)
+            .ok()
+            .map(|()| (client.right - client.left, client.bottom - client.top));
+        let mut window = RECT::default();
+        let window_rect = GetWindowRect(hwnd, &mut window)
+            .ok()
+            .map(|()| (window.left, window.top, window.right, window.bottom));
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        let (placement_show_cmd, normal_rect) = match GetWindowPlacement(hwnd, &mut placement) {
+            Ok(()) => {
+                let r = placement.rcNormalPosition;
+                (Some(placement.showCmd), Some((r.left, r.top, r.right, r.bottom)))
+            }
+            Err(_) => (None, None),
+        };
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor_area = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let mon = info.rcMonitor;
+            (mon.right - mon.left).max(0) as u64 * (mon.bottom - mon.top).max(0) as u64
+        } else {
+            0
+        };
+        let exe = by_pid_first.get(&pid).cloned();
+        let memory = exe
+            .as_ref()
+            .and_then(|exe| memory_mb.get(&exe.to_ascii_lowercase()).copied());
+        encore_common::diagnostics::WindowFacts {
+            hwnd: hwnd_raw,
+            pid,
+            exe,
+            pid_in_first_snapshot: by_pid_first.contains_key(&pid),
+            pid_in_second_snapshot: pids_second.contains(&pid),
+            visible: IsWindowVisible(hwnd).as_bool(),
+            minimized: IsIconic(hwnd).as_bool(),
+            zoomed: IsZoomed(hwnd).as_bool(),
+            client_rect,
+            window_rect,
+            placement_show_cmd,
+            normal_rect,
+            style: GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            ex_style: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+            owned: GetWindow(hwnd, GW_OWNER).is_ok(),
+            title,
+            enumerated: true,
+            monitor_area,
+            memory_mb: memory,
+        }
+    }
+}
+
+/// Copyable picker diagnostic: every top-level window with the exact
+/// gate that kept it out of the picker, plus the accepted entries.
+/// Separate from `running_applications`, which keeps its behaviour.
+pub fn detection_diagnostic(games: &[String]) -> Result<String, String> {
+    use encore_common::diagnostics::{exe_in_games, format_window_line, picker_decisions, PickerDecision};
+
+    let processes_first = processes::snapshot();
+    let by_pid_first: HashMap<u32, String> =
+        processes_first.iter().map(|p| (p.pid, p.exe.clone())).collect();
+    let mut hwnds: Vec<usize> = Vec::new();
+    unsafe {
+        EnumWindows(Some(collect_hwnd), LPARAM(&mut hwnds as *mut _ as isize))
+    }
+    .map_err(|e| format!("Could not enumerate windows for the picker diagnostic: {e}"))?;
+    let processes_second = processes::snapshot();
+    let pids_second: std::collections::HashSet<u32> =
+        processes_second.iter().map(|p| p.pid).collect();
+    let memory = memory_by_exe(&processes_second);
+    let own_pid = std::process::id();
+    let foreground = unsafe { GetForegroundWindow() }.0 as usize;
+    let facts: Vec<_> = hwnds
+        .iter()
+        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &pids_second, &memory, own_pid))
+        .collect();
+    let decisions = picker_decisions(&facts, own_pid, SHELL_DENYLIST);
+
+    let mut out = String::new();
+    out.push_str("[game picker]\n");
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for decision in &decisions {
+        *counts.entry(decision.code()).or_default() += 1;
+    }
+    let mut count_pairs: Vec<(&str, usize)> = counts.into_iter().collect();
+    count_pairs.sort();
+    out.push_str(&format!(
+        "counts: {}\n",
+        count_pairs
+            .iter()
+            .map(|(code, n)| format!("{code}={n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
+    out.push_str("accepted:\n");
+    let mut accepted = 0usize;
+    for (window, decision) in facts.iter().zip(&decisions) {
+        let (fullscreen, big) = match decision {
+            PickerDecision::Listed { fullscreen } => (*fullscreen, true),
+            PickerDecision::HiddenNotBig { fullscreen } => (*fullscreen, false),
+            PickerDecision::Discarded(_) => continue,
+        };
+        accepted += 1;
+        out.push_str(&format!(
+            "- exe={} title=\"{}\" fullscreen={} big={} coverage={:.3} memory_mb={}\n",
+            window.exe.as_deref().unwrap_or("-"),
+            window.title.chars().take(80).collect::<String>(),
+            fullscreen,
+            big,
+            window.coverage(),
+            window.memory_mb.map(|v| v.to_string()).unwrap_or_else(|| "-".into()),
+        ));
+    }
+    if accepted == 0 {
+        out.push_str("none\n");
+    }
+    out.push_str("windows:\n");
+    let default_games = encore_common::default_games();
+    let priority = |window: &encore_common::diagnostics::WindowFacts, decision: &PickerDecision| -> u8 {
+        let exe = window.exe.as_deref().unwrap_or_default();
+        if exe_in_games(exe, games) {
+            0
+        } else if exe_in_games(exe, &default_games) {
+            1
+        } else if !matches!(decision, PickerDecision::Discarded(_)) {
+            2
+        } else if window.hwnd == foreground {
+            3
+        } else {
+            4
+        }
+    };
+    let mut order: Vec<usize> = (0..facts.len()).collect();
+    order.sort_by_key(|&i| (priority(&facts[i], &decisions[i]), std::cmp::Reverse(facts[i].client_area())));
+    const MAX_DETAIL_LINES: usize = 100;
+    for &i in order.iter().take(MAX_DETAIL_LINES) {
+        out.push_str(&format!(
+            "- decision={} {}\n",
+            decisions[i].code(),
+            format_window_line(&facts[i])
+        ));
+    }
+    if order.len() > MAX_DETAIL_LINES {
+        out.push_str(&format!(
+            "({} more windows omitted; counts above cover all {})\n",
+            order.len() - MAX_DETAIL_LINES,
+            order.len()
+        ));
+    }
+    Ok(out)
 }
 
 pub fn running_applications() -> Result<Vec<CaptureApplication>, String> {

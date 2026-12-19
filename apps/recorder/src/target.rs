@@ -2,22 +2,26 @@
 //!
 //! - `GameDetection`: stays attached to a known game's main window across focus changes.
 //! - `ScreenCapture`: records the primary display independently of focus.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use encore_common::diagnostics::{
+    exe_in_games, format_window_line, recorder_decision, RecorderDecision, WindowFacts,
+};
 use encore_common::ipc::{AdminGameStatus, RecorderState, RecorderStatus};
 use encore_common::processes::{current_process_elevated, process_elevation, ProcessElevation};
 use encore_common::{pretty_game_name, CaptureMode, Config};
 use windows_capture::window::Window;
 use windows_capture::monitor::Monitor;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetForegroundWindow, GetWindow, GetWindowRect, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, IsWindowVisible, GW_OWNER,
+    EnumWindows, GetClientRect, GetForegroundWindow, GetWindow, GetWindowLongW,
+    GetWindowPlacement, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, IsZoomed, GW_OWNER, GWL_EXSTYLE, GWL_STYLE, WINDOWPLACEMENT,
 };
 
 use crate::encoder::Err;
@@ -683,6 +687,279 @@ fn foreground_hwnd() -> Option<usize> {
 fn find_game_window(games: &[String], preferred: Option<Target>) -> Option<GameWindow> {
     let candidates = enumerate_game_windows(games, preferred);
     select_game_window(&candidates, preferred.map(|p| p.pid), preferred, foreground_hwnd()).cloned()
+}
+
+// --- Detection diagnostic ---------------------------------------------------
+
+unsafe extern "system" fn collect_hwnd(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+    let hwnds = &mut *(data.0 as *mut Vec<usize>);
+    hwnds.push(hwnd.0 as usize);
+    true.into()
+}
+
+/// Raw facts for one top-level window. The title is never read for
+/// the recorder's own windows: `GetWindowTextW` would send WM_GETTEXT
+/// to the recorder's message loop from the IPC thread.
+fn window_facts(
+    hwnd_raw: usize,
+    by_pid_first: &HashMap<u32, String>,
+    pids_second: &HashSet<u32>,
+    enumerated: &HashSet<usize>,
+    own_pid: u32,
+) -> WindowFacts {
+    let hwnd = HWND(hwnd_raw as *mut _);
+    unsafe {
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        let title = if pid == own_pid || pid == 0 {
+            String::new()
+        } else {
+            let mut buf = [0u16; 512];
+            let len = GetWindowTextW(hwnd, &mut buf);
+            if len > 0 {
+                String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())])
+            } else {
+                String::new()
+            }
+        };
+        let mut client = RECT::default();
+        let client_rect = GetClientRect(hwnd, &mut client)
+            .ok()
+            .map(|()| (client.right - client.left, client.bottom - client.top));
+        let mut window = RECT::default();
+        let window_rect = GetWindowRect(hwnd, &mut window)
+            .ok()
+            .map(|()| (window.left, window.top, window.right, window.bottom));
+        let mut placement = WINDOWPLACEMENT {
+            length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        let (placement_show_cmd, normal_rect) = match GetWindowPlacement(hwnd, &mut placement) {
+            Ok(()) => {
+                let r = placement.rcNormalPosition;
+                (Some(placement.showCmd), Some((r.left, r.top, r.right, r.bottom)))
+            }
+            Err(_) => (None, None),
+        };
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor_area = if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let mon = info.rcMonitor;
+            (mon.right - mon.left).max(0) as u64 * (mon.bottom - mon.top).max(0) as u64
+        } else {
+            0
+        };
+        WindowFacts {
+            hwnd: hwnd_raw,
+            pid,
+            exe: by_pid_first.get(&pid).cloned(),
+            pid_in_first_snapshot: by_pid_first.contains_key(&pid),
+            pid_in_second_snapshot: pids_second.contains(&pid),
+            visible: IsWindowVisible(hwnd).as_bool(),
+            minimized: IsIconic(hwnd).as_bool(),
+            zoomed: IsZoomed(hwnd).as_bool(),
+            client_rect,
+            window_rect,
+            placement_show_cmd,
+            normal_rect,
+            style: GetWindowLongW(hwnd, GWL_STYLE) as u32,
+            ex_style: GetWindowLongW(hwnd, GWL_EXSTYLE) as u32,
+            owned: GetWindow(hwnd, GW_OWNER).is_ok(),
+            title,
+            enumerated: enumerated.contains(&hwnd_raw),
+            monitor_area,
+            memory_mb: None,
+        }
+    }
+}
+
+/// One-shot copyable diagnostic: for every top-level window, the
+/// supervisor's verdict and the exact gate that discarded it, plus
+/// fresh `CreateForWindow`/`CreateForMonitor` attempts (with
+/// HRESULTs) for the windows that passed. Runs on the IPC thread;
+/// the only side effect is creating and dropping capture items.
+pub(crate) fn detection_diagnostic(cfg: &Config, status: &RecorderStatus) -> Result<String, String> {
+    let processes_first = encore_common::processes::snapshot();
+    let by_pid_first: HashMap<u32, String> =
+        processes_first.iter().map(|p| (p.pid, p.exe.clone())).collect();
+    let (enumerated, enumerate_error) = match Window::enumerate() {
+        Ok(windows) => (
+            windows.iter().map(|w| w.as_raw_hwnd() as usize).collect::<HashSet<usize>>(),
+            None,
+        ),
+        Err(e) => (HashSet::new(), Some(format!("{e}"))),
+    };
+    let mut hwnds: Vec<usize> = Vec::new();
+    unsafe {
+        EnumWindows(Some(collect_hwnd), LPARAM(&mut hwnds as *mut _ as isize))
+    }
+    .map_err(|e| format!("Could not enumerate windows for the diagnostic: {e}"))?;
+    let processes_second = encore_common::processes::snapshot();
+    let pids_second: HashSet<u32> = processes_second.iter().map(|p| p.pid).collect();
+    let own_pid = std::process::id();
+    let foreground = foreground_hwnd();
+    let facts: Vec<WindowFacts> = hwnds
+        .iter()
+        .map(|&hwnd| window_facts(hwnd, &by_pid_first, &pids_second, &enumerated, own_pid))
+        .collect();
+    // The supervisor's preferred target is thread-local, so minimized
+    // windows are judged with bootstrap rules (no preferred
+    // exception) and the report says so.
+    let decisions: Vec<RecorderDecision> =
+        facts.iter().map(|f| recorder_decision(f, &cfg.games, None)).collect();
+
+    crate::encoder::ensure_com_mta();
+    let mut attempts: HashMap<usize, String> = HashMap::new();
+    for (window, decision) in facts.iter().zip(&decisions) {
+        if attempts.len() >= 8 {
+            break;
+        }
+        if matches!(decision, RecorderDecision::Capturable | RecorderDecision::MinimizedWaiting) {
+            let attempt = match recorder::create_capture_item(CaptureTarget::Window(window.hwnd)) {
+                Ok(_item) => "CreateForWindow ok".to_string(),
+                Err(e) => format!("CreateForWindow failed: {e}"),
+            };
+            attempts.insert(window.hwnd, attempt);
+        }
+    }
+    let monitor_attempt = match Monitor::primary() {
+        Ok(monitor) => match recorder::create_capture_item(CaptureTarget::Monitor(
+            monitor.as_raw_hmonitor() as usize,
+        )) {
+            Ok(_item) => "CreateForMonitor ok".to_string(),
+            Err(e) => format!("CreateForMonitor failed: {e}"),
+        },
+        Err(e) => format!("primary monitor lookup failed: {e}"),
+    };
+
+    let generated_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let mut out = String::new();
+    out.push_str("[recorder]\n");
+    out.push_str(&format!("generated_unix_ms: {generated_ms}\n"));
+    out.push_str(&format!("app_version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!("mode: {:?}\n", cfg.mode));
+    out.push_str(&format!("games_count: {}\n", cfg.games.len()));
+    out.push_str(&format!("cs2.exe in games: {}\n", exe_in_games("cs2.exe", &cfg.games)));
+    out.push_str(&format!(
+        "cs2.exe in ignored_games: {}\n",
+        exe_in_games("cs2.exe", &cfg.ignored_games)
+    ));
+    out.push_str(&format!("defaults_version: {}\n", cfg.defaults_version));
+    out.push_str(&format!("recorder_elevated: {}\n", status.elevated));
+    out.push_str(&format!(
+        "clipper_enabled: {}\n",
+        status.clipper_enabled.map(|v| v.to_string()).unwrap_or_else(|| "-".into())
+    ));
+    out.push_str(&format!(
+        "status: state={:?} target={} error={}\n",
+        status.state,
+        status.target.as_deref().unwrap_or("-"),
+        status.error.as_deref().unwrap_or("-"),
+    ));
+    out.push_str(&format!(
+        "last_capture_error: {}\n",
+        status.last_capture_error.as_deref().unwrap_or("-")
+    ));
+    out.push_str(&format!("primary_monitor_attempt: {monitor_attempt}\n"));
+    if let Some(error) = enumerate_error {
+        out.push_str(&format!("window_enumerate_error: {error}\n"));
+    }
+    out.push_str("note: minimized windows judged with bootstrap rules (supervisor preferred target is not visible to this scan)\n");
+
+    out.push_str("\n[audio routing: replay]\n");
+    match &status.audio_routing {
+        Some(routing) => {
+            for line in routing.summary_lines() {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        None => out.push_str("none recorded yet\n"),
+    }
+    out.push_str("\n[audio routing: screen recording]\n");
+    match &status.screen_recording.audio_routing {
+        Some(routing) => {
+            for line in routing.summary_lines() {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        None => out.push_str("none recorded yet\n"),
+    }
+
+    out.push_str("\n[processes matching games]\n");
+    let mut matched = 0usize;
+    for process in &processes_second {
+        if exe_in_games(&process.exe, &cfg.games) {
+            matched += 1;
+            out.push_str(&format!(
+                "- pid={} parent={} exe={} elevation={:?}\n",
+                process.pid,
+                process.parent,
+                process.exe,
+                process_elevation(process.pid),
+            ));
+        }
+    }
+    if matched == 0 {
+        out.push_str("none\n");
+    }
+
+    out.push_str("\n[recorder windows]\n");
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    for decision in &decisions {
+        *counts.entry(decision.code()).or_default() += 1;
+    }
+    let mut count_pairs: Vec<(&str, usize)> = counts.into_iter().collect();
+    count_pairs.sort();
+    out.push_str(&format!(
+        "counts: {}\n",
+        count_pairs
+            .iter()
+            .map(|(code, n)| format!("{code}={n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
+    let default_games = encore_common::default_games();
+    let priority = |window: &WindowFacts, decision: &RecorderDecision| -> u8 {
+        let exe = window.exe.as_deref().unwrap_or_default();
+        if exe_in_games(exe, &cfg.games) {
+            0
+        } else if exe_in_games(exe, &default_games) {
+            1
+        } else if matches!(decision, RecorderDecision::Capturable | RecorderDecision::MinimizedWaiting) {
+            2
+        } else if Some(window.hwnd) == foreground {
+            3
+        } else {
+            4
+        }
+    };
+    let mut order: Vec<usize> = (0..facts.len()).collect();
+    order.sort_by_key(|&i| (priority(&facts[i], &decisions[i]), std::cmp::Reverse(facts[i].client_area())));
+    const MAX_DETAIL_LINES: usize = 100;
+    for &i in order.iter().take(MAX_DETAIL_LINES) {
+        out.push_str(&format!(
+            "- decision={} {} capture_attempt={}\n",
+            decisions[i].code(),
+            format_window_line(&facts[i]),
+            attempts.get(&facts[i].hwnd).map(|s| s.as_str()).unwrap_or("-"),
+        ));
+    }
+    if order.len() > MAX_DETAIL_LINES {
+        out.push_str(&format!(
+            "({} more windows omitted; counts above cover all {})\n",
+            order.len() - MAX_DETAIL_LINES,
+            order.len()
+        ));
+    }
+    Ok(out)
 }
 
 /// Game-detection selection for the supervisor: enumerate running listed

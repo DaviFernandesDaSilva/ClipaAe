@@ -40,7 +40,7 @@ impl std::fmt::Display for SaveReplayFailure {
 /// Unique temporary sibling for one save attempt: pid + timestamp +
 /// counter, so an elevated and a non-elevated instance (or two rapid
 /// saves) never collide on the same temporary file.
-fn unique_temp_path(parent: &Path, stem: &str, kind: &str) -> PathBuf {
+pub(crate) fn unique_temp_path(parent: &Path, stem: &str, kind: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     let stamp = std::time::SystemTime::now()
@@ -150,6 +150,81 @@ fn copy_and_flush(from: &Path, to: &Path) -> std::io::Result<()> {
     file.sync_all()
 }
 
+/// How many of a replay snapshot's Media Foundation formats are audio.
+/// Falls back to "everything after the video stream" when a format
+/// does not answer its major type, so track labelling still happens.
+fn count_audio_formats(
+    formats: &[windows::Win32::Media::MediaFoundation::IMFMediaType],
+) -> usize {
+    use windows::Win32::Media::MediaFoundation::{MFMediaType_Audio, MF_MT_MAJOR_TYPE};
+    let count = formats
+        .iter()
+        .filter(|format| unsafe { format.GetGUID(&MF_MT_MAJOR_TYPE) }.is_ok_and(|guid| guid == MFMediaType_Audio))
+        .count();
+    if count > 0 {
+        count
+    } else {
+        formats.len().saturating_sub(1)
+    }
+}
+
+/// The stream-copy metadata pass shared by replay saves and screen
+/// recordings: faststart, per-track titles/disposition (track 0
+/// default), the persisted audio-routing metadata, and the game tag.
+/// Metadata and disposition never re-encode.
+pub(crate) struct MetadataError {
+    pub detail: String,
+    pub permission_denied: bool,
+}
+
+pub(crate) fn apply_clip_metadata(
+    raw: &Path,
+    ready: &Path,
+    game_name: Option<&str>,
+    routing: &encore_common::diagnostics::AudioRoutingInfo,
+    audio_tracks: usize,
+) -> Result<(), MetadataError> {
+    let metadata = routing.clip_metadata();
+    let titles = routing.track_titles(audio_tracks);
+    let mut args: Vec<String> = vec![
+        "-y".into(),
+        "-v".into(),
+        "error".into(),
+        "-i".into(),
+        raw.to_string_lossy().into_owned(),
+        "-map".into(),
+        "0".into(),
+        "-c".into(),
+        "copy".into(),
+        "-movflags".into(),
+        "+faststart+use_metadata_tags".into(),
+    ];
+    args.extend(encore_common::diagnostics::audio_stream_ffmpeg_args(&titles, Some(&metadata)));
+    if let Some(game) = game_name {
+        args.push("-metadata".into());
+        args.push(format!("comment=encore_game:{game}"));
+    }
+    args.push(ready.to_string_lossy().into_owned());
+    let result = Command::new(ffmpeg_path())
+        .creation_flags(CREATE_NO_WINDOW)
+        .args(&args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| MetadataError {
+            detail: format!("starting FFmpeg: {e}"),
+            permission_denied: is_permission_denied(&e),
+        })?;
+    if result.status.success() {
+        Ok(())
+    } else {
+        Err(MetadataError {
+            detail: String::from_utf8_lossy(&result.stderr).trim().to_string(),
+            permission_denied: false,
+        })
+    }
+}
+
 /// Mux a frozen, shared packet snapshot without touching the live encoder.
 /// Only this explicit save path creates files; FFmpeg adds metadata/faststart by stream copy.
 /// Returns the path the clip was published to.
@@ -157,6 +232,7 @@ pub fn save_replay(
     snapshot: crate::encoder::ReplaySnapshot,
     out: &Path,
     game_name: Option<&str>,
+    routing: &encore_common::diagnostics::AudioRoutingInfo,
 ) -> Result<PathBuf, SaveReplayFailure> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Media::MediaFoundation::*;
@@ -236,45 +312,23 @@ pub fn save_replay(
         }
         Ok(())
     };
+    let audio_tracks = count_audio_formats(&snapshot.formats);
     let mux_result = mux().map_err(|e| SaveReplayFailure::plain(format!("replay mux failed: {e}")));
     // The raw MP4 now owns the data. Release old packet references before the disk-only
     // metadata/faststart pass, so a slow disk does not unnecessarily starve live history.
     drop(snapshot);
     let result = mux_result.and_then(|()| {
-        let mut command = Command::new(ffmpeg_path());
-        command.creation_flags(CREATE_NO_WINDOW).args(["-y", "-v", "error", "-i"]).arg(&raw).args([
-            "-map",
-            "0",
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-        ]);
-        if let Some(game) = game_name {
-            command.args(["-metadata", &format!("comment=encore_game:{game}")]);
-        }
-        let result = command
-            .arg(&ready)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .output()
-            .map_err(|e| SaveReplayFailure {
-                detail: format!("starting replay FFmpeg: {e}; clip kept at {}", raw.display()),
-                kept_path: Some(raw.clone()),
-                permission_denied: is_permission_denied(&e),
-                publish: true,
-            })?;
-        if !result.status.success() {
+        if let Err(error) = apply_clip_metadata(&raw, &ready, game_name, routing, audio_tracks) {
             // The raw MP4 is a complete, playable clip (only the
             // faststart/metadata pass failed): keep it and say where.
             return Err(SaveReplayFailure {
                 detail: format!(
                     "replay metadata mux failed: {}; clip kept at {}",
-                    String::from_utf8_lossy(&result.stderr).trim(),
+                    error.detail,
                     raw.display()
                 ),
                 kept_path: Some(raw.clone()),
-                permission_denied: false,
+                permission_denied: error.permission_denied,
                 publish: true,
             });
         }

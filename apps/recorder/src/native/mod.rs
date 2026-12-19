@@ -341,6 +341,8 @@ fn run() -> Result<(), String> {
         publish_blocked: None,
         config_problem: None,
         storage_problem: None,
+        last_capture_error: None,
+        audio_routing: None,
     }));
     let server = Arc::new(ipc::LocalServer::bind(ipc::PIPE_NAME)?);
     eprintln!("ClipaAe recorder: initializing native runtime at {}", runtime.display());
