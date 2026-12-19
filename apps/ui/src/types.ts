@@ -13,6 +13,7 @@ export interface RecordingProfile {
   audio_device?: string | null;
   chat_device?: string | null;
   mic_device?: string | null;
+  mic_gain_percent?: number | null;
 }
 
 export interface Config {
@@ -31,6 +32,8 @@ export interface Config {
   audio_device: string | null;
   chat_device: string | null;
   mic_device: string | null;
+  /** Microphone capture gain for new clips, in percent (100 = unchanged). */
+  mic_gain_percent?: number;
   start_with_windows: boolean;
   notify_on_clip_saved: boolean;
   clip_sound: ClipSound;

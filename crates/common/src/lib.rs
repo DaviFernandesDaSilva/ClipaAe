@@ -70,6 +70,40 @@ fn default_overlay_duration_secs() -> u32 {
     5
 }
 
+/// Capture gain for the microphone track, in percent (100 = unchanged).
+pub fn default_mic_gain_percent() -> u32 {
+    100
+}
+
+/// Highest microphone capture gain, in percent. Above +6 dB the noise
+/// floor and clipping of a typical onboard mic rise fast.
+pub const MIC_GAIN_MAX_PERCENT: u32 = 200;
+
+/// Clamp a microphone gain percent into the supported range. Values
+/// outside the range are clamped, never rejected, so an edited config
+/// cannot break loading.
+pub fn clamp_mic_gain_percent(percent: u32) -> u32 {
+    percent.min(MIC_GAIN_MAX_PERCENT)
+}
+
+/// Apply a percent gain to interleaved S16 little-endian PCM in place,
+/// saturating at full scale instead of wrapping. Pure and shared by
+/// the recorder (microphone track only) and its tests.
+pub fn apply_gain_s16(pcm: &mut [u8], percent: u32) {
+    let percent = clamp_mic_gain_percent(percent);
+    if percent == 100 {
+        return;
+    }
+    for sample in pcm.chunks_exact_mut(2) {
+        let value = i16::from_le_bytes([sample[0], sample[1]]) as i32;
+        let scaled = value * percent as i32;
+        // Round half away from zero, matching round(sample * percent / 100).
+        let rounded = if scaled >= 0 { (scaled + 50) / 100 } else { (scaled - 50) / 100 };
+        let clamped = rounded.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+        sample.copy_from_slice(&clamped.to_le_bytes());
+    }
+}
+
 pub fn default_clip_filename_pattern() -> String {
     "ClipaAe_{jogo}_{hora}_{minuto}_{dia}_{mes}_{ano}".into()
 }
@@ -229,6 +263,7 @@ pub struct RecordingProfile {
     pub audio_device: Option<String>,
     pub chat_device: Option<String>,
     pub mic_device: Option<String>,
+    pub mic_gain_percent: Option<u32>,
 }
 
 /// User-selectable settings, stored as JSON in the platform's configuration directory.
@@ -266,6 +301,10 @@ pub struct Config {
     pub chat_device: Option<String>,
     /// Track 2 (Microphone): substring of input device name (`None` or `"off"` = silent, `"default"` = default mic).
     pub mic_device: Option<String>,
+    /// Capture gain applied to the microphone track of new clips, in
+    /// percent (100 = unchanged, clamped to 0..=200 on load).
+    #[serde(default = "default_mic_gain_percent")]
+    pub mic_gain_percent: u32,
     /// Whether the recorder starts automatically at login (legacy field name).
     pub start_with_windows: bool,
     /// Show a system notification when a clip or recording finishes saving.
@@ -374,6 +413,7 @@ impl Default for Config {
             audio_device: None,
             chat_device: None,
             mic_device: Some("default".into()),
+            mic_gain_percent: default_mic_gain_percent(),
             start_with_windows: false,
             notify_on_clip_saved: true,
             clip_sound: ClipSound::Classic,
@@ -522,6 +562,14 @@ fn apply_defaults_migration(cfg: &mut Config) {
     cfg.defaults_version = CURRENT_DEFAULTS_VERSION;
 }
 
+/// Clamp the stored mic gain (base and recording override) into range.
+fn normalize_mic_gain(cfg: &mut Config) {
+    cfg.mic_gain_percent = clamp_mic_gain_percent(cfg.mic_gain_percent);
+    if let Some(percent) = cfg.recording.mic_gain_percent {
+        cfg.recording.mic_gain_percent = Some(clamp_mic_gain_percent(percent));
+    }
+}
+
 /// Novo identificador anonimo de instalacao (UUID v4).
 pub fn generate_install_id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -605,6 +653,10 @@ impl Config {
         }
         if let Some(mic_device) = &self.recording.mic_device {
             effective.mic_device = Some(mic_device.clone());
+        }
+        effective.mic_gain_percent = clamp_mic_gain_percent(self.mic_gain_percent);
+        if let Some(mic_gain_percent) = self.recording.mic_gain_percent {
+            effective.mic_gain_percent = clamp_mic_gain_percent(mic_gain_percent);
         }
         effective
     }
@@ -692,6 +744,9 @@ impl Config {
             cfg.telemetry_enabled = false;
             return cfg;
         }
+        // Mic gain outside 0..=200 (hand-edited config) is clamped,
+        // not rejected; the clamped value persists on the next save.
+        normalize_mic_gain(&mut cfg);
         if is_legacy_default_games(&cfg.games) {
             cfg.games = default_games();
             note_config_save_result(cfg.save());
@@ -1114,6 +1169,70 @@ mod tests {
 
         base.recording = RecordingProfile { mic_device: Some("off".into()), ..Default::default() };
         assert_eq!(base.for_recording().mic_device.as_deref(), Some("off"));
+    }
+
+    #[test]
+    fn mic_gain_defaults_to_100_and_clamps_on_load() {
+        // Older configs without the field load at 100%.
+        let old: Config = serde_json::from_str(r#"{"fps":60}"#).unwrap();
+        assert_eq!(old.mic_gain_percent, 100);
+        assert_eq!(old.recording.mic_gain_percent, None);
+
+        // Out-of-range values are clamped, not rejected.
+        let mut cfg: Config = serde_json::from_str(
+            r#"{"mic_gain_percent":250,"recording":{"mic_gain_percent":999}}"#,
+        )
+        .unwrap();
+        normalize_mic_gain(&mut cfg);
+        assert_eq!(cfg.mic_gain_percent, 200);
+        assert_eq!(cfg.recording.mic_gain_percent, Some(200));
+
+        // The recording override wins over the clip value, clamped.
+        let mut base = Config { mic_gain_percent: 150, ..Config::default() };
+        assert_eq!(base.for_recording().mic_gain_percent, 150);
+        base.recording.mic_gain_percent = Some(80);
+        assert_eq!(base.for_recording().mic_gain_percent, 80);
+        base.recording.mic_gain_percent = Some(500);
+        assert_eq!(base.for_recording().mic_gain_percent, 200);
+        // No override inherits the (clamped) clip value.
+        base.recording.mic_gain_percent = None;
+        base.mic_gain_percent = 300;
+        assert_eq!(base.for_recording().mic_gain_percent, 200);
+    }
+
+    fn pcm_of(samples: &[i16]) -> Vec<u8> {
+        samples.iter().flat_map(|s| s.to_le_bytes()).collect()
+    }
+
+    fn samples_of(pcm: &[u8]) -> Vec<i16> {
+        pcm.chunks_exact(2).map(|s| i16::from_le_bytes([s[0], s[1]])).collect()
+    }
+
+    #[test]
+    fn mic_gain_s16_zero_half_unity_double_and_saturation() {
+        let input = [0, 1000, -1000, 20000, -20000, 32767, -32768, 1001, -1001];
+
+        let mut zeroed = pcm_of(&input);
+        apply_gain_s16(&mut zeroed, 0);
+        assert_eq!(samples_of(&zeroed), vec![0; input.len()]);
+
+        let mut halved = pcm_of(&input);
+        apply_gain_s16(&mut halved, 50);
+        assert_eq!(samples_of(&halved), vec![0, 500, -500, 10000, -10000, 16384, -16384, 501, -501]);
+
+        let mut unity = pcm_of(&input);
+        apply_gain_s16(&mut unity, 100);
+        assert_eq!(samples_of(&unity), input);
+
+        let mut doubled = pcm_of(&input);
+        apply_gain_s16(&mut doubled, 200);
+        // Doubling saturates at full scale instead of wrapping.
+        assert_eq!(samples_of(&doubled), vec![0, 2000, -2000, 32767, -32768, 32767, -32768, 2002, -2002]);
+
+        // Percent above the ceiling behaves as 200.
+        let mut clamped = pcm_of(&input);
+        apply_gain_s16(&mut clamped, 400);
+        assert_eq!(samples_of(&clamped), samples_of(&doubled));
     }
 
     #[test]

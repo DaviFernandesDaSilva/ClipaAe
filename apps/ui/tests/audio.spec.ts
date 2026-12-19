@@ -179,6 +179,50 @@ test('devices mode with a single output shows the separate chat as off', async (
   await expect(clipPanel.getByText('Separate chat off: same output as Game', { exact: true })).toHaveCount(0);
 });
 
+test('microphone gain slider saves, resets on double click and disables with the mic off', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications' },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  const clipPanel = await openAudioSettings(page);
+  const gain = clipPanel.getByRole('slider', { name: 'Microphone gain', exact: true });
+  await expect(gain).toHaveValue('100');
+  await expect(clipPanel.getByText('100%', { exact: true })).toBeVisible();
+  await expect(clipPanel.getByText('Applies to new clips. For clips already recorded, adjust the Microphone track in the editor.', { exact: true })).toBeVisible();
+
+  await gain.fill('150');
+  await expect(clipPanel.getByText('150%', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await savedConfig(page))?.mic_gain_percent).toBe(150);
+
+  await gain.dblclick();
+  await expect(gain).toHaveValue('100');
+  await expect.poll(async () => (await savedConfig(page))?.mic_gain_percent).toBe(100);
+
+  await clipPanel.getByRole('button', { name: 'Microphone', exact: true }).click();
+  await expect(gain).toBeDisabled();
+  await clipPanel.getByRole('button', { name: 'Microphone', exact: true }).click();
+  await expect(gain).toBeEnabled();
+});
+
+test('microphone gain in the recording profile saves as an override', async ({ page }) => {
+  await mockDesktop(page, {
+    config: { audio_mode: 'Applications', mic_gain_percent: 120 },
+    captureApplications: windowedApps,
+    audioApplications: ['Discord.exe', 'RocketLeague.exe'],
+  });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('tab', { name: 'Recording', exact: true }).click();
+  const recPanel = dialog.locator('#settings-panel-recording');
+  const gain = recPanel.getByRole('slider', { name: 'Microphone gain', exact: true });
+  // Inherits the clip value until changed here.
+  await expect(gain).toHaveValue('120');
+  await gain.fill('175');
+  await expect.poll(async () => (await savedConfig(page))?.recording?.mic_gain_percent).toBe(175);
+  expect((await savedConfig(page))?.mic_gain_percent).toBe(120);
+});
+
 test('device mode stays reachable through the advanced link', async ({ page }) => {
   await mockDesktop(page, {
     config: { audio_mode: 'Applications' },

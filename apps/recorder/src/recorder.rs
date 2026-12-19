@@ -1218,7 +1218,10 @@ fn run_session(
             let a_pts = encoder::ticks_100ns(s0, 48_000);
             let a_dur = encoder::ticks_100ns(s1, 48_000) - a_pts;
             let sample_count = (s1 - s0) as usize;
-            let pcms: [Vec<u8>; 3] = std::array::from_fn(|t| render_audio_track(&mut audio_inputs[t], capture_begin, capture_end, sample_count));
+            let mut pcms: [Vec<u8>; 3] = std::array::from_fn(|t| render_audio_track(&mut audio_inputs[t], capture_begin, capture_end, sample_count));
+            // Microphone capture gain (track 2 only), applied before the
+            // meters and the encoder so both see the recorded level.
+            encore_common::apply_gain_s16(&mut pcms[2], cfg.mic_gain_percent);
             if let Some((session, _)) = &screen {
                 let requested = session.meters_requested(now);
                 if requested {

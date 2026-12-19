@@ -236,6 +236,12 @@ const baseEn = {
   'audio.mic': 'Microphone',
   'audio.defaultMic': 'Default Microphone',
   'audio.currentRecorder': 'Current recorder: {message}',
+  'audio.micGain': 'Microphone gain',
+  'audio.micGainReset': 'Double-click to reset to 100%',
+  'audio.micGainNote': 'Applies to new clips. For clips already recorded, adjust the Microphone track in the editor.',
+  'audio.micLevel': 'Microphone level',
+  'audio.micLevelIdle': 'The meter lights up during a long recording. To test now, record a few seconds and check the Microphone track in the editor.',
+  'audio.micLevelClipping': 'Too loud: the microphone is clipping. Lower the gain.',
 };
 
 const basePtBR: Record<keyof typeof baseEn, string> = {
@@ -468,6 +474,12 @@ const basePtBR: Record<keyof typeof baseEn, string> = {
   'audio.mic': 'Microfone',
   'audio.defaultMic': 'Microfone padrão',
   'audio.currentRecorder': 'Gravador atual: {message}',
+  'audio.micGain': 'Ganho do microfone',
+  'audio.micGainReset': 'Clique duas vezes para voltar a 100%',
+  'audio.micGainNote': 'Vale para clips novos. Para clips já gravados, ajuste a faixa Microfone no editor.',
+  'audio.micLevel': 'Nível do microfone',
+  'audio.micLevelIdle': 'O medidor acende durante uma gravação longa. Para testar agora, grave alguns segundos e confira a faixa Microfone no editor.',
+  'audio.micLevelClipping': 'Alto demais: o microfone está estourando. Baixe o ganho.',
 };
 
 const en = { ...baseEn, ...extraEn };

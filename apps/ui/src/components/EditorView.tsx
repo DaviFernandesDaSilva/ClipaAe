@@ -311,7 +311,10 @@ export function EditorView({
     }
     v.muted = true;
     mixerRef.current?.setGains(Array.from({ length: mixerTracks }, (_, i) => {
-      const tVol = Math.max(0, Math.min(1, trackVolumes[i] ?? 1));
+      // The microphone track (index 2) may boost up to 200% so clips
+      // recorded before capture gain existed can be fixed here.
+      const cap = i === 2 ? 2 : 1;
+      const tVol = Math.max(0, Math.min(cap, trackVolumes[i] ?? 1));
       return mutedTracks[i] ? 0 : volume * tVol;
     }));
   }, [multiTrackAudioActive, mixerTracks, mutedTracks, trackVolumes, volume]);
@@ -511,7 +514,7 @@ export function EditorView({
   };
 
   const setTrackVolume = (idx: number, nextVol: number) => {
-    const clamped = Math.max(0, Math.min(1, nextVol));
+    const clamped = Math.max(0, Math.min(idx === 2 ? 2 : 1, nextVol));
     setTrackVolumes((prev) => prev.map((v, i) => (i === idx ? clamped : v)));
     if (clamped > 0.001 && mutedTracks[idx]) {
       setMutedTracks((prev) => prev.map((m, i) => (i === idx ? false : m)));
@@ -1033,7 +1036,7 @@ export function EditorView({
             const isEffectivelyMuted = isMuted || trackVol <= 0.001;
             const sliderStyle = {
               '--track-color': isEffectivelyMuted ? 'var(--ink-dim)' : meta.color,
-              '--volume-pct': `${volPct}%`,
+              '--volume-pct': `${(trackVol / (idx === 2 ? 2 : 1)) * 100}%`,
             } as React.CSSProperties;
 
             return (
@@ -1070,7 +1073,7 @@ export function EditorView({
                       type="range"
                       className="track-volume-slider"
                       min={0}
-                      max={1}
+                      max={idx === 2 ? 2 : 1}
                       step={0.01}
                       value={trackVol}
                       style={sliderStyle}

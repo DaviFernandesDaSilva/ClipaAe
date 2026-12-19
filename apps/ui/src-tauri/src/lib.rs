@@ -831,7 +831,12 @@ fn get_config() -> Config {
 }
 
 #[tauri::command]
-async fn save_config(app: AppHandle, cfg: Config) -> Result<(), String> {
+async fn save_config(app: AppHandle, mut cfg: Config) -> Result<(), String> {
+    // Mic gain is clamped on save, mirroring the load-time clamp.
+    cfg.mic_gain_percent = encore_common::clamp_mic_gain_percent(cfg.mic_gain_percent);
+    if let Some(percent) = cfg.recording.mic_gain_percent {
+        cfg.recording.mic_gain_percent = Some(encore_common::clamp_mic_gain_percent(percent));
+    }
     if encore_common::platform::capabilities().recording {
         encore_common::validate_hotkey(&cfg.hotkey)?;
         #[cfg(windows)]

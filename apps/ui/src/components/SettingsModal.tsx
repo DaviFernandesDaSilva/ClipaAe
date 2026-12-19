@@ -75,6 +75,19 @@ interface AudioProfileValues {
   audio_device: string | null;
   chat_device: string | null;
   mic_device: string | null;
+  mic_gain_percent: number;
+}
+
+/** Microphone capture gain in percent; absent means 100, clamped to 0..200. */
+export function clampMicGainPercent(value: number | null | undefined): number {
+  if (value == null || !Number.isFinite(value)) return 100;
+  return Math.max(0, Math.min(200, Math.round(value)));
+}
+
+function micGainDbLabel(percent: number): string {
+  if (percent <= 0) return '-∞ dB';
+  const db = 20 * Math.log10(percent / 100);
+  return `${db > 0 ? '+' : ''}${db.toFixed(1)} dB`;
 }
 
 export const PRESET_BUFFER_SECS = [15, 20, 30, 45, 60, 90, 120];
@@ -249,6 +262,7 @@ function normalizeInitialDraft(config: Config): Config {
     game_audio_enabled: config.game_audio_enabled ?? true,
     chat_application: config.chat_application ?? null,
     chat_off_fullscreen: config.chat_off_fullscreen ?? true,
+    mic_gain_percent: clampMicGainPercent(config.mic_gain_percent),
     open_as_administrator: config.open_as_administrator ?? false,
     // Older configs predate the field; statistics default to on and the
     // first save writes the explicit value.
@@ -268,6 +282,7 @@ function extractClipAudio(cfg: Config): AudioProfileValues {
     audio_device: cfg.audio_device ?? null,
     chat_device: cfg.chat_device ?? null,
     mic_device: cfg.mic_device ?? null,
+    mic_gain_percent: clampMicGainPercent(cfg.mic_gain_percent),
   };
 }
 
@@ -292,6 +307,7 @@ function extractRecordingAudio(cfg: Config): AudioProfileValues {
     mic_device: r?.mic_device !== undefined && r.mic_device !== null
       ? r.mic_device
       : (cfg.mic_device ?? null),
+    mic_gain_percent: clampMicGainPercent(r?.mic_gain_percent ?? cfg.mic_gain_percent),
   };
 }
 
@@ -348,6 +364,8 @@ interface AudioRoutingSectionProps {
   sameOutput: boolean;
   chatInvalid: boolean;
   audioWarnings?: (string | null)[];
+  /** Live microphone peak from the running recording, when there is one. */
+  micLevel?: { peak: number; live: boolean };
   headerAction?: ReactNode;
   onRefreshApplications: () => void;
   onLoadCaptureApplications: () => void;
@@ -405,6 +423,7 @@ function AudioRoutingSection({
   sameOutput,
   chatInvalid,
   audioWarnings,
+  micLevel,
   headerAction,
   onRefreshApplications,
   onLoadCaptureApplications,
@@ -477,6 +496,45 @@ function AudioRoutingSection({
             </option>
           ))}
         </select>
+        <label htmlFor={`${idPrefix}-mic-gain`}>{t('audio.micGain')}</label>
+        <div className="mic-gain-row">
+          <input
+            id={`${idPrefix}-mic-gain`}
+            type="range"
+            className="mic-gain-slider"
+            min={0}
+            max={200}
+            step={5}
+            value={values.mic_gain_percent}
+            disabled={!micOn}
+            style={{ '--volume-pct': `${values.mic_gain_percent / 2}%` } as CSSProperties}
+            onChange={(e) => onChange({ mic_gain_percent: clampMicGainPercent(Number(e.target.value)) })}
+            onDoubleClick={() => onChange({ mic_gain_percent: 100 })}
+            title={t('audio.micGainReset')}
+            aria-label={t('audio.micGain')}
+          />
+          <span className="mic-gain-value mono" title={micGainDbLabel(values.mic_gain_percent)}>
+            {values.mic_gain_percent}%
+          </span>
+        </div>
+        <div className="mic-level-row">
+          <span>{t('audio.micLevel')}</span>
+          <meter
+            className="mic-level-meter"
+            min={0}
+            max={1}
+            value={micLevel?.live && micLevel.peak > 0
+              ? Math.max(0, Math.min(1, 1 + Math.log10(micLevel.peak / 32768) / 3))
+              : 0}
+            aria-label={t('audio.micLevel')}
+          />
+        </div>
+        {micLevel?.live && micLevel.peak >= 32767 ? (
+          <p className="audio-routing-note mic-level-clipping" role="status">{t('audio.micLevelClipping')}</p>
+        ) : !micLevel?.live ? (
+          <p className="settings-description">{t('audio.micLevelIdle')}</p>
+        ) : null}
+        <p className="settings-description">{t('audio.micGainNote')}</p>
       </div>
     </AudioTrack>
   );
@@ -826,6 +884,32 @@ export function SettingsModal({
   const [gamesQuery, setGamesQuery] = useState('');
   const [perf, setPerf] = useState<PerfStats | null>(null);
 
+  // Live microphone level for the gain meter. The recorder only
+  // measures peaks while a long recording runs and its status is
+  // polled, so this reuses that path instead of opening the mic here.
+  const [micLevel, setMicLevel] = useState<{ peak: number; live: boolean }>({ peak: 0, live: false });
+  useEffect(() => {
+    if ((currentTab !== 'clipping' && currentTab !== 'recording') || !platform.recording) return;
+    let alive = true;
+    const read = () => {
+      getRecorderStatus()
+        .then((st) => {
+          if (!alive) return;
+          const recording = st?.screen_recording;
+          const next = {
+            peak: recording?.audio_peaks?.[2] ?? 0,
+            live: recording?.state === 'Recording',
+          };
+          // Skip the re-render when nothing changed (the common idle case).
+          setMicLevel((prev) => (prev.peak === next.peak && prev.live === next.live ? prev : next));
+        })
+        .catch(() => { if (alive) setMicLevel((prev) => (prev.live ? { peak: 0, live: false } : prev)); });
+    };
+    read();
+    const timer = window.setInterval(read, 250);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [currentTab, platform.recording]);
+
   // Live performance numbers while the Desempenho tab is open.
   useEffect(() => {
     if (currentTab !== 'performance' || !platform.recording) return;
@@ -1054,7 +1138,8 @@ export function SettingsModal({
       draft.recording.chat_off_fullscreen != null ||
       draft.recording.audio_device !== undefined ||
       draft.recording.chat_device !== undefined ||
-      draft.recording.mic_device !== undefined),
+      draft.recording.mic_device !== undefined ||
+      draft.recording.mic_gain_percent != null),
   );
 
   const updateRecordingAudio = (patch: Partial<AudioProfileValues>) => {
@@ -1076,6 +1161,7 @@ export function SettingsModal({
       }
       if ('chat_device' in patch) nextRec.chat_device = patch.chat_device;
       if ('mic_device' in patch) nextRec.mic_device = patch.mic_device;
+      if ('mic_gain_percent' in patch) nextRec.mic_gain_percent = patch.mic_gain_percent;
       if ('chat_application' in patch) {
         if (patch.chat_application === null) {
           if (d.chat_application) nextRec.chat_application = '';
@@ -1303,6 +1389,7 @@ export function SettingsModal({
                   sameOutput={clipValidation.sameOutput}
                   chatInvalid={clipValidation.chatInvalid}
                   audioWarnings={audioWarnings}
+                  micLevel={micLevel}
                   onRefreshApplications={refreshApplications}
                   onLoadCaptureApplications={loadCaptureApplications}
                   onChange={(patch) => updateDraft((d) => ({ ...d, ...patch }))}
@@ -1496,6 +1583,7 @@ export function SettingsModal({
                   sameOutput={recordingValidation.sameOutput}
                   chatInvalid={recordingValidation.chatInvalid}
                   audioWarnings={audioWarnings}
+                  micLevel={micLevel}
                   headerAction={
                     <button
                       type="button"
@@ -1512,6 +1600,7 @@ export function SettingsModal({
                           'audio_device',
                           'chat_device',
                           'mic_device',
+                          'mic_gain_percent',
                         ]),
                       }))}
                     >

@@ -141,6 +141,13 @@ test('decodes every track once and plays them from one Web Audio clock', async (
   expect(await videoMuted(page)).toBe(true);
   await page.getByRole('slider', { name: 'Chat audio volume', exact: true }).fill('0.5');
   await expect.poll(async () => (await audioLog(page)).gains[1]).toBeCloseTo(0.425);
+  // Only the microphone track may boost past 100% (for older clips).
+  const micSlider = page.getByRole('slider', { name: 'Microphone volume', exact: true });
+  await expect(micSlider).toHaveAttribute('max', '2');
+  await expect(page.getByRole('slider', { name: 'Game audio volume', exact: true })).toHaveAttribute('max', '1');
+  await micSlider.fill('2');
+  await expect(page.getByText('200%', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await audioLog(page)).gains[2]).toBeCloseTo(1.7);
   await page.getByRole('button', { name: 'Mute Game audio', exact: true }).click();
   await expect.poll(async () => (await audioLog(page)).gains[0]).toBe(0);
   // Gain changes must not restart the tracks.
