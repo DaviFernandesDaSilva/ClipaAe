@@ -1339,6 +1339,71 @@ fn apply_windows_taskbar_icon(app: &AppHandle) {
     }
 }
 
+/// Open the clip library database without dying silently: an
+/// unreadable database (corruption, mixed-elevation permissions,
+/// full disk) used to panic before any window existed, so the app
+/// simply did not open. Quarantine the bad files and retry once —
+/// the library rebuilds from the clips folder — and only give up
+/// with a visible dialog naming the problem.
+fn open_app_state_or_report() -> AppState {
+    match AppState::open() {
+        Ok(state) => state,
+        Err(first_error) => {
+            log_ui(&format!("Clip database failed to open: {first_error}"));
+            let quarantined = quarantine_clip_database();
+            match AppState::open() {
+                Ok(state) => {
+                    log_ui("Clip database rebuilt after quarantine");
+                    let backup_note = quarantined
+                        .map(|path| format!("\n\nO banco antigo foi guardado em:\n{}", path.display()))
+                        .unwrap_or_default();
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title("Biblioteca de clips reconstruída")
+                        .set_description(format!(
+                            "O banco da biblioteca estava ilegível ({first_error}) e o ClipaAe reconstruiu ele a partir da pasta de clips. Teus arquivos de clip e configurações estão intactos; favoritos e títulos editados podem ter voltado ao padrão.{backup_note}"
+                        ))
+                        .show();
+                    state
+                }
+                Err(second_error) => {
+                    log_ui(&format!("Clip database still failing after quarantine: {second_error}"));
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("ClipaAe não conseguiu abrir a biblioteca")
+                        .set_description(format!(
+                            "Não foi possível abrir o banco da biblioteca de clips.\n\nDetalhe: {second_error}\n\nConfere se a pasta {} está acessível e com espaço livre, ou reinicia o ClipaAe como administrador se ele já rodou elevado antes.",
+                            Config::dir().display()
+                        ))
+                        .show();
+                    std::process::exit(1);
+                }
+            }
+        }
+    }
+}
+
+/// Move `clipaae.db` (and its WAL sidecars) aside with a timestamped
+/// suffix so a fresh database can take its place. Returns the
+/// quarantined database path when the move happened.
+fn quarantine_clip_database() -> Option<PathBuf> {
+    let dir = Config::dir();
+    let db = dir.join("clipaae.db");
+    if !db.exists() {
+        return None;
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let quarantined = dir.join(format!("clipaae.db.corrompido-{stamp}"));
+    std::fs::rename(&db, &quarantined).ok()?;
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = dir.join(format!("clipaae.db{suffix}"));
+        if sidecar.exists() {
+            let _ = std::fs::rename(&sidecar, dir.join(format!("clipaae.db.corrompido-{stamp}{suffix}")));
+        }
+    }
+    Some(quarantined)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(windows)]
@@ -1346,7 +1411,7 @@ pub fn run() {
     let Some(_instance_guard) = tray::acquire_single_instance() else {
         return;
     };
-    let state = AppState::open().expect("failed to open ClipaAe clip database");
+    let state = open_app_state_or_report();
     let builder = tauri::Builder::default();
     builder
         .plugin(tauri_plugin_opener::init())
