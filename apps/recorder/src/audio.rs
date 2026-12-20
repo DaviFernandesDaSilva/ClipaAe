@@ -173,7 +173,12 @@ pub fn run_application(
         let pid = match &source {
             AudioSource::Process(pid) => Some(*pid),
             AudioSource::Application(exe) => processes::application_root(&processes::snapshot(), exe, preferred),
-            AudioSource::Device(..) => unreachable!(),
+            // spawn_audio_track routes devices to `run`; if that ever
+            // changes, warn and stop instead of panicking the session.
+            AudioSource::Device(..) => {
+                warning(Some("Application audio received a device source; this track is silent. Select Devices in Settings.".into()));
+                return;
+            }
         };
         let Some(pid) = pid else {
             if let AudioSource::Application(exe) = &source {

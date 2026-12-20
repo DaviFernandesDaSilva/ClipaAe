@@ -613,7 +613,15 @@ fn render_audio_track(inputs: &mut [AudioInput], start: u64, end: u64, output_co
     if pcm.len() > output_bytes {
         pcm.truncate(output_bytes);
     } else if pcm.len() < output_bytes {
-        pcm.extend_from_within(pcm.len() - audio::BYTES_PER_FRAME..);
+        // Repeat the last frame to cover a one-frame phase difference
+        // between the global and local sample clocks; an empty buffer
+        // (not reachable with today's frame math) pads with silence
+        // instead of underflowing the subtraction.
+        if pcm.len() >= audio::BYTES_PER_FRAME {
+            let last_frame = pcm.len() - audio::BYTES_PER_FRAME;
+            pcm.extend_from_within(last_frame..);
+        }
+        pcm.resize(output_bytes, 0);
     }
     pcm
 }
