@@ -141,7 +141,13 @@ pub async fn install_update(
     state: State<'_, UpdateState>,
     on_progress: Channel<UpdateProgress>,
 ) -> Result<bool, String> {
-    match install_signed(&app, &on_progress).await {
+    // Hold the lifecycle update guard for the whole install: exports and
+    // previews register with the lifecycle, so the guard keeps the update
+    // from killing an export halfway (partial file, orphan ffmpeg holding
+    // the bundled binary the installer must replace). It releases itself
+    // on every path out of this command.
+    let update_guard = crate::lifecycle::global().begin_update()?;
+    match install_signed(&app, &on_progress, update_guard).await {
         Ok(()) => Ok(true),
         Err(reason) if is_signature_failure(&reason) => {
             // A signature mismatch is the one failure that must never
@@ -182,6 +188,7 @@ fn is_signature_failure(reason: &str) -> bool {
 async fn install_signed(
     app: &AppHandle,
     on_progress: &Channel<UpdateProgress>,
+    update_guard: crate::lifecycle::UpdateGuard,
 ) -> Result<(), String> {
     let update = app
         .updater()
@@ -190,15 +197,14 @@ async fn install_signed(
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "no signed update offered".to_string())?;
-    // The installer replaces files the recorder is running from, so
-    // stop it before installing; the restarted app starts the clipper
-    // again when configured to.
+    // Download first, stop things later: the recorder used to be
+    // stopped before the download, so a network failure left the app
+    // running with the clipper dead until the next launch.
     let _ = on_progress.send(UpdateProgress::Preparing);
-    crate::stop_recorder_blocking();
     let downloaded = std::sync::atomic::AtomicUsize::new(0);
     let progress = on_progress.clone();
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             |chunk, total| {
                 let done = downloaded.fetch_add(chunk, std::sync::atomic::Ordering::Relaxed) + chunk;
                 let _ = progress.send(UpdateProgress::Downloading {
@@ -212,6 +218,18 @@ async fn install_signed(
         )
         .await
         .map_err(|e| e.to_string())?;
+    // The installer replaces files the recorder and ffmpeg run from:
+    // wait for running exports/previews, then stop the recorder. The
+    // restarted app starts the clipper again when configured to.
+    let update_guard = tauri::async_runtime::spawn_blocking(move || {
+        update_guard.wait_for_jobs();
+        update_guard
+    })
+    .await
+    .map_err(|e| format!("Não foi possível preparar a atualização: {e}"))?;
+    crate::stop_recorder_blocking();
+    update.install(&bytes).map_err(|e| e.to_string())?;
+    drop(update_guard);
     app.restart();
 }
 
