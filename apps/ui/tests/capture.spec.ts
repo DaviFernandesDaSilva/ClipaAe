@@ -30,6 +30,9 @@ test('manual screen recording starts offline and adds its MP4 to the library aft
   await page.getByRole('button', { name: 'Record Screen', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Start Clipper', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Games', exact: true })).toBeDisabled();
+  // A disabled mode switch must say why, not just refuse clicks.
+  await expect(page.getByRole('button', { name: 'Games', exact: true })).toHaveAttribute('title', 'Stop the recording before changing its source.');
+  await expect(page.getByRole('button', { name: 'Screen', exact: true })).toHaveAttribute('title', 'Stop the recording before changing its source.');
   await expect(page.getByRole('button', { name: 'Open Screen Recording', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Pause Recording', exact: true }).click();
   await page.getByRole('button', { name: 'Resume Recording', exact: true }).click();

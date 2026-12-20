@@ -195,6 +195,7 @@ export function TopBar({
   const recordButtonText = screenSaving ? t('topbar.savingRecordingBtn') : busyAction === 'screen-start' ? t('topbar.startingRecordingBtn')
     : screenActive ? t('topbar.stopRecording') : mode === 'GameDetection' ? t('topbar.recordGame') : t('topbar.recordScreen');
   const modeLocked = screenActive || screenAction || busyAction === 'mode' || busyAction === 'settings';
+  const modeLockTitle = screenActive || screenAction ? t('app.stopRecordingFirst') : null;
 
   return (
     <>
@@ -216,7 +217,7 @@ export function TopBar({
             aria-pressed={mode === 'GameDetection'}
             onClick={() => mode !== 'GameDetection' && onChangeMode('GameDetection')}
             disabled={modeLocked}
-            title={platform.portal_capture ? t('topbar.captureSelectedTitle') : t('topbar.captureGameTitle')}
+            title={modeLockTitle ?? (platform.portal_capture ? t('topbar.captureSelectedTitle') : t('topbar.captureGameTitle'))}
           >
             <Gamepad2 size={13} />
             {platform.portal_capture ? t('topbar.selectedWindow') : t('topbar.games')}
@@ -226,7 +227,7 @@ export function TopBar({
             aria-pressed={mode === desktopMode}
             onClick={() => mode !== desktopMode && onChangeMode(desktopMode)}
             disabled={modeLocked}
-            title={platform.os === 'windows' ? t('topbar.captureDisplayTitle') : t('topbar.captureWindowTitle')}
+            title={modeLockTitle ?? (platform.os === 'windows' ? t('topbar.captureDisplayTitle') : t('topbar.captureWindowTitle'))}
           >
             <Monitor size={13} />
             {platform.os === 'windows' ? t('topbar.screen') : t('topbar.window')}
