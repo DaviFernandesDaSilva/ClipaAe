@@ -371,19 +371,33 @@ impl ClipStore {
 
     /// Scan `clips_dir`, prune deleted files, and index/thumbnail any new or changed `.mp4` files.
     pub fn sync_dir(&self, clips_dir: &Path, ffmpeg: &Path) -> Result<(), String> {
-        let _ = std::fs::create_dir_all(clips_dir);
+        // An unreadable clips folder (removed drive, revoked permission)
+        // must never look like an empty one: pruning on a failed scan
+        // would wipe the whole index (favorites, titles, tags) and the
+        // library would silently come back empty. Fail loudly and keep
+        // every row until the folder can be read again.
+        std::fs::create_dir_all(clips_dir).map_err(|e| {
+            format!(
+                "Não consegui acessar a pasta de clips ({}): {e}. Confere se o drive está conectado ou troca a pasta nas Configurações.",
+                clips_dir.display()
+            )
+        })?;
+        let rd = std::fs::read_dir(clips_dir).map_err(|e| {
+            format!(
+                "Não consegui ler a pasta de clips ({}): {e}. Confere se o drive está conectado ou troca a pasta nas Configurações.",
+                clips_dir.display()
+            )
+        })?;
         let mut disk_ids = HashSet::new();
         let mut files = Vec::new();
-        if let Ok(rd) = std::fs::read_dir(clips_dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
-                    let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    if fname.ends_with(".joined.mp4") || fname.starts_with(".tmp_") {
-                        continue;
-                    }
-                    files.push(p);
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+                let fname = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if fname.ends_with(".joined.mp4") || fname.starts_with(".tmp_") {
+                    continue;
                 }
+                files.push(p);
             }
         }
 
@@ -394,7 +408,13 @@ impl ClipStore {
 
         for path in &files {
             let id = stable_id(path);
-            let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
+            // One file vanishing between the scan and this stat (deleted
+            // or moved outside ClipaAe) must not fail the whole library:
+            // skip it this round and keep its row (its id is already in
+            // `disk_ids`, so the prune below leaves it alone).
+            let Ok(meta) = std::fs::metadata(path) else {
+                continue;
+            };
             let size_bytes = meta.len();
             if size_bytes < 1024 {
                 continue; // skip incomplete/empty files
@@ -483,6 +503,7 @@ impl ClipStore {
                 let _ = self.conn.execute("DELETE FROM clips WHERE id = ?1", params![&id]);
                 let _ = std::fs::remove_file(self.thumbs_dir.join(format!("{id}.jpg")));
                 let _ = std::fs::remove_file(self.waveforms_dir.join(format!("{id}.json")));
+                self.remove_track_caches(&id);
             }
         }
         Ok(())
@@ -620,14 +641,36 @@ impl ClipStore {
         Ok(())
     }
 
+    /// Per-track `.m4a` previews extracted for the editor live next to
+    /// the waveform cache; they belong to the clip and go with it.
+    fn remove_track_caches(&self, id: &str) {
+        for track in 0..3 {
+            let _ = std::fs::remove_file(self.waveforms_dir.join(format!("{id}_t{track}.m4a")));
+        }
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), String> {
         if let Ok(rec) = self.get(id) {
-            let _ = std::fs::remove_file(&rec.path);
+            // A clip file that cannot be removed (open in another
+            // program, permission) must fail the delete loudly: dropping
+            // only the row would resurrect the clip on the next sync
+            // while the UI already said "deleted".
+            match std::fs::remove_file(&rec.path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    return Err(format!(
+                        "Não consegui apagar o arquivo do clip ({}): {e}. Ele pode estar aberto em outro programa — fecha ele e tenta de novo.",
+                        rec.path
+                    ));
+                }
+            }
             if !rec.thumb_path.is_empty() {
                 let _ = std::fs::remove_file(&rec.thumb_path);
             }
         }
         let _ = std::fs::remove_file(self.waveforms_dir.join(format!("{id}.json")));
+        self.remove_track_caches(id);
         self.conn
             .execute("DELETE FROM clips WHERE id = ?1", params![id])
             .map_err(|e| e.to_string())?;
@@ -706,6 +749,82 @@ mod tests {
         let ff = encore_common::ffmpeg_path();
         assert!(Command::new(&ff).arg("-version").output().is_ok(), "FFmpeg is required for media tests");
         ff
+    }
+
+    #[test]
+    fn unreadable_clips_folder_fails_loudly_without_pruning_the_index() {
+        let dir = std::env::temp_dir().join(format!("encore_store_unreadable_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = ClipStore::open_at(&dir.join("clipaae.db"), &dir.join("thumbs"), &dir.join("waveforms")).unwrap();
+        // One indexed clip whose file lives on the "removed drive".
+        let clip_path = dir.join("drive").join("ClipaAe_keep.mp4");
+        let id = stable_id(&clip_path);
+        store
+            .conn
+            .execute(
+                "INSERT INTO clips (id, path, title, game, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, audio_meta)
+                 VALUES (?1, ?2, 'Keep me', 'VALORANT', 60000, 1920, 1080, 60.0, 3, 1000000, 1, '', '')",
+                params![&id, clip_path.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+
+        // A regular file where the folder should be: create/read both fail.
+        let blocker = dir.join("not-a-folder");
+        std::fs::write(&blocker, b"file").unwrap();
+        let err = store.sync_dir(&blocker.join("clips"), Path::new("ffmpeg")).unwrap_err();
+        assert!(err.contains("pasta de clips"), "error names the folder problem: {err}");
+
+        let items = store.list(&ClipQuery::default()).unwrap();
+        assert_eq!(items.len(), 1, "an unreadable folder must not prune the index");
+        assert_eq!(items[0].title, "Keep me");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn delete_removes_track_caches_and_reports_unremovable_files() {
+        let dir = std::env::temp_dir().join(format!("encore_store_delete_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let clips_dir = dir.join("clips");
+        std::fs::create_dir_all(&clips_dir).unwrap();
+        let store = ClipStore::open_at(&dir.join("clipaae.db"), &dir.join("thumbs"), &dir.join("waveforms")).unwrap();
+        let clip_path = clips_dir.join("ClipaAe_del.mp4");
+        std::fs::write(&clip_path, b"clip").unwrap();
+        let id = stable_id(&clip_path);
+        store
+            .conn
+            .execute(
+                "INSERT INTO clips (id, path, title, game, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, audio_meta)
+                 VALUES (?1, ?2, 'Delete me', 'VALORANT', 1000, 640, 360, 60.0, 3, 4, 1, '', '')",
+                params![&id, clip_path.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let cache = dir.join("waveforms").join(format!("{id}_t1.m4a"));
+        std::fs::write(&cache, b"audio").unwrap();
+
+        store.delete(&id).unwrap();
+        assert!(!clip_path.exists());
+        assert!(!cache.exists(), "track cache goes with the clip");
+        assert!(store.list(&ClipQuery::default()).unwrap().is_empty());
+
+        // A clip file that cannot be removed (a directory squatting on
+        // the path stands in for a locked file) fails the delete and
+        // keeps the row, instead of reporting success and resurrecting
+        // the clip on the next sync.
+        let locked_path = clips_dir.join("ClipaAe_locked.mp4");
+        std::fs::create_dir_all(&locked_path).unwrap();
+        let locked_id = stable_id(&locked_path);
+        store
+            .conn
+            .execute(
+                "INSERT INTO clips (id, path, title, game, duration_ms, width, height, fps, audio_tracks, size_bytes, created_at, thumb_path, audio_meta)
+                 VALUES (?1, ?2, 'Locked', 'VALORANT', 1000, 640, 360, 60.0, 3, 4, 1, '', '')",
+                params![&locked_id, locked_path.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let err = store.delete(&locked_id).unwrap_err();
+        assert!(err.contains("apagar o arquivo"), "delete names the failure: {err}");
+        assert_eq!(store.list(&ClipQuery::default()).unwrap().len(), 1, "row survives a failed delete");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
