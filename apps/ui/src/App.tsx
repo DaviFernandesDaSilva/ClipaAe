@@ -78,6 +78,15 @@ export function App() {
     setStatusSnapshot(next);
   }, [recordingTelemetry]);
   const [config, setConfig] = useState<Config | null>(null);
+  const [configError, setConfigError] = useState<string | null>(null);
+  const loadConfig = useCallback(() => {
+    getConfig()
+      .then((cfg) => {
+        setConfig(cfg);
+        setConfigError(null);
+      })
+      .catch((e) => setConfigError(String(e)));
+  }, []);
   // True after the recorder answered before and then stopped answering:
   // the header says "offline" instead of pretending the clipper is off.
   const [recorderOffline, setRecorderOffline] = useState(false);
@@ -95,6 +104,10 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [settingsTab, setSettingsTab] = useState<string | undefined>(undefined);
   const openSettings = useCallback((tab?: string) => {
+    // Without a loaded config the modal cannot render; do not latch
+    // the open state (it would pop up later, unprompted, when a
+    // retry succeeds). The config-error banner explains and retries.
+    if (!configRef.current) return;
     setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
@@ -163,9 +176,7 @@ export function App() {
     }
   }, [search, gameFilter, favoritesOnly, sortOrder, pushToast, t]);
 
-  useEffect(() => {
-    getConfig().then(setConfig).catch(() => {});
-  }, []);
+  useEffect(loadConfig, [loadConfig]);
 
   useEffect(() => {
     if (config?.language && config.language !== language) setLanguage(config.language);
@@ -921,6 +932,21 @@ export function App() {
       />
 
       <UpdateNotice updater={updater} />
+
+      {configError && !config && (
+        <div className="undetected-banner problem-banner config-error-banner" role="alert">
+          <ShieldAlert size={16} aria-hidden="true" />
+          <div className="banner-copy">
+            <strong>{t('app.configLoadFailedTitle')}</strong>
+            <p>{t('app.configLoadFailedBody', { error: configError })}</p>
+          </div>
+          <div className="undetected-banner-actions">
+            <button type="button" className="btn-primary" onClick={loadConfig}>
+              {t('common.retry')}
+            </button>
+          </div>
+        </div>
+      )}
 
       {status?.undetected_game && (
         <div className="undetected-banner" role="status">

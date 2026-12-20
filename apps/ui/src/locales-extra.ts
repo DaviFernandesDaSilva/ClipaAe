@@ -4,6 +4,8 @@
 export const extraEn = {
   // App toasts and actions
   'app.failedLoadingClips': 'Failed loading clips: {error}',
+  'app.configLoadFailedTitle': 'Settings could not be loaded',
+  'app.configLoadFailedBody': 'ClipaAe could not read its settings ({error}). Settings and the clips folder stay unavailable until this works.',
   'app.newClipCaptured': 'New clip captured!',
   'app.recordingSaved': 'Recording saved',
   'app.clipperStarted': 'Clipper started',
@@ -453,6 +455,8 @@ export const extraEn = {
 
 export const extraPtBR: Record<keyof typeof extraEn, string> = {
   'app.failedLoadingClips': 'Falha ao carregar os clips: {error}',
+  'app.configLoadFailedTitle': 'Não foi possível carregar as configurações',
+  'app.configLoadFailedBody': 'O ClipaAe não conseguiu ler as configurações ({error}). Configurações e a pasta de clips ficam indisponíveis até isso funcionar.',
   'app.newClipCaptured': 'Novo clip capturado!',
   'app.recordingSaved': 'Gravação salva',
   'app.clipperStarted': 'Clipper iniciado',

@@ -243,6 +243,20 @@ test('failed clip details save never claims the details were saved', async ({ pa
   await expect(page.getByRole('button', { name: 'Save Details', exact: true })).toBeVisible();
 });
 
+test('a config load failure explains itself and retry recovers Settings', async ({ page }) => {
+  await mockDesktop(page, { configErrorOnce: true });
+  const banner = page.locator('.config-error-banner');
+  await expect(banner).toBeVisible();
+  await expect(banner).toContainText('Config file is unreadable');
+  // Without a config the UI stays in its pt-BR default.
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await banner.getByRole('button', { name: 'Tentar de novo', exact: true }).click();
+  await expect(banner).toHaveCount(0);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+});
+
 test('settings trap focus, record shortcuts, autosave changes and restore focus', async ({
   page,
 }, testInfo) => {

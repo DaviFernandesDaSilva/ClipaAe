@@ -89,7 +89,7 @@ export async function mockDesktop(
     captureApplications?: CaptureApplication[]; captureApplicationsError?: boolean; pickedGame?: string | null;
     shareError?: boolean; shareDelay?: number; recorderDelay?: number; permissions?: Record<string, unknown>;
     audioTracks?: string[]; captureDelay?: number; recordingStartDelay?: number; config?: Partial<Config>; perf?: PerfStats | null; flipStatusError?: string; undetectedGame?: string; idle?: boolean; statusDropsAfter?: number; clips?: ClipRecord[]; screenTarget?: string;
-    adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string;
+    adminGame?: AdminGameStatus | null; elevated?: boolean; adminRestartCancelled?: boolean; publishBlocked?: PublishBlocked | null; configProblem?: string; storageProblem?: string; statusError?: string; configErrorOnce?: boolean; clipsErrorOnce?: boolean;
     detectionDiagnostic?: string; detectionDiagnosticError?: boolean; detection?: DetectionStatus | null } = {},
 ) {
   const errors: string[] = [];
@@ -146,6 +146,8 @@ export async function mockDesktop(
       };
       window.__uiCalls = [];
       let statusCalls = 0;
+      let configFailedOnce = false;
+      let clipsFailedOnce = false;
       const captureApps = options.captureApplications ?? [
         { exe: 'RocketLeague.exe', title: 'Rocket League', memory_mb: 1400, fullscreen: true, big: true, icon: null },
         { exe: 'NewGame-Win64-Shipping.exe', title: 'My New Game', memory_mb: 900, fullscreen: false, big: true, icon: null },
@@ -179,6 +181,10 @@ export async function mockDesktop(
               return { os, recording, application_audio: recording, autostart: recording, updates: options.updates ?? os === 'windows', portal_capture: !!options.wayland, clip_notifications: os === 'windows' };
             }
             case 'get_config':
+              if (options.configErrorOnce && !configFailedOnce) {
+                configFailedOnce = true;
+                throw new Error('Config file is unreadable');
+              }
               return cfg;
             case 'get_recorder_status': {
               statusCalls += 1;
@@ -189,6 +195,10 @@ export async function mockDesktop(
               return status;
             }
             case 'sync_and_list_clips': {
+              if (options.clipsErrorOnce && !clipsFailedOnce) {
+                clipsFailedOnce = true;
+                throw new Error('Clips folder is unavailable');
+              }
               const q = args.query;
               const result = records.filter(
                 (c) =>
