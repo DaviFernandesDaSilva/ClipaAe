@@ -530,7 +530,7 @@ export function App() {
   const publishBlocked = status?.publish_blocked
     ?? (isLegacyPublishError(status?.error) ? { path: null, likely_admin: true } : null);
   const publishKey = publishBlocked
-    ? `${publishBlocked.path ?? ''}|${status?.error ?? ''}|${publishBlocked.likely_admin ? 'admin' : ''}`
+    ? `${publishBlocked.path ?? ''}|${status?.error ?? ''}|${publishBlocked.likely_admin ? 'admin' : ''}|${publishBlocked.disk_full ? 'disk' : ''}`
     : null;
   const [dismissedPublishKey, setDismissedPublishKey] = useState<string | null>(null);
   useEffect(() => {
@@ -961,17 +961,21 @@ export function App() {
           <ShieldAlert size={16} aria-hidden="true" />
           <div className="banner-copy">
             <strong>{t('publish.title')}</strong>
-            <p>{t('publish.body')}</p>
+            <p>{t(publishBlocked.disk_full ? 'publish.diskFullBody' : 'publish.body')}</p>
             {publishBlocked.path && (
               <p>{t('publish.savedAt', { path: publishBlocked.path })}</p>
             )}
           </div>
           <div className="undetected-banner-actions">
-            <button type="button" className="btn-primary" disabled={adminBusy !== null}
-              onClick={() => void handleRestartAsAdmin()}>
-              {adminBusy === 'restart' ? t('admingame.restarting') : t('admingame.restart')}
-            </button>
-            <button type="button" className="btn-secondary" disabled={adminBusy !== null}
+            {/* Restarting as administrator only helps a permission
+                block; for a full disk it is a dead end. */}
+            {publishBlocked.likely_admin && (
+              <button type="button" className="btn-primary" disabled={adminBusy !== null}
+                onClick={() => void handleRestartAsAdmin()}>
+                {adminBusy === 'restart' ? t('admingame.restarting') : t('admingame.restart')}
+              </button>
+            )}
+            <button type="button" className={publishBlocked.likely_admin ? 'btn-secondary' : 'btn-primary'} disabled={adminBusy !== null}
               onClick={() => openSettings('library')}>
               {t('publish.openSettings')}
             </button>

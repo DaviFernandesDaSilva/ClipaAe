@@ -41,8 +41,9 @@ pub enum SaveOutcome {
     /// folder. The file was kept; `kept_path` says where.
     /// `likely_admin` is true when the OS denied the write (error 5),
     /// which usually means the folder was created by an elevated
-    /// instance.
-    PublishBlocked { kept_path: Option<PathBuf>, likely_admin: bool },
+    /// instance. `disk_full` names the other common cause so the
+    /// notice can ask for free space instead.
+    PublishBlocked { kept_path: Option<PathBuf>, likely_admin: bool, disk_full: bool },
 }
 
 impl SaveOutcome {
@@ -90,8 +91,8 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
         SaveOutcome::RecordingStarted(game) => recording_started_text(game, language),
         SaveOutcome::GameAutoAdded(game) => game_auto_added_text(game, language),
         SaveOutcome::AdminGame { name, likely } => admin_game_text(name, *likely, language),
-        SaveOutcome::PublishBlocked { kept_path, likely_admin } => {
-            publish_blocked_text(kept_path.as_deref(), *likely_admin, language)
+        SaveOutcome::PublishBlocked { kept_path, likely_admin, disk_full } => {
+            publish_blocked_text(kept_path.as_deref(), *likely_admin, *disk_full, language)
         }
     }
 }
@@ -121,10 +122,12 @@ pub fn admin_game_text(name: &str, likely: bool, language: Language) -> (String,
 
 /// Title and body for the "clip could not be published" notice: the
 /// probable cause and the next step, plus where the clip was kept.
-pub fn publish_blocked_text(kept_path: Option<&Path>, likely_admin: bool, language: Language) -> (String, String) {
+pub fn publish_blocked_text(kept_path: Option<&Path>, likely_admin: bool, disk_full: bool, language: Language) -> (String, String) {
     let kept = kept_path.map(|p| p.display().to_string());
     if language.is_pt_br() {
-        let mut body = if likely_admin {
+        let mut body = if disk_full {
+            "O disco onde ficam teus clips encheu. Libera espaço ou troca a pasta de clips nas configurações.".to_string()
+        } else if likely_admin {
             "O Windows negou a escrita na pasta de clips. Ela pode ter sido criada com o ClipaAe como administrador. Reinicia como administrador ou troca a pasta nas configurações.".to_string()
         } else {
             "Não consegui publicar o clip na pasta de clips.".to_string()
@@ -134,7 +137,9 @@ pub fn publish_blocked_text(kept_path: Option<&Path>, likely_admin: bool, langua
         }
         ("Não consegui salvar o clip".into(), body)
     } else {
-        let mut body = if likely_admin {
+        let mut body = if disk_full {
+            "The disk holding your clips is full. Free up space or change the clips folder in Settings.".to_string()
+        } else if likely_admin {
             "Windows denied writing to the clips folder. It may have been created with ClipaAe running as administrator. Restart as administrator or change the folder in Settings.".to_string()
         } else {
             "The clip could not be published into the clips folder.".to_string()
@@ -433,7 +438,7 @@ mod tests {
     #[test]
     fn publish_blocked_notice_is_human_and_names_the_kept_clip() {
         let kept = PathBuf::from("Videos").join("ClipaAe").join(".tmp_clip_ready.mp4");
-        let outcome = SaveOutcome::PublishBlocked { kept_path: Some(kept.clone()), likely_admin: true };
+        let outcome = SaveOutcome::PublishBlocked { kept_path: Some(kept.clone()), likely_admin: true, disk_full: false };
         assert!(!outcome.is_success());
         let (title, body) = notification_text(&outcome, Language::PtBr);
         assert_eq!(title, "Não consegui salvar o clip");
@@ -446,14 +451,22 @@ mod tests {
         assert_eq!(title, "Couldn't save the clip");
         assert!(body.contains("Your clip was kept at"), "{body}");
         // Without a kept file the body still gives cause and next step.
-        let no_file = SaveOutcome::PublishBlocked { kept_path: None, likely_admin: true };
+        let no_file = SaveOutcome::PublishBlocked { kept_path: None, likely_admin: true, disk_full: false };
         let (_, body) = notification_text(&no_file, Language::PtBr);
         assert!(!body.contains("ficou salvo em"), "{body}");
         // A non-permission publish failure stays generic but human.
-        let generic = SaveOutcome::PublishBlocked { kept_path: Some(kept), likely_admin: false };
+        let generic = SaveOutcome::PublishBlocked { kept_path: Some(kept.clone()), likely_admin: false, disk_full: false };
         let (_, body) = notification_text(&generic, Language::PtBr);
         assert!(body.contains("Não consegui publicar o clip"), "{body}");
         assert!(body.contains("Teu clip ficou salvo em"), "{body}");
+        // A full disk names the real cause and recovery, never the admin hint.
+        let full = SaveOutcome::PublishBlocked { kept_path: Some(kept), likely_admin: false, disk_full: true };
+        let (_, body) = notification_text(&full, Language::PtBr);
+        assert!(body.contains("O disco onde ficam teus clips encheu"), "{body}");
+        assert!(body.contains("Libera espaço ou troca a pasta"), "{body}");
+        assert!(!body.contains("administrador"), "{body}");
+        let (_, body) = notification_text(&full, Language::En);
+        assert!(body.contains("disk holding your clips is full"), "{body}");
     }
 
     #[test]

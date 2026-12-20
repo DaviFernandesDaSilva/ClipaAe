@@ -408,6 +408,35 @@ fn probe_storage_problem() -> Option<String> {
     }
 }
 
+/// Probe that the clips folder can actually be written, so a removed
+/// drive or a permission change warns before the first clip press
+/// discovers it by losing the clip. Creates and removes one small
+/// probe file; any failure names the folder and the recovery.
+fn probe_clips_folder(cfg: &Config) -> Option<String> {
+    let dir = &cfg.clips_dir;
+    let probe = dir.join(".clipaae-probe");
+    let result = std::fs::create_dir_all(dir)
+        .and_then(|()| std::fs::write(&probe, b"ok"))
+        .and_then(|()| std::fs::remove_file(&probe));
+    match result {
+        Ok(()) => None,
+        Err(e) if e.raw_os_error() == Some(112) => Some(format!(
+            "O disco da pasta de clips ({}) encheu. Libera espaço ou troca a pasta nas Configurações — sem isso, os próximos clips não vão salvar.",
+            dir.display()
+        )),
+        Err(e) => Some(format!(
+            "Não consigo escrever na pasta de clips ({}): {e}. Confere se o drive está conectado ou troca a pasta nas Configurações — sem isso, os próximos clips não vão salvar.",
+            dir.display()
+        )),
+    }
+}
+
+/// The storage banner shows one problem at a time: the database first
+/// (the library itself is down), then the clips folder.
+fn storage_problem_for(cfg: &Config) -> Option<String> {
+    probe_storage_problem().or_else(|| probe_clips_folder(cfg))
+}
+
 pub fn main() {
     unsafe {
         let _ = AttachConsole(ATTACH_PARENT_PROCESS);
@@ -525,7 +554,7 @@ pub fn main() {
         admin_game: None,
         publish_blocked: None,
         config_problem,
-        storage_problem: probe_storage_problem(),
+        storage_problem: storage_problem_for(&initial_cfg),
         last_capture_error: None,
         detection: None,
         audio_routing: None,
@@ -897,6 +926,7 @@ pub fn main() {
                             *cfg_guard = new_cfg.clone();
                             changed
                         };
+                        let storage_problem = storage_problem_for(&new_cfg);
                         {
                             let mut st = status.lock().unwrap();
                             st.mode = new_cfg.mode;
@@ -906,7 +936,7 @@ pub fn main() {
                             st.hotkey = new_cfg.hotkey;
                             st.error = None;
                             st.config_problem = encore_common::config_load_problem();
-                            st.storage_problem = probe_storage_problem();
+                            st.storage_problem = storage_problem;
                             st.screen_recording.shortcut_error = None;
                         }
                         if should_reload {

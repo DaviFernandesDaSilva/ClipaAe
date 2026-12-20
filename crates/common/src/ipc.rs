@@ -141,6 +141,10 @@ pub struct PublishBlockedStatus {
     /// True when the OS denied the write (error 5), which usually
     /// means the clips folder was created by an elevated instance.
     pub likely_admin: bool,
+    /// True when the failure was a full disk (error 112), so the UI
+    /// can say "free up space" instead of the administrator hint.
+    #[serde(default)]
+    pub disk_full: bool,
 }
 
 /// Live recorder performance snapshot, filled while a capture session runs.

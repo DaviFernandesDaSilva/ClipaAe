@@ -176,6 +176,8 @@ export interface PublishBlocked {
   /** Where the clip was kept instead, when the recorder could save it elsewhere. */
   path?: string | null;
   likely_admin?: boolean;
+  /** The save failed because the disk is full, not permissions. */
+  disk_full?: boolean;
 }
 
 export interface RecorderStatus {

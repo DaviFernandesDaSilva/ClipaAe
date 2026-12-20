@@ -23,11 +23,15 @@ pub struct SaveReplayFailure {
     /// the finished clip, so the user gets the human publish notice
     /// and the `publish_blocked` status instead of a raw error.
     pub publish: bool,
+    /// The disk ran out of space, so the notice can name the real
+    /// cause and recovery instead of the administrator hint.
+    pub disk_full: bool,
 }
 
 impl SaveReplayFailure {
     fn plain(detail: String) -> Self {
-        Self { detail, kept_path: None, permission_denied: false, publish: false }
+        let disk_full = looks_like_disk_full(&detail);
+        Self { detail, kept_path: None, permission_denied: false, publish: false, disk_full }
     }
 }
 
@@ -72,6 +76,17 @@ fn publish_backoff(attempt: u32) -> std::time::Duration {
 
 fn is_permission_denied(error: &std::io::Error) -> bool {
     error.kind() == std::io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(5)
+}
+
+/// ERROR_DISK_FULL (112): the write failed because the volume is full.
+fn is_disk_full(error: &std::io::Error) -> bool {
+    error.raw_os_error() == Some(112)
+}
+
+/// Disk-full evidence inside a formatted error from Media Foundation
+/// (HRESULT 0x80070070) or FFmpeg ("No space left on device").
+fn looks_like_disk_full(detail: &str) -> bool {
+    detail.contains("0x80070070") || detail.to_lowercase().contains("no space left")
 }
 
 /// The destination to publish to: `out` itself, or a unique sibling
@@ -139,6 +154,7 @@ pub(crate) fn publish_file(ready: &Path, out: &Path) -> Result<PathBuf, SaveRepl
                 kept_path: Some(ready.to_path_buf()),
                 permission_denied,
                 publish: true,
+                disk_full: is_disk_full(&rename_error) || is_disk_full(&copy_error),
             })
         }
     }
@@ -245,6 +261,7 @@ pub fn save_replay(
         kept_path: None,
         permission_denied: is_permission_denied(&e),
         publish: true,
+        disk_full: is_disk_full(&e),
     })?;
     let name = out.file_stem().unwrap_or_default().to_string_lossy();
     let raw = unique_temp_path(parent, &name, "raw");
@@ -330,6 +347,7 @@ pub fn save_replay(
                 kept_path: Some(raw.clone()),
                 permission_denied: error.permission_denied,
                 publish: true,
+                disk_full: looks_like_disk_full(&error.detail),
             });
         }
         publish_file(&ready, out)

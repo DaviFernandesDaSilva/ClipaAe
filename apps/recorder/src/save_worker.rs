@@ -69,16 +69,18 @@ impl SaveWorker {
                             status.publish_blocked = None;
                             SaveOutcome::ClipSaved { path: published, game }
                         }
-                        Err(failure) if failure.publish => {
+                        Err(failure) if failure.publish || failure.disk_full => {
                             eprintln!("Saving RAM replay failed: {}", failure.detail);
                             status.error = None;
                             status.publish_blocked = Some(encore_common::ipc::PublishBlockedStatus {
                                 path: failure.kept_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
                                 likely_admin: failure.permission_denied,
+                                disk_full: failure.disk_full,
                             });
                             SaveOutcome::PublishBlocked {
                                 kept_path: failure.kept_path,
                                 likely_admin: failure.permission_denied,
+                                disk_full: failure.disk_full,
                             }
                         }
                         Err(failure) => {
@@ -198,6 +200,7 @@ mod tests {
                     kept_path: None,
                     permission_denied: false,
                     publish: false,
+                    disk_full: false,
                 })
         });
         worker.submit(snapshot(), PathBuf::new(), "first".into()).unwrap();
@@ -270,6 +273,7 @@ mod tests {
                     kept_path: None,
                     permission_denied: false,
                     publish: false,
+                    disk_full: false,
                 })
         });
         worker.submit(snapshot(), dir.clone(), "ClipaAe_Clip_04_26".into()).unwrap();
