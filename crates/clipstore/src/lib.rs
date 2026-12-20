@@ -271,6 +271,51 @@ impl ClipStore {
         Self::open_at(&db, &dir.join("thumbs"), &dir.join("waveforms"))
     }
 
+    /// Open the SQLite file, quarantining a corrupt one instead of
+    /// failing forever: the library UI treats an open error as fatal
+    /// at startup, so a damaged database (power loss mid-write, disk
+    /// error) would lock the user out of the app with no recovery
+    /// path. The corrupt file is renamed aside untouched, never
+    /// deleted, and a fresh database takes its place. Errors that
+    /// are not corruption (locked, permission) still propagate.
+    fn open_connection(db_path: &Path) -> Result<Connection, String> {
+        let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+        let check: Result<String, _> =
+            conn.query_row("PRAGMA quick_check", [], |r| r.get(0));
+        let corrupt = match &check {
+            Ok(result) => result != "ok",
+            Err(e) => {
+                let msg = e.to_string().to_lowercase();
+                msg.contains("not a database") || msg.contains("malformed") || msg.contains("corrupt")
+            }
+        };
+        if !corrupt {
+            return match check {
+                Ok(_) => Ok(conn),
+                Err(e) => Err(e.to_string()),
+            };
+        }
+        drop(conn);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        for suffix in ["", "-wal", "-shm"] {
+            let from = PathBuf::from(format!("{}{suffix}", db_path.display()));
+            if from.exists() {
+                let to = PathBuf::from(format!("{}.corrupt-{stamp}{suffix}", db_path.display()));
+                std::fs::rename(&from, &to).map_err(|e| {
+                    format!("The clip database is corrupt and could not be set aside: {e}")
+                })?;
+            }
+        }
+        eprintln!(
+            "ClipaAe: corrupt clip database set aside as {}.corrupt-{stamp}; starting a fresh library index",
+            db_path.display()
+        );
+        Connection::open(db_path).map_err(|e| e.to_string())
+    }
+
     pub fn open_at(db_path: &Path, thumbs_dir: &Path, waveforms_dir: &Path) -> Result<Self, String> {
         if let Some(p) = db_path.parent() {
             std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
@@ -278,7 +323,7 @@ impl ClipStore {
         std::fs::create_dir_all(thumbs_dir).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(waveforms_dir).map_err(|e| e.to_string())?;
 
-        let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
+        let conn = Self::open_connection(db_path)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS clips (
                 id TEXT PRIMARY KEY,
@@ -1179,6 +1224,35 @@ mod tests {
         assert!(store.delete("..\\outside").is_err());
         assert!(outside.exists(), "the file outside the cache is untouched");
         assert_eq!(store.list(&ClipQuery::default()).unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_database_is_quarantined_and_replaced_not_fatal() {
+        let dir = std::env::temp_dir().join(format!("encore_store_corrupt_db_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("clipaae.db");
+        std::fs::write(&db, b"this is not a sqlite database").unwrap();
+        // The UI treats an open error as fatal at startup, so a
+        // corrupt index must not lock the user out: the damaged file
+        // is set aside untouched and a fresh index opens.
+        let store = ClipStore::open_at(&db, &dir.join("thumbs"), &dir.join("waves")).unwrap();
+        assert!(store.list(&ClipQuery::default()).unwrap().is_empty());
+        let quarantined: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(quarantined.len(), 1, "the corrupt file is preserved aside");
+        assert_eq!(
+            std::fs::read(quarantined[0].path()).unwrap(),
+            b"this is not a sqlite database"
+        );
+        // Reopening the fresh database works and does not re-quarantine.
+        drop(store);
+        let store = ClipStore::open_at(&db, &dir.join("thumbs"), &dir.join("waves")).unwrap();
+        assert!(store.list(&ClipQuery::default()).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
