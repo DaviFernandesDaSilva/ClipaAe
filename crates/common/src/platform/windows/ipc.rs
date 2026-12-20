@@ -60,7 +60,11 @@ pub fn list_audio_devices() -> Vec<AudioDeviceInfo> {
 
 /// Send one synchronous JSON-line IPC request to the given named pipe.
 pub fn send_to_pipe(pipe_name: &str, req: &IpcRequest) -> Result<IpcResponse, String> {
-    use std::io::{BufRead, BufReader, Write};
+    send_to_pipe_with_timeout(pipe_name, req, std::time::Duration::from_secs(10))
+}
+
+fn send_to_pipe_with_timeout(pipe_name: &str, req: &IpcRequest, read_timeout: std::time::Duration) -> Result<IpcResponse, String> {
+    use std::io::Write;
     let mut file = None;
     let mut last_err = String::new();
     // The server serves one connection at a time and can stay busy for
@@ -94,9 +98,44 @@ pub fn send_to_pipe(pipe_name: &str, req: &IpcRequest) -> Result<IpcResponse, St
     writeln!(client, "{msg}").map_err(|e| format!("write ipc request: {e}"))?;
     client.flush().map_err(|e| format!("flush ipc request: {e}"))?;
 
-    let mut line = String::new();
-    BufReader::new(client).read_line(&mut line).map_err(|e| format!("read ipc response: {e}"))?;
+    let line = read_line_with_deadline(&mut client, read_timeout)?;
     serde_json::from_str::<IpcResponse>(line.trim()).map_err(|e| format!("invalid ipc response: {e}"))
+}
+
+/// Read one newline-terminated response without blocking forever: a
+/// recorder that accepted the connection but never answers (dead IPC
+/// thread, suspended process) must surface as a named timeout, not a
+/// UI action stuck in its busy state. Same PeekNamedPipe pattern as
+/// the UI wake channel above. The 10 s budget covers the recorder's
+/// 3 s control acknowledgement plus slow WASAPI enumeration.
+fn read_line_with_deadline(client: &mut std::fs::File, timeout: std::time::Duration) -> Result<String, String> {
+    use std::io::Read;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::{Foundation::HANDLE, System::Pipes::PeekNamedPipe};
+    let deadline = std::time::Instant::now() + timeout;
+    let mut answer = Vec::new();
+    let mut chunk = [0u8; 4096];
+    loop {
+        if let Some(end) = answer.iter().position(|b| *b == b'\n') {
+            return String::from_utf8(answer[..=end].to_vec()).map_err(|e| format!("invalid ipc response: {e}"));
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("recorder did not respond within 10s".into());
+        }
+        let mut available = 0u32;
+        unsafe { PeekNamedPipe(HANDLE(client.as_raw_handle()), None, 0, None, Some(&mut available), None) }
+            .map_err(|e| format!("read ipc response: {e}"))?;
+        if available == 0 {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            continue;
+        }
+        let want = (available as usize).min(chunk.len());
+        let count = client.read(&mut chunk[..want]).map_err(|e| format!("read ipc response: {e}"))?;
+        if count == 0 {
+            return Err("recorder closed the ipc connection without responding".into());
+        }
+        answer.extend_from_slice(&chunk[..count]);
+    }
 }
 
 /// Send one request to the running `encore-recorder` named-pipe server.
@@ -147,6 +186,43 @@ mod tests {
                 None => assert!(result.unwrap_err().contains("timed out")),
             }
         }
+    }
+
+    #[test]
+    fn ipc_read_times_out_when_the_recorder_never_answers() {
+        use std::io::{BufRead, BufReader};
+        use std::os::windows::io::FromRawHandle;
+        use std::time::{Duration, Instant};
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::ERROR_PIPE_CONNECTED;
+        use windows::Win32::Storage::FileSystem::PIPE_ACCESS_DUPLEX;
+        use windows::Win32::System::Pipes::{ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_WAIT};
+        let pipe = format!(r"\\.\pipe\ClipaAeIpcTimeoutTest_{}", std::process::id());
+        let (ready, started) = std::sync::mpsc::channel();
+        let server_name = pipe.clone();
+        let server = std::thread::spawn(move || unsafe {
+            let handle = CreateNamedPipeW(&HSTRING::from(server_name), PIPE_ACCESS_DUPLEX, PIPE_WAIT, 1, 4096, 4096, 0, None);
+            assert!(!handle.is_invalid());
+            ready.send(()).unwrap();
+            let connected = ConnectNamedPipe(handle, None);
+            assert!(connected.is_ok() || connected.unwrap_err().code() == ERROR_PIPE_CONNECTED.to_hresult());
+            let file = std::fs::File::from_raw_handle(handle.0);
+            let mut reader = BufReader::new(file);
+            let mut request = String::new();
+            reader.read_line(&mut request).unwrap();
+            // Accept the request and never answer: the client must time
+            // out with a named error instead of blocking forever.
+            std::thread::sleep(Duration::from_millis(900));
+            let _ = DisconnectNamedPipe(handle);
+        });
+        started.recv_timeout(Duration::from_secs(2)).unwrap();
+        let began = Instant::now();
+        let result = send_to_pipe_with_timeout(&pipe, &IpcRequest::GetStatus, Duration::from_millis(400));
+        let elapsed = began.elapsed();
+        server.join().unwrap();
+        let error = result.unwrap_err();
+        assert!(error.contains("did not respond"), "{error}");
+        assert!(elapsed < Duration::from_secs(3), "timeout must be prompt, took {elapsed:?}");
     }
 
     #[test]
