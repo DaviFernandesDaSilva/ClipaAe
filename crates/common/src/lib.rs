@@ -716,9 +716,18 @@ impl Config {
                     (cfg, true, present)
                 }
                 Err(_) => {
-                    set_config_load_problem(Some(
-                        "Teu arquivo de configurações está ilegível e foi mantido como está. O ClipaAe está usando os padrões por enquanto.".into(),
-                    ));
+                    // Preserve the unreadable file before anything can
+                    // overwrite it: the defaults returned here are
+                    // routinely saved back by the UI (e.g. the
+                    // what's-new "mark seen" write), which would
+                    // otherwise destroy the only copy of the user's
+                    // settings without a trace.
+                    let backed_up = preserve_unreadable_config();
+                    set_config_load_problem(Some(if backed_up {
+                        "Teu arquivo de configurações está ilegível. Uma cópia de segurança foi guardada ao lado dele (config.json.bak-ilegivel) e o ClipaAe está usando os padrões por enquanto.".into()
+                    } else {
+                        "Teu arquivo de configurações está ilegível e foi mantido como está. O ClipaAe está usando os padrões por enquanto.".into()
+                    }));
                     (Self::default(), false, true)
                 }
             },
@@ -793,6 +802,12 @@ impl Config {
 
 
     pub fn save(&self) -> std::io::Result<()> {
+        // If this process fell back to defaults because the stored
+        // config was unreadable, keep a backup of that file before
+        // the rename below replaces it.
+        if config_preserved_unreadable() {
+            preserve_unreadable_config();
+        }
         std::fs::create_dir_all(Self::dir())?;
         let text = serde_json::to_string_pretty(self).unwrap();
         // Write to a unique sibling and rename over the target, so a
@@ -801,7 +816,10 @@ impl Config {
         let tmp = Self::dir().join(format!("config.json.tmp-{}", std::process::id()));
         std::fs::write(&tmp, text)?;
         match std::fs::rename(&tmp, Self::path()) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                set_config_preserved_unreadable(false);
+                Ok(())
+            }
             Err(e) => {
                 let _ = std::fs::remove_file(&tmp);
                 Err(e)
@@ -819,6 +837,33 @@ pub fn config_load_problem() -> Option<String> {
 }
 
 static CONFIG_LOAD_PROBLEM: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// True while this process is running on in-memory defaults because
+/// the stored config could not be parsed. The next successful save
+/// clears it (after backing the unreadable file up).
+static CONFIG_PRESERVED_UNREADABLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+fn config_preserved_unreadable() -> bool {
+    CONFIG_PRESERVED_UNREADABLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn set_config_preserved_unreadable(value: bool) {
+    CONFIG_PRESERVED_UNREADABLE.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Copy an unparseable `config.json` to `config.json.bak-ilegivel`
+/// (once; an existing backup is never replaced) so a later save of
+/// the in-memory defaults cannot destroy the user's only copy.
+/// Returns whether a backup exists afterwards.
+fn preserve_unreadable_config() -> bool {
+    set_config_preserved_unreadable(true);
+    let backup = Config::dir().join("config.json.bak-ilegivel");
+    if backup.exists() {
+        return true;
+    }
+    std::fs::copy(Config::path(), &backup).is_ok()
+}
 
 fn set_config_load_problem(problem: Option<String>) {
     *CONFIG_LOAD_PROBLEM.lock().unwrap() = problem;
