@@ -82,6 +82,20 @@ pub fn application_root(processes: &[ProcessInfo], exe: &str, preferred: Option<
     preferred.filter(|pid| roots.contains(pid)).or_else(|| roots.into_iter().min())
 }
 
+/// Root of the same-executable tree containing `pid`: walk up while the
+/// parent runs the same executable. A window owner is normally already
+/// this root, but a renderer/utility pid (browsers spawn many) is not,
+/// and process loopback rooted there captures silence.
+pub fn tree_root(processes: &[ProcessInfo], pid: u32) -> Option<u32> {
+    let mut current = processes.iter().find(|p| p.pid == pid)?;
+    loop {
+        let Some(parent) = processes.iter().find(|p| p.pid == current.parent && p.exe.eq_ignore_ascii_case(&current.exe)) else {
+            return Some(current.pid);
+        };
+        current = parent;
+    }
+}
+
 pub fn application_loopback_supported() -> bool {
     use windows::Wdk::System::SystemServices::RtlGetVersion;
     use windows::Win32::System::SystemInformation::OSVERSIONINFOW;

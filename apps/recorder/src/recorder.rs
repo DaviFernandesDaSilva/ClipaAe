@@ -570,7 +570,7 @@ fn spawn_audio_track(
         };
         match source {
             audio::AudioSource::Device(kind, want) => {
-                if let Err(e) = audio::run(kind, label, tx, want, stop_c) {
+                if let Err(e) = audio::run(kind, label, tx, want, stop_c, &warning) {
                     warning(Some(format!("{label} audio device is unavailable; this track is silent. Check Settings. ({e})")));
                 }
             }

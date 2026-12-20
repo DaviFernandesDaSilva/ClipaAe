@@ -1,11 +1,11 @@
 //! Multi-track WASAPI capture (loopback for game/chat, input for microphone) + QPC timeline.
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wasapi::{AudioClient, Device, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
+use wasapi::{AudioClient, Device, DeviceEnumerator, Direction, SampleType, SessionState, StreamMode, WaveFormat};
 use encore_common::processes;
 
 use crate::clock;
@@ -52,6 +52,80 @@ fn find_device(en: &DeviceEnumerator, dir: Direction, want: Option<&str>) -> Res
     }
 }
 
+/// One active render session on one endpoint, with its current peak.
+/// Session enumeration is what separates "nothing is playing" (legitimate
+/// silence) from "audio is playing somewhere this capture cannot hear"
+/// (wrong endpoint or wrong process tree), which WASAPI reports as
+/// successful silence.
+struct RenderSession {
+    pid: u32,
+    peak: f32,
+    endpoint_id: String,
+    endpoint_name: String,
+}
+
+fn render_sessions(en: &DeviceEnumerator) -> Vec<RenderSession> {
+    let mut out = Vec::new();
+    let Ok(coll) = en.get_device_collection(Direction::Render) else { return out };
+    let Ok(count) = coll.get_nbr_devices() else { return out };
+    for i in 0..count {
+        let Ok(device) = coll.get_device_at_index(i) else { continue };
+        let (Ok(endpoint_id), Ok(endpoint_name)) = (device.get_id(), device.get_friendlyname()) else { continue };
+        let Ok(manager) = device.get_iaudiosessionmanager() else { continue };
+        let Ok(sessions) = manager.get_audiosessionenumerator() else { continue };
+        let Ok(total) = sessions.get_count() else { continue };
+        for index in 0..total {
+            let Ok(session) = sessions.get_session(index) else { continue };
+            if !matches!(session.get_state(), Ok(SessionState::Active)) { continue; }
+            let Ok(pid) = session.get_process_id() else { continue };
+            let peak = session.get_audiometerinformation().and_then(|m| m.get_peak_value()).unwrap_or(0.0);
+            out.push(RenderSession { pid, peak, endpoint_id: endpoint_id.clone(), endpoint_name: endpoint_name.clone() });
+        }
+    }
+    out
+}
+
+fn unix_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Peak of an S16 chunk; loopback silence arrives as exact zeros (or the
+/// SILENT buffer flag), so any real signal clears this threshold.
+fn chunk_peak(pcm: &[u8]) -> i32 {
+    pcm.chunks_exact(2).map(|s| (i16::from_le_bytes([s[0], s[1]]) as i32).abs()).max().unwrap_or(0)
+}
+
+const SIGNAL_PEAK: i32 = 32; // about -60 dBFS
+const SILENCE_WARN_MS: u64 = 10_000;
+
+/// Default render endpoint, unless it has no active sessions while
+/// another endpoint does: then the endpoint where sound actually plays.
+fn pick_render_device(en: &DeviceEnumerator) -> Result<Device, Box<dyn std::error::Error>> {
+    let default = en.get_default_device(Direction::Render)?;
+    let sessions = render_sessions(en);
+    if sessions.is_empty() { return Ok(default); }
+    let default_id = default.get_id()?;
+    if sessions.iter().any(|s| s.endpoint_id == default_id) { return Ok(default); }
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for session in &sessions {
+        match counts.iter_mut().find(|(id, _)| *id == session.endpoint_id) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((session.endpoint_id.clone(), 1)),
+        }
+    }
+    counts.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    let Some((best_id, _)) = counts.into_iter().next() else { return Ok(default) };
+    let coll = en.get_device_collection(Direction::Render)?;
+    for i in 0..coll.get_nbr_devices()? {
+        let device = coll.get_device_at_index(i)?;
+        if device.get_id()? == best_id {
+            eprintln!("Audio [System] default endpoint has no active sessions; following '{}'", device.get_friendlyname()?);
+            return Ok(device);
+        }
+    }
+    Ok(default)
+}
+
 /// Upconvert 16-bit mono PCM samples into interleaved stereo S16.
 fn mono_to_stereo(mono: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(mono.len() * 2);
@@ -69,6 +143,7 @@ pub fn run(
     tx: SyncSender<AudioChunk>,
     want: Option<String>,
     stop: Arc<AtomicBool>,
+    warning: impl Fn(Option<String>),
 ) -> Result<(), Box<dyn std::error::Error>> {
     if want.as_deref().is_some_and(|w| w.eq_ignore_ascii_case("off")) {
         return Ok(());
@@ -81,9 +156,18 @@ pub fn run(
     };
     let follows_default = want.as_deref().is_none_or(|name| name.is_empty() || name.eq_ignore_ascii_case("default"));
     while !stop.load(Ordering::Relaxed) {
-        let device = find_device(&en, enum_dir, want.as_deref())?;
+        // A default-device loopback only hears the mix of the eConsole
+        // endpoint. When nothing renders there but another endpoint has
+        // active sessions (Voicemeeter, per-app routing, virtual 7.1),
+        // follow the sound instead of recording clean silence.
+        let device = if follows_default && kind == AudioSourceKind::Loopback {
+            pick_render_device(&en)?
+        } else {
+            find_device(&en, enum_dir, want.as_deref())?
+        };
         let id = device.get_id()?;
-        eprintln!("Audio [{label}] connected to {}", device.get_friendlyname()?);
+        let device_name = device.get_friendlyname()?;
+        eprintln!("Audio [{label}] connected to {device_name}");
 
         let mut client = device.get_iaudioclient()?;
         let mut channels = 2usize;
@@ -100,9 +184,36 @@ pub fn run(
 
         let mut check_at = Instant::now() + Duration::from_secs(1);
         let default_changed = || en.get_default_device(enum_dir).and_then(|device| device.get_id()).is_ok_and(|other| other != id);
-        let result = capture_stream(&client, channels, &tx, &stop, || {
+        let last_signal = Arc::new(AtomicU64::new(unix_ms()));
+        let mut moved_checks = 0u32;
+        let mut warned_silent = false;
+        let result = capture_stream(&client, channels, &tx, &stop, &last_signal, || {
             if !follows_default || Instant::now() < check_at { return false; }
             check_at = Instant::now() + Duration::from_secs(1);
+            if kind == AudioSourceKind::Loopback {
+                let sessions = render_sessions(&en);
+                let here_active = sessions.iter().any(|s| s.endpoint_id == id);
+                let elsewhere = sessions.iter().find(|s| s.endpoint_id != id && s.peak > 0.0);
+                // Activity moved to another endpoint: follow it after a
+                // short grace period so brief overlaps do not flap.
+                if !here_active && elsewhere.is_some() {
+                    moved_checks += 1;
+                    if moved_checks >= 3 { return true; }
+                } else {
+                    moved_checks = 0;
+                }
+                // Audio is playing on this endpoint but the loopback hears
+                // only zeros (virtual endpoints can do this): say so
+                // instead of saving a mute track.
+                let silent_for = unix_ms().saturating_sub(last_signal.load(Ordering::Relaxed));
+                if here_active && silent_for > SILENCE_WARN_MS && !warned_silent {
+                    warned_silent = true;
+                    warning(Some(format!("{label} audio has no signal on '{device_name}' even though sound is playing there. Pick the output device in Settings > Audio.")));
+                } else if silent_for <= SILENCE_WARN_MS && warned_silent {
+                    warned_silent = false;
+                    warning(None);
+                }
+            }
             default_changed()
         });
         match result {
@@ -121,6 +232,7 @@ fn capture_stream(
     channels: usize,
     tx: &SyncSender<AudioChunk>,
     stop: &AtomicBool,
+    last_signal: &AtomicU64,
     mut reconnect: impl FnMut() -> bool,
 ) -> Result<bool, Box<dyn std::error::Error>> {
     let event = client.set_get_eventhandle()?;
@@ -135,6 +247,7 @@ fn capture_stream(
                 if queue.is_empty() { continue; }
                 let raw: Vec<u8> = queue.drain(..).collect();
                 let pcm = if channels == 1 { mono_to_stereo(&raw) } else { raw };
+                if chunk_peak(&pcm) > SIGNAL_PEAK { last_signal.store(unix_ms(), Ordering::Relaxed); }
                 let frames = (pcm.len() / BYTES_PER_FRAME) as i64;
                 let now = clock::qpc_100ns();
                 let dur_100ns = (frames * 10_000_000) / SAMPLE_RATE;
@@ -169,9 +282,30 @@ pub fn run_application(
         return;
     }
     let mut preferred = None;
+    // A window source names a pid, not an exe. Resolve its executable
+    // once so the capture can re-root itself when that pid dies or the
+    // audible session lives under another instance of the same app
+    // (browsers keep audio in a utility process, and a stale pid makes
+    // process loopback deliver zeros forever without an error).
+    let process_exe = match &source {
+        AudioSource::Process(pid) => {
+            let snapshot = processes::snapshot();
+            snapshot.iter().find(|p| p.pid == *pid).map(|p| p.exe.clone())
+                .or_else(|| processes::exe_name_for_pid(*pid))
+        }
+        _ => None,
+    };
     while !stop.load(Ordering::Relaxed) {
         let pid = match &source {
-            AudioSource::Process(pid) => Some(*pid),
+            AudioSource::Process(pid) => {
+                let snapshot = processes::snapshot();
+                let root = processes::tree_root(&snapshot, *pid);
+                match (root, process_exe.as_deref()) {
+                    (Some(root), _) => Some(root),
+                    (None, Some(exe)) => processes::application_root(&snapshot, exe, preferred),
+                    (None, None) => None,
+                }
+            }
             AudioSource::Application(exe) => processes::application_root(&processes::snapshot(), exe, preferred),
             // spawn_audio_track routes devices to `run`; if that ever
             // changes, warn and stop instead of panicking the session.
@@ -183,6 +317,8 @@ pub fn run_application(
         let Some(pid) = pid else {
             if let AudioSource::Application(exe) = &source {
                 warning(Some(format!("{exe} is not running. Chat audio will reconnect when it opens.")));
+            } else if let Some(exe) = process_exe.as_deref() {
+                warning(Some(format!("{exe} closed, so this track has no audio source. Reopen the window or pick another target.")));
             }
             wait_retry(&stop);
             continue;
@@ -191,12 +327,46 @@ pub fn run_application(
         let result = (|| -> Result<bool, Box<dyn std::error::Error>> {
             let client = application_client(pid)?;
             warning(None);
+            let en = DeviceEnumerator::new()?;
+            let last_signal = Arc::new(AtomicU64::new(unix_ms()));
+            let mut warned_silent = false;
             let mut check_at = Instant::now() + Duration::from_secs(1);
-            capture_stream(&client, 2, &tx, &stop, || {
-                let AudioSource::Application(exe) = &source else { return false };
+            capture_stream(&client, 2, &tx, &stop, &last_signal, || {
                 if Instant::now() < check_at { return false; }
                 check_at = Instant::now() + Duration::from_secs(1);
-                processes::application_root(&processes::snapshot(), exe, preferred) != Some(pid)
+                let snapshot = processes::snapshot();
+                // Re-root when the tree changed: target pid died, the app
+                // restarted, or the audible session sits under another
+                // instance of the same executable.
+                let exe = match &source {
+                    AudioSource::Application(exe) => Some(exe.as_str()),
+                    _ => process_exe.as_deref(),
+                };
+                if let Some(exe) = exe {
+                    let session_root = render_sessions(&en).into_iter()
+                        .filter(|s| s.peak > 0.0)
+                        .filter_map(|s| {
+                            let session_exe = snapshot.iter().find(|p| p.pid == s.pid).map(|p| p.exe.as_str())?;
+                            session_exe.eq_ignore_ascii_case(exe).then(|| processes::tree_root(&snapshot, s.pid)).flatten()
+                        })
+                        .next();
+                    let resolved = session_root.or_else(|| processes::application_root(&snapshot, exe, preferred));
+                    if resolved != Some(pid) { return true; }
+                }
+                // Sessions are playing but this capture hears only zeros:
+                // name it instead of saving a mute track.
+                let silent_for = unix_ms().saturating_sub(last_signal.load(Ordering::Relaxed));
+                if silent_for > SILENCE_WARN_MS {
+                    let audible = render_sessions(&en).into_iter().find(|s| s.peak > 0.0);
+                    if let (Some(session), false) = (audible, warned_silent) {
+                        warned_silent = true;
+                        warning(Some(format!("{} audio has no signal while sound is playing on '{}'. Check the app is not muted in the Windows volume mixer.", if track == 0 { "Game" } else { "Chat" }, session.endpoint_name)));
+                    }
+                } else if warned_silent {
+                    warned_silent = false;
+                    warning(None);
+                }
+                false
             })
         })();
         if matches!(result, Ok(false)) { break; }
