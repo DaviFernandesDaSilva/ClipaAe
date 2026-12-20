@@ -145,6 +145,24 @@ test('montage preserves chosen order and submits the reordered clips', async ({
   });
 });
 
+test('a failed montage build shows its error inside the modal', async ({ page }) => {
+  await mockDesktop(page);
+  await page.evaluate(() => {
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'build_montage_cmd'
+      ? Promise.reject(new Error('Montage export failed: disk full')) : original(command, args);
+  });
+  await page.getByRole('button', { name: 'Create montage', exact: true }).click();
+  await page.getByRole('button', { name: 'Select Overtime winner', exact: true }).click();
+  await page.getByRole('button', { name: 'Select Off the backboard', exact: true }).click();
+  await page.getByRole('button', { name: 'Continue with 2 clips' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Create montage', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Montage export failed: disk full');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Create montage', exact: true })).toBeEnabled();
+});
+
 test('editor mixes audio, scrubs, trims and keeps export arguments intact', async ({
   page,
 }, testInfo) => {

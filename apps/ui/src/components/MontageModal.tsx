@@ -9,6 +9,7 @@ interface MontageModalProps {
   initialClips: ClipRecord[];
   busy: boolean;
   progress: number | null;
+  error?: string | null;
   onClose: () => void;
   onBuild: (ids: string[], title: string) => void;
 }
@@ -17,6 +18,7 @@ export function MontageModal({
   initialClips,
   busy,
   progress,
+  error,
   onClose,
   onBuild,
 }: MontageModalProps) {
@@ -144,6 +146,8 @@ export function MontageModal({
           </div>
         </fieldset>
       </div>
+
+      {error && <p className="update-error" role="alert">{error}</p>}
 
       {busy && (
         <div

@@ -113,6 +113,7 @@ export function App() {
     setSettingsOpen(true);
   }, []);
   const [montageClips, setMontageClips] = useState<ClipRecord[] | null>(null);
+  const [montageError, setMontageError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [exportProgress, setExportProgress] = useState<number | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -899,6 +900,7 @@ export function App() {
   const handleBuildMontage = async (ids: string[], title: string) => {
     setBusyAction('montage');
     setExportProgress(0);
+    setMontageError(null);
     try {
       const created = await buildMontage(ids, title, setExportProgress);
       setMontageClips(null);
@@ -906,7 +908,9 @@ export function App() {
       setActiveClipId(created.id);
       pushToast('success', t('app.montageReady', { title: created.title }));
     } catch (e) {
-      pushToast('error', String(e));
+      // The modal stays open on failure and a toast would render
+      // behind its backdrop, so the error lives in the modal.
+      setMontageError(String(e));
     } finally {
       setBusyAction(null);
       setExportProgress(null);
@@ -1083,7 +1087,7 @@ export function App() {
           onRevealClip={(c) => handleReveal(c.path)}
           onDeleteClip={handleDeleteClip}
           onDeleteClips={handleDeleteClips}
-          onCreateMontage={(picked) => setMontageClips(picked)}
+          onCreateMontage={(picked) => { setMontageError(null); setMontageClips(picked); }}
         />
       )}
 
@@ -1148,7 +1152,8 @@ export function App() {
           initialClips={montageClips}
           busy={busyAction === 'montage'}
           progress={exportProgress}
-          onClose={() => setMontageClips(null)}
+          error={montageError}
+          onClose={() => { setMontageClips(null); setMontageError(null); }}
           onBuild={handleBuildMontage}
         />
       )}
