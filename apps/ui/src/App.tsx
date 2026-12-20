@@ -152,9 +152,15 @@ export function App() {
     }
     const id = toastSeq.current++;
     setToasts((prev) => [...prev.slice(-3), { id, kind, text }]);
+    // Errors often carry the only explanation of a failure; 3.2s is
+    // not enough to read one, let alone act on it. They stay 10s
+    // and can be dismissed by hand.
     window.setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 3200);
+    }, kind === 'error' ? 10_000 : 3200);
+  }, []);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const refreshClips = useCallback(async () => {
@@ -1153,9 +1159,20 @@ export function App() {
       )}
 
       <div className="toast-stack" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.kind}`}>
-            {t.text}
+        {toasts.map((toast) => (
+          <div key={toast.id} className={`toast ${toast.kind}`}>
+            <span>{toast.text}</span>
+            {toast.kind === 'error' && (
+              <button
+                type="button"
+                className="toast-dismiss"
+                aria-label={t('common.close')}
+                title={t('common.close')}
+                onClick={() => dismissToast(toast.id)}
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         ))}
       </div>

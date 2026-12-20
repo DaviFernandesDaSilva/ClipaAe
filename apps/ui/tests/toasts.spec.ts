@@ -14,3 +14,17 @@ test('a toggling status error does not stack identical toasts', async ({ page })
     expect(await toasts.count()).toBeLessThanOrEqual(1);
   }
 });
+
+test('an error toast stays readable past the short toast lifetime and can be dismissed', async ({ page }) => {
+  await mockDesktop(page, { shareError: true });
+  await page.getByRole('button', { name: 'Open Overtime winner', exact: true }).click();
+  await page.getByRole('button', { name: 'Share Clip', exact: true }).click();
+  const toast = page.locator('.toast.error');
+  await expect(toast).toContainText('Share export failed');
+  // Ordinary toasts expire at 3.2s; an error the user may need to
+  // act on must still be there after that.
+  await page.waitForTimeout(3_600);
+  await expect(toast).toBeVisible();
+  await toast.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(toast).toHaveCount(0);
+});

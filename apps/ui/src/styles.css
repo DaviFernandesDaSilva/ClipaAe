@@ -2359,6 +2359,22 @@ kbd {
 }
 .toast.error {
   border-left-color: var(--primary);
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.toast-dismiss {
+  flex: none;
+  display: inline-flex;
+  padding: 2px;
+  color: var(--ink-dim);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.toast-dismiss:hover {
+  color: var(--ink);
 }
 
 @media (max-width: 1240px) {
