@@ -76,6 +76,49 @@ fn run_ffmpeg_progress(
     }
 }
 
+/// One range rule for every export that takes a trim range: finite,
+/// non-negative, at least 0.05 s. A NaN end used to slip past the
+/// trim check (`NaN <= x` is false) and reach ffmpeg as `-to NaN`.
+fn validate_trim_range(start_secs: f64, end_secs: f64) -> Result<(), String> {
+    if !start_secs.is_finite() || !end_secs.is_finite()
+        || start_secs < 0.0 || end_secs <= start_secs + 0.05
+    {
+        return Err("Trim range must be finite, non-negative and at least 0.05s".into());
+    }
+    Ok(())
+}
+
+/// Refuse an output path that is the input file itself: ffmpeg runs
+/// with `-y`, so exporting onto the source would truncate the clip
+/// being read and destroy it.
+fn ensure_distinct_output(src: &Path, dst: &Path) -> Result<(), String> {
+    let src_abs = std::fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+    let dst_abs = match std::fs::canonicalize(dst) {
+        Ok(p) => p,
+        Err(_) => match (dst.parent(), dst.file_name()) {
+            (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+                .unwrap_or_else(|_| parent.to_path_buf())
+                .join(name),
+            _ => dst.to_path_buf(),
+        },
+    };
+    if src_abs == dst_abs {
+        return Err("Export destination must be different from the source clip".into());
+    }
+    Ok(())
+}
+
+/// A failed export must not leave a partial MP4 behind: the library
+/// sync indexes any `.mp4` over 1 KB, so a truncated leftover would
+/// appear as a broken clip. A destination that already existed
+/// before the export is left alone (ffmpeg `-y` already replaced
+/// its contents; deleting it would only hide the failure).
+fn remove_partial_output(dst: &Path, existed_before: bool) {
+    if !existed_before {
+        let _ = std::fs::remove_file(dst);
+    }
+}
+
 fn h264_encoder_args(encoder: &str) -> Vec<String> {
     let mut args = vec!["-c:v".into(), encoder.into()];
     let quality = match encoder {
@@ -273,14 +316,13 @@ pub fn export_share_clip(
     opts: &TrimOpts<'_>,
     on_progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
-    if !opts.start_secs.is_finite() || !opts.end_secs.is_finite()
-        || opts.start_secs < 0.0 || opts.end_secs <= opts.start_secs + 0.05
-    {
-        return Err("Share range must be finite, non-negative and at least 0.05s".into());
-    }
+    validate_trim_range(opts.start_secs, opts.end_secs)
+        .map_err(|_| "Share range must be finite, non-negative and at least 0.05s".to_string())?;
+    ensure_distinct_output(src, dst)?;
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
+    let dst_existed = dst.exists();
 
     let mut filter = String::new();
     let mut inputs = String::new();
@@ -368,7 +410,10 @@ pub fn export_share_clip(
         Err(last_err)
     };
 
-    run_chain(&plan)?;
+    if let Err(e) = run_chain(&plan) {
+        remove_partial_output(dst, dst_existed);
+        return Err(e);
+    }
     if budgeted {
         // ABR can still overshoot on noisy content; one corrective
         // pass scaled by the measured overshoot keeps the copy inside
@@ -382,7 +427,10 @@ pub fn export_share_clip(
                 video_bps: scaled.max(100_000),
                 ..plan
             };
-            run_chain(&retry_plan)?;
+            if let Err(e) = run_chain(&retry_plan) {
+                remove_partial_output(dst, dst_existed);
+                return Err(e);
+            }
         }
     }
     Ok(dst.to_path_buf())
@@ -428,12 +476,12 @@ pub fn trim_clip(
     opts: &TrimOpts<'_>,
     on_progress: &dyn Fn(u8),
 ) -> Result<PathBuf, String> {
-    if opts.end_secs <= opts.start_secs + 0.05 {
-        return Err("Trim range must be at least 0.05s".into());
-    }
+    validate_trim_range(opts.start_secs, opts.end_secs)?;
+    ensure_distinct_output(src, dst)?;
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
+    let dst_existed = dst.exists();
     let ss = format!("{:.3}", opts.start_secs);
     let to = format!("{:.3}", opts.end_secs);
     let volumes: Vec<f64> = (0..opts.audio_tracks as usize)
@@ -468,7 +516,10 @@ pub fn trim_clip(
         owned.extend(label_args);
         owned.push(dst.to_string_lossy().into_owned());
         let refs: Vec<&OsStr> = owned.iter().map(OsStr::new).collect();
-        run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress)?;
+        if let Err(e) = run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress) {
+            remove_partial_output(dst, dst_existed);
+            return Err(e);
+        }
     } else {
         let mut owned: Vec<String> = vec![
             "-y".into(),
@@ -505,7 +556,10 @@ pub fn trim_clip(
         owned.extend(label_args);
         owned.push(dst.to_string_lossy().into_owned());
         let refs: Vec<&OsStr> = owned.iter().map(OsStr::new).collect();
-        run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress)?;
+        if let Err(e) = run_ffmpeg_progress(ffmpeg, &refs, opts.end_secs - opts.start_secs, on_progress) {
+            remove_partial_output(dst, dst_existed);
+            return Err(e);
+        }
     }
     Ok(dst.to_path_buf())
 }
@@ -531,9 +585,24 @@ pub fn export_vertical_9_16(
     on_progress: &dyn Fn(u8),
     opts: &VerticalExportOpts<'_>,
 ) -> Result<PathBuf, String> {
+    // An inverted or non-finite range used to be silently dropped
+    // (no `-t` argument), exporting the whole clip instead of the
+    // selected range without telling the user.
+    match (opts.start_secs, opts.end_secs) {
+        (Some(start), Some(end)) => validate_trim_range(start, end)?,
+        (Some(start), None) if !start.is_finite() || start < 0.0 => {
+            return Err("Export start must be finite and non-negative".into());
+        }
+        (None, Some(end)) if !end.is_finite() || end <= 0.0 => {
+            return Err("Export end must be finite and positive".into());
+        }
+        _ => {}
+    }
+    ensure_distinct_output(src, dst)?;
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
+    let dst_existed = dst.exists();
 
     let video_filter = if let Some([x, y, w, h]) = opts.crop {
         if ![x, y, w, h].iter().all(|v| v.is_finite()) || x < 0.0 || y < 0.0 || w <= 0.0 || h <= 0.0 || x + w > 1.000001 || y + h > 1.000001 {
@@ -623,7 +692,10 @@ pub fn export_vertical_9_16(
         v
     };
 
-    run_h264_export(ffmpeg, total_secs, on_progress, build_args)?;
+    if let Err(e) = run_h264_export(ffmpeg, total_secs, on_progress, build_args) {
+        remove_partial_output(dst, dst_existed);
+        return Err(e);
+    }
     Ok(dst.to_path_buf())
 }
 
@@ -638,9 +710,13 @@ pub fn build_montage(
     if inputs.len() < 2 {
         return Err("Select at least 2 clips to build a montage".into());
     }
+    for input in inputs {
+        ensure_distinct_output(input, dst)?;
+    }
     if let Some(p) = dst.parent() {
         std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
+    let dst_existed = dst.exists();
     let list = dst.with_extension("montage.txt");
     let body: String = inputs
         .iter()
@@ -708,12 +784,16 @@ pub fn build_montage(
         ]);
         args
     };
-    if cfg!(target_os = "macos") {
-        run_h264_export(ffmpeg, total_secs, on_progress, build_args)?;
+    let fallback = if cfg!(target_os = "macos") {
+        run_h264_export(ffmpeg, total_secs, on_progress, build_args)
     } else {
         let args = build_args("libx264");
         let refs: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        run_ffmpeg_progress(ffmpeg, &refs, total_secs, on_progress)?;
+        run_ffmpeg_progress(ffmpeg, &refs, total_secs, on_progress)
+    };
+    if let Err(e) = fallback {
+        remove_partial_output(dst, dst_existed);
+        return Err(e);
     }
     Ok(dst.to_path_buf())
 }
@@ -774,6 +854,94 @@ mod tests {
         assert_eq!(effective_track_volume(&[], &[], 2), 1.0);
         assert_eq!(effective_track_volume(&[false], &[-0.5], 0), 0.0);
         assert_eq!(effective_track_volume(&[false], &[f64::NAN], 0), 1.0);
+    }
+
+    #[test]
+    fn exports_reject_non_finite_inverted_ranges_and_self_overwrite() {
+        let dir = std::env::temp_dir().join(format!("encore_editor_guard_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.mp4");
+        std::fs::write(&src, b"precious clip bytes").unwrap();
+        let dst = dir.join("out.mp4");
+        let missing_ffmpeg = Path::new("ffmpeg-that-does-not-exist");
+        let opts = |start_secs: f64, end_secs: f64| TrimOpts {
+            start_secs,
+            end_secs,
+            audio_tracks: 1,
+            muted_tracks: &[],
+            track_volumes: &[],
+            target_bytes: 0,
+        };
+        // NaN used to pass the trim check and reach ffmpeg as "-to NaN".
+        let err = trim_clip(missing_ffmpeg, &src, &dst, &opts(0.0, f64::NAN), &|_| {}).unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+        let err = trim_clip(missing_ffmpeg, &src, &dst, &opts(-1.0, 5.0), &|_| {}).unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+        // Exporting onto the source would truncate it with ffmpeg -y.
+        let err = trim_clip(missing_ffmpeg, &src, &src, &opts(0.0, 1.0), &|_| {}).unwrap_err();
+        assert!(err.contains("different from the source"), "{err}");
+        assert_eq!(std::fs::read(&src).unwrap(), b"precious clip bytes");
+        // An inverted vertical range used to export the whole clip silently.
+        let vertical = |start_secs: Option<f64>, end_secs: Option<f64>| VerticalExportOpts {
+            blur_bg: false,
+            crop: None,
+            start_secs,
+            end_secs,
+            audio_tracks: 1,
+            muted_tracks: &[],
+            track_volumes: &[],
+        };
+        let err = export_vertical_9_16(missing_ffmpeg, &src, &dst, 10.0, &|_| {}, &vertical(Some(5.0), Some(5.0)))
+            .unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+        let err = export_vertical_9_16(missing_ffmpeg, &src, &dst, 10.0, &|_| {}, &vertical(Some(f64::INFINITY), None))
+            .unwrap_err();
+        assert!(err.contains("finite"), "{err}");
+        // A montage must not overwrite one of its inputs either.
+        let err = build_montage(missing_ffmpeg, &[src.clone(), dst.clone()], &src, 1.0, &|_| {}).unwrap_err();
+        assert!(err.contains("different from the source"), "{err}");
+        assert_eq!(std::fs::read(&src).unwrap(), b"precious clip bytes");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_export_removes_the_partial_output() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("encore_editor_partial_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.mp4");
+        std::fs::write(&src, b"not really media").unwrap();
+        // Fake ffmpeg: probe calls (no -y) succeed quietly; the
+        // export call writes a partial file and fails, like a real
+        // encode dying mid-write.
+        let fake = dir.join("fake-ffmpeg.sh");
+        std::fs::write(
+            &fake,
+            "#!/bin/sh\nfor a in \"$@\"; do last=\"$a\"; done\ncase \" $* \" in *\" -y \"*) printf 'partial-bytes' > \"$last\"; echo 'out_time_us=100'; exit 1;; esac\nexit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let dst = dir.join("out.mp4");
+        let result = trim_clip(
+            &fake,
+            &src,
+            &dst,
+            &TrimOpts {
+                start_secs: 0.0,
+                end_secs: 1.0,
+                audio_tracks: 1,
+                muted_tracks: &[],
+                track_volumes: &[],
+                target_bytes: 0,
+            },
+            &|_| {},
+        );
+        assert!(result.is_err());
+        assert!(!dst.exists(), "the partial MP4 must not survive a failed export");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
