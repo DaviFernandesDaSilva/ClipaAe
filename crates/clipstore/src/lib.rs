@@ -689,50 +689,211 @@ impl ClipStore {
         let count = rec.audio_tracks.clamp(1, 3);
         let mut tracks = Vec::with_capacity(count as usize);
         for t in 0..count {
-            tracks.push(extract_track_peaks(ffmpeg, Path::new(&rec.path), t));
+            tracks.push(extract_track_peaks(ffmpeg, Path::new(&rec.path), t, rec.duration_ms));
         }
         let _ = std::fs::write(&cache, serde_json::to_string(&tracks).unwrap_or_default());
         Ok(tracks)
     }
 }
 
-fn extract_track_peaks(ffmpeg: &Path, src: &Path, track_idx: u32) -> Vec<f32> {
+/// Samples per second of the mono PCM FFmpeg emits for peak extraction.
+const WAVEFORM_SAMPLE_RATE: u64 = 16_000;
+/// Fallback block size (samples) when the clip duration is unknown: peaks are
+/// kept per block and folded into buckets at the end, so memory stays bounded
+/// (4 bytes per 64 ms of audio) instead of holding the whole track.
+const WAVEFORM_FALLBACK_BLOCK: u64 = 1024;
+
+/// Reduce a stream of little-endian S16 mono samples to `WAVEFORM_BUCKETS`
+/// normalized peaks without holding the track in memory. `total_samples` is
+/// the expected sample count (from the probed duration); bucket boundaries
+/// follow it, so a few milliseconds of container/priming error shift a
+/// boundary by far less than one bucket. With `total_samples == 0` the
+/// stream is folded from per-block peaks instead.
+fn peaks_from_reader<R: std::io::Read>(mut reader: R, total_samples: u64) -> Vec<f32> {
+    let mut peaks = vec![0.0f32; WAVEFORM_BUCKETS];
+    let mut blocks: Vec<f32> = Vec::new();
+    let mut buf = [0u8; 32 * 1024];
+    let mut carry: Option<u8> = None;
+    let mut index: u64 = 0;
+    let mut block_max: u32 = 0;
+    let mut seen_any = false;
+    loop {
+        let read = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(_) => break,
+        };
+        let mut bytes: &[u8] = &buf[..read];
+        if let Some(first) = carry.take() {
+            if bytes.is_empty() {
+                carry = Some(first);
+                continue;
+            }
+            let sample = i16::from_le_bytes([first, bytes[0]]);
+            record_sample(sample, &mut index, total_samples, &mut peaks, &mut blocks, &mut block_max);
+            seen_any = true;
+            bytes = &bytes[1..];
+        }
+        let mut chunks = bytes.chunks_exact(2);
+        for pair in &mut chunks {
+            let sample = i16::from_le_bytes([pair[0], pair[1]]);
+            record_sample(sample, &mut index, total_samples, &mut peaks, &mut blocks, &mut block_max);
+            seen_any = true;
+        }
+        if let Some(&last) = chunks.remainder().first() {
+            carry = Some(last);
+        }
+    }
+    if !seen_any {
+        return vec![0.0; WAVEFORM_BUCKETS];
+    }
+    if total_samples == 0 {
+        if index % WAVEFORM_FALLBACK_BLOCK != 0 {
+            blocks.push((block_max as f32 / 32768.0).min(1.0));
+        }
+        if blocks.is_empty() {
+            return vec![0.0; WAVEFORM_BUCKETS];
+        }
+        for (i, peak) in blocks.iter().enumerate() {
+            let bucket = (i * WAVEFORM_BUCKETS) / blocks.len();
+            if *peak > peaks[bucket] {
+                peaks[bucket] = *peak;
+            }
+        }
+    }
+    peaks
+}
+
+fn record_sample(
+    sample: i16,
+    index: &mut u64,
+    total_samples: u64,
+    peaks: &mut [f32],
+    blocks: &mut Vec<f32>,
+    block_max: &mut u32,
+) {
+    let amp = (sample as i32).unsigned_abs();
+    if total_samples > 0 {
+        let bucket = ((*index * WAVEFORM_BUCKETS as u64) / total_samples).min(WAVEFORM_BUCKETS as u64 - 1) as usize;
+        let value = (amp as f32 / 32768.0).min(1.0);
+        if value > peaks[bucket] {
+            peaks[bucket] = value;
+        }
+    } else {
+        *block_max = (*block_max).max(amp);
+        if (*index + 1) % WAVEFORM_FALLBACK_BLOCK == 0 {
+            blocks.push((*block_max as f32 / 32768.0).min(1.0));
+            *block_max = 0;
+        }
+    }
+    *index += 1;
+}
+
+fn extract_track_peaks(ffmpeg: &Path, src: &Path, track_idx: u32, duration_ms: u64) -> Vec<f32> {
     let map = format!("0:a:{track_idx}");
-    let out = Command::new(ffmpeg)
+    let child = Command::new(ffmpeg)
         .background()
         .args(["-i"])
         .arg(src)
         .args(["-map", &map, "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .output();
-    let Ok(out) = out else { return vec![0.0; WAVEFORM_BUCKETS] };
-    if !out.status.success() || out.stdout.len() < 4 {
-        return vec![0.0; WAVEFORM_BUCKETS];
+        .spawn();
+    let Ok(mut child) = child else { return vec![0.0; WAVEFORM_BUCKETS] };
+    let Some(stdout) = child.stdout.take() else { return vec![0.0; WAVEFORM_BUCKETS] };
+    // Stream the PCM: a screen recording can run for hours, and buffering the
+    // whole track (twice: bytes, then samples) cost ~225 MiB per hour.
+    let total_samples = duration_ms * WAVEFORM_SAMPLE_RATE / 1000;
+    let peaks = peaks_from_reader(std::io::BufReader::new(stdout), total_samples);
+    match child.wait() {
+        Ok(status) if status.success() => peaks,
+        _ => vec![0.0; WAVEFORM_BUCKETS],
     }
-    let samples: Vec<i16> = out
-        .stdout
-        .chunks_exact(2)
-        .map(|b| i16::from_le_bytes([b[0], b[1]]))
-        .collect();
-    let total = samples.len();
-    let mut peaks = Vec::with_capacity(WAVEFORM_BUCKETS);
-    for b in 0..WAVEFORM_BUCKETS {
-        let start = (b * total) / WAVEFORM_BUCKETS;
-        let end = (((b + 1) * total) / WAVEFORM_BUCKETS).max(start + 1).min(total);
-        let max_amp = samples[start..end]
-            .iter()
-            .map(|&s| (s as i32).unsigned_abs())
-            .max()
-            .unwrap_or(0);
-        peaks.push((max_amp as f32 / 32768.0).min(1.0));
-    }
-    peaks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Reader that yields at most `chunk` bytes per read, to exercise the
+    /// odd-byte carry across chunk boundaries.
+    struct Throttled<'a> {
+        data: &'a [u8],
+        chunk: usize,
+    }
+    impl std::io::Read for Throttled<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.chunk.min(buf.len()).min(self.data.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            self.data = &self.data[n..];
+            Ok(n)
+        }
+    }
+
+    fn synthetic_pcm(samples: usize) -> Vec<u8> {
+        // Deterministic pseudo-random S16 samples with a known loud spike.
+        let mut state: u32 = 0x1234_5678;
+        let mut out = Vec::with_capacity(samples * 2);
+        for i in 0..samples {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let mut v = ((state >> 16) % 20_000) as i16 - 10_000;
+            if i == samples / 3 {
+                v = 32_767;
+            }
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out
+    }
+
+    /// The pre-streaming algorithm, kept as the parity reference.
+    fn reference_peaks(pcm: &[u8]) -> Vec<f32> {
+        let samples: Vec<i16> = pcm.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        let total = samples.len();
+        let mut peaks = Vec::with_capacity(WAVEFORM_BUCKETS);
+        for b in 0..WAVEFORM_BUCKETS {
+            let start = (b * total) / WAVEFORM_BUCKETS;
+            let end = (((b + 1) * total) / WAVEFORM_BUCKETS).max(start + 1).min(total);
+            let max_amp = samples[start..end].iter().map(|&s| (s as i32).unsigned_abs()).max().unwrap_or(0);
+            peaks.push((max_amp as f32 / 32768.0).min(1.0));
+        }
+        peaks
+    }
+
+    #[test]
+    fn streaming_peaks_match_buffered_algorithm() {
+        // 48000 samples = 3 s at 16 kHz; divisible by 240, so the streaming
+        // partition and the buffered partition coincide exactly.
+        let pcm = synthetic_pcm(48_000);
+        let expected = reference_peaks(&pcm);
+        for chunk in [1usize, 3, 7, 1024, 65_536] {
+            let got = peaks_from_reader(Throttled { data: &pcm, chunk }, 48_000);
+            assert_eq!(got, expected, "chunk size {chunk}");
+        }
+        // The loud spike at sample 16000 lands in bucket 80 at full scale.
+        assert_eq!(expected[80], 32767.0 / 32768.0);
+    }
+
+    #[test]
+    fn streaming_peaks_without_known_duration_fold_blocks() {
+        let pcm = synthetic_pcm(48_000);
+        let got = peaks_from_reader(Throttled { data: &pcm, chunk: 4096 }, 0);
+        assert_eq!(got.len(), WAVEFORM_BUCKETS);
+        // Block folding preserves the global peak and keeps every bucket sane.
+        let reference = reference_peaks(&pcm);
+        let global = |v: &[f32]| v.iter().copied().fold(0.0f32, f32::max);
+        assert_eq!(global(&got), global(&reference));
+        assert!(got.iter().all(|p| (0.0..=1.0).contains(p)));
+    }
+
+    #[test]
+    fn streaming_peaks_handle_empty_and_short_streams() {
+        assert_eq!(peaks_from_reader(Throttled { data: &[], chunk: 4 }, 1000), vec![0.0; WAVEFORM_BUCKETS]);
+        assert_eq!(peaks_from_reader(Throttled { data: &[0x00], chunk: 4 }, 1000), vec![0.0; WAVEFORM_BUCKETS]);
+        let one = 16_384i16.to_le_bytes();
+        let got = peaks_from_reader(Throttled { data: &one, chunk: 1 }, 48_000);
+        assert_eq!(got[0], 0.5);
+        assert!(got[1..].iter().all(|p| *p == 0.0));
+    }
 
     #[test]
     fn clip_ids_follow_platform_filename_case_rules() {
