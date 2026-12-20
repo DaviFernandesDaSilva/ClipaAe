@@ -258,6 +258,38 @@ fn clipper_launch_args() -> &'static [&'static str] {
     }
 }
 
+/// Share copies under `Config/shares/` must outlive the copy
+/// command (Discord/Explorer open the file later through CF_HDROP),
+/// but nothing ever removed them, so the folder grew by one full
+/// MP4 per share forever. Prune entries older than a week at
+/// startup; a week is far beyond any clipboard consumer's reach.
+fn prune_old_shares() {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+    let shares = Config::dir().join("shares");
+    let Ok(entries) = std::fs::read_dir(&shares) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let expired = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|modified| share_expired(modified, now, MAX_AGE));
+        if expired {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = std::fs::remove_dir_all(&path);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+fn share_expired(modified: SystemTime, now: SystemTime, max_age: std::time::Duration) -> bool {
+    now.duration_since(modified).is_ok_and(|age| age > max_age)
+}
+
 /// Keep one previous generation of a log once it grows past 5 MiB.
 fn rotate_log(path: &Path) {
     const MAX_LOG_BYTES: u64 = 5 * 1024 * 1024;
@@ -1446,6 +1478,7 @@ pub fn run() {
                 let _startup = startup;
                 updater::resume_after_update(&handle);
                 rotate_log(&Config::dir().join("ui.log"));
+                prune_old_shares();
                 log_ui("ClipaAe interface started");
                 #[cfg(windows)]
                 {
@@ -1539,6 +1572,18 @@ mod tests {
     use super::*;
 
     fn test_ffmpeg() -> PathBuf { encore_common::ffmpeg_path() }
+
+    #[test]
+    fn share_pruning_expires_only_old_entries() {
+        let now = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(10 * 24 * 60 * 60);
+        let max_age = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+        let fresh = now - std::time::Duration::from_secs(60);
+        let old = now - std::time::Duration::from_secs(8 * 24 * 60 * 60);
+        assert!(!share_expired(fresh, now, max_age));
+        assert!(share_expired(old, now, max_age));
+        // A clock set backwards never expires a share early.
+        assert!(!share_expired(now + std::time::Duration::from_secs(60), now, max_age));
+    }
 
     #[test]
     fn unique_output_path_avoids_collisions() {
