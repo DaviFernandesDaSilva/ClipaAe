@@ -528,7 +528,13 @@ export function EditorView({
   };
 
   const handleSaveDetails = async () => {
-    await onSaveDetails(clip.id, title, tag, description);
+    try {
+      await onSaveDetails(clip.id, title, tag, description);
+    } catch {
+      // The error toast already explains the failure; the button
+      // must keep saying "Save Details", not "Saved Details".
+      return;
+    }
     setDetailsSaved(true);
     window.setTimeout(() => setDetailsSaved(false), 1600);
   };

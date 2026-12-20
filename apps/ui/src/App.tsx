@@ -818,6 +818,9 @@ export function App() {
       );
     } catch (e) {
       pushToast('error', String(e));
+      // Rethrow so the editor does not flash its "saved" check for a
+      // write that never landed.
+      throw e;
     }
   };
 

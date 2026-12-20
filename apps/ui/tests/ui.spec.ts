@@ -226,6 +226,23 @@ test('failed share displays an error without claiming clipboard success', async 
   await expect(page.getByRole('button', { name: 'On your Ctrl+V!', exact: true })).toHaveCount(0);
 });
 
+test('failed clip details save never claims the details were saved', async ({ page }) => {
+  await mockDesktop(page);
+  await page.evaluate(() => {
+    const original = window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'update_clip_details'
+      ? Promise.reject(new Error('Database is locked')) : original(command, args);
+  });
+  await page.getByRole('button', { name: 'Open Overtime winner', exact: true }).click();
+  await page.getByLabel('Title', { exact: true }).fill('Renamed clip');
+  await page.getByRole('button', { name: 'Save Details', exact: true }).click();
+  await expect(page.locator('.toast.error')).toContainText('Database is locked');
+  // The false "saved" check only lives for 1.6s, so sample it right
+  // after the error lands instead of polling past its lifetime.
+  await expect(page.getByRole('button', { name: 'Saved Details', exact: true })).toHaveCount(0, { timeout: 400 });
+  await expect(page.getByRole('button', { name: 'Save Details', exact: true })).toBeVisible();
+});
+
 test('settings trap focus, record shortcuts, autosave changes and restore focus', async ({
   page,
 }, testInfo) => {
