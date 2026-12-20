@@ -491,6 +491,15 @@ export function EditorView({
   // the warning stays off. Clips without routing metadata never
   // warn: nothing is inferred for them.
   const primaryContainsChat = clip.audio_meta?.primary_contains_chat === true;
+  // Recorded with the chat track suppressed by the full-screen rule:
+  // the clip metadata says so explicitly, so the Chat lane renders
+  // disabled with the reason instead of looking like a silent track
+  // the user should be able to turn up. Clips without metadata (or
+  // suppressed for another reason) keep the normal controls.
+  const chatOffFullscreen = clip.audio_meta?.tracks.some(
+    (track) => track.i === 1 && track.role === 'chat' && track.suppressed
+      && track.reason === 'chat_off_fullscreen_monitor',
+  ) === true;
   const visibleTracks = useMemo(
     () => Array.from({ length: trackCount }, (_, idx) => idx),
     [trackCount],
@@ -500,7 +509,8 @@ export function EditorView({
   const playheadPct = Math.max(0, Math.min(100, (currentTime / duration) * 100));
   const trimmedSpan = Math.max(0, trimEnd - trimStart);
   const hasAudioMixChange = visibleTracks.some(
-    (idx) => Boolean(mutedTracks[idx]) || Math.abs((trackVolumes[idx] ?? 1) - 1) > 0.005,
+    (idx) => !(idx === 1 && chatOffFullscreen)
+      && (Boolean(mutedTracks[idx]) || Math.abs((trackVolumes[idx] ?? 1) - 1) > 0.005),
   );
   const hasTrimChange = trimStart > 0.05 || trimEnd < duration - 0.05 || hasAudioMixChange;
 
@@ -1042,6 +1052,7 @@ export function EditorView({
                 ? { ...TRACK_META[0], labelKey: 'editor.trackSystem' as const, icon: Volume2 }
                 : TRACK_META[idx];
             const Icon = meta.icon;
+            const trackDisabled = idx === 1 && chatOffFullscreen;
             const isMuted = Boolean(mutedTracks[idx]);
             const trackVol = trackVolumes[idx] ?? 1;
             const volPct = Math.round(trackVol * 100);
@@ -1052,23 +1063,24 @@ export function EditorView({
             } as React.CSSProperties;
 
             return (
-              <div className="track-row" key={meta.labelKey}>
+              <div className={`track-row ${trackDisabled ? 'track-disabled' : ''}`} key={meta.labelKey}>
                 <div className="track-label-col audio-track-controls">
                   <div className="track-header-top">
                     <span className="track-name">
                       <span
                         className="track-swatch"
-                        style={{ background: meta.color, color: meta.color }}
+                        style={{ background: trackDisabled ? 'var(--ink-dim)' : meta.color, color: trackDisabled ? 'var(--ink-dim)' : meta.color }}
                       />
-                      <Icon size={12} color={meta.color} />
+                      <Icon size={12} color={trackDisabled ? 'var(--ink-dim)' : meta.color} />
                       {t(meta.labelKey)}
                     </span>
                     <button
                       type="button"
-                      className={`mute-toggle ${isEffectivelyMuted ? 'muted' : ''}`}
+                      className={`mute-toggle ${isEffectivelyMuted || trackDisabled ? 'muted' : ''}`}
                       onClick={() => toggleTrackMute(idx)}
-                      title={t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
-                      aria-label={t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
+                      disabled={trackDisabled}
+                      title={trackDisabled ? t('editor.chatOffFullscreenNote') : t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
+                      aria-label={trackDisabled ? t('editor.chatOffFullscreenBadge') : t(isEffectivelyMuted ? 'editor.unmuteTrack' : 'editor.muteTrack', { track: t(meta.labelKey) })}
                     >
                       {isEffectivelyMuted ? (
                         <VolumeX size={11} />
@@ -1089,16 +1101,17 @@ export function EditorView({
                       step={0.01}
                       value={trackVol}
                       style={sliderStyle}
+                      disabled={trackDisabled}
                       onChange={(e) => setTrackVolume(idx, Number(e.target.value))}
                       onDoubleClick={() => setTrackVolume(idx, 1)}
-                      title={t('editor.trackVolumeTitle', { track: t(meta.labelKey), percent: volPct })}
+                      title={trackDisabled ? t('editor.chatOffFullscreenNote') : t('editor.trackVolumeTitle', { track: t(meta.labelKey), percent: volPct })}
                       aria-label={t('editor.trackVolume', { track: t(meta.labelKey) })}
                     />
                     <span
-                      className={`track-volume-pct mono ${isEffectivelyMuted ? 'muted' : ''}`}
-                      title={isMuted ? t('editor.mutedPercent', { percent: volPct }) : `${volPct}%`}
+                      className={`track-volume-pct mono ${isEffectivelyMuted || trackDisabled ? 'muted' : ''}`}
+                      title={trackDisabled ? t('editor.chatOffFullscreenNote') : isMuted ? t('editor.mutedPercent', { percent: volPct }) : `${volPct}%`}
                     >
-                      {isMuted ? t('editor.mutedBadge') : `${volPct}%`}
+                      {trackDisabled ? t('editor.chatOffFullscreenBadge') : isMuted ? t('editor.mutedBadge') : `${volPct}%`}
                     </span>
                   </div>
                 </div>
@@ -1107,8 +1120,8 @@ export function EditorView({
                   <WaveformCanvas
                     theme={theme}
                     peaks={waveforms[idx] ?? []}
-                    color={meta.color}
-                    muted={isMuted}
+                    color={trackDisabled ? 'var(--ink-dim)' : meta.color}
+                    muted={isMuted || trackDisabled}
                     volume={trackVol}
                     trimStartRatio={trimStart / duration}
                     trimEndRatio={trimEnd / duration}
@@ -1119,6 +1132,9 @@ export function EditorView({
             );
           })}
         </div>
+        {chatOffFullscreen && trackCount >= 2 && (
+          <p className="system-track-warning" role="status">{t('editor.chatOffFullscreenNote')}</p>
+        )}
         {primaryIsSystem && primaryContainsChat && trackCount >= 2 && (
           <p className="system-track-warning">{t('editor.systemTrackWarning')}</p>
         )}

@@ -93,6 +93,27 @@ test('a monitor-capture clip labels track 0 System and warns about Discord', asy
   expect(errors).toEqual([]);
 });
 
+test('a clip recorded with chat off in full screen disables the chat lane with the reason', async ({ page }) => {
+  // systemAudioMeta records track 1 suppressed by
+  // chat_off_fullscreen_monitor: the Chat lane must read as
+  // disabled with the reason written, not as a silent track the
+  // user should be able to turn up.
+  const monitorClip = { ...clips[0], audio_meta: systemAudioMeta };
+  const errors = await mockDesktop(page, { clips: [monitorClip, ...clips.slice(1)] });
+  await page.getByRole('button', { name: 'Open Overtime winner', exact: true }).click();
+  const chatRow = page.locator('.track-row.track-disabled');
+  await expect(chatRow).toHaveCount(1);
+  await expect(chatRow.getByText('OFF IN FULL SCREEN', { exact: true })).toBeVisible();
+  await expect(chatRow.locator('.track-volume-slider')).toBeDisabled();
+  await expect(chatRow.locator('.mute-toggle')).toBeDisabled();
+  await expect(
+    page.getByText('Chat was off in full screen in this recording, so the chat track has no audio to adjust.', { exact: false }),
+  ).toBeVisible();
+  // The other lanes stay adjustable.
+  await expect(page.locator('.track-row:not(.track-disabled) .track-volume-slider').first()).toBeEnabled();
+  expect(errors).toEqual([]);
+});
+
 test('a System clip with separate outputs does not claim Discord is inside System', async ({ page }) => {
   // Devices monitor capture with chat on another output: track 0 is
   // still System, but zeroing Chat does remove the Discord, so the
@@ -113,6 +134,8 @@ test('a System clip with separate outputs does not claim Discord is inside Syste
   await page.getByRole('button', { name: 'Open Overtime winner', exact: true }).click();
   await expect(page.getByText('System audio', { exact: true })).toBeVisible();
   await expect(page.locator('.system-track-warning')).toHaveCount(0);
+  // Chat was recorded on this clip, so its lane stays adjustable.
+  await expect(page.locator('.track-row.track-disabled')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
 

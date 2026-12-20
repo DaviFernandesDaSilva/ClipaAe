@@ -1567,6 +1567,9 @@ kbd {
   text-align: right;
   font-size: 9px;
 }
+.track-row.track-disabled .audio-track-controls { opacity: .55; }
+.track-row.track-disabled .track-volume-slider { cursor: not-allowed; }
+.track-row.track-disabled .mute-toggle:disabled { cursor: not-allowed; }
 .track-volume-pct.muted {
   color: var(--danger-text);
 }
@@ -2270,6 +2273,12 @@ kbd {
 }
 .audio-track-icon img { width: 28px; height: 28px; object-fit: contain; }
 .audio-track.off .audio-track-icon { background: transparent; color: var(--ink-engraved); }
+.audio-track.dimmed .audio-track-icon, .audio-track.dimmed .audio-track-info { opacity: .5; }
+.audio-state-badge {
+  font-size: 10px; font-weight: 600; letter-spacing: .02em;
+  padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px;
+  color: var(--ink-engraved); white-space: nowrap;
+}
 .audio-track-info { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
 .audio-track-info strong { font-size: 12.5px; }
 .audio-track-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 11px; color: var(--ink-engraved); }

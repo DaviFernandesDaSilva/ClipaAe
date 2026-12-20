@@ -373,17 +373,19 @@ interface AudioRoutingSectionProps {
   onBlurApplication: (field: 'chat_application' | 'game_application', trimmed: string | null) => void;
 }
 
-function AudioTrack({ icon, name, state, on, onToggle, actions, children }: {
+function AudioTrack({ icon, name, state, on, onToggle, actions, dimmed, children }: {
   icon: ReactNode;
   name: string;
   state: ReactNode;
   on: boolean;
   onToggle: (on: boolean) => void;
   actions?: ReactNode;
+  /** Visual only: the track reads as inactive, controls stay usable. */
+  dimmed?: boolean;
   children?: ReactNode;
 }) {
   return (
-    <div className={`audio-track ${on ? '' : 'off'}`}>
+    <div className={`audio-track ${on ? '' : 'off'} ${dimmed ? 'dimmed' : ''}`}>
       <div className="audio-track-main">
         <span className="audio-track-icon" aria-hidden="true">{icon}</span>
         <div className="audio-track-info">
@@ -553,6 +555,15 @@ function AudioRoutingSection({
       : values.chat_device === 'default' ? t('audio.defaultPlayback')
         : values.chat_device;
 
+  // Full-screen capture turns the separate chat track off while this
+  // option is on. The chat card says so up front (dimmed header plus
+  // a badge and a note) instead of looking fully active.
+  const chatOffInFullscreen = systemAudio && values.chat_off_fullscreen;
+  const chatOffBadge = <span className="audio-state-badge">{t('audio.chatOffFullscreenBadge')}</span>;
+  const chatOffNote = (
+    <p className="audio-routing-note audio-track-body" role="status">{t('audio.chatOffFullscreenNote')}</p>
+  );
+
   const chatOffToggle = (
     <div className="toggle-row">
       <div>
@@ -615,7 +626,9 @@ function AudioRoutingSection({
               <span className={`audio-state-dot ${chatRunning ? 'running' : ''}`} aria-hidden="true" />
               <span>{chatRunning ? t('audio.chatOpenNow') : t('audio.chatNotOpen')}</span>
               <span className="mono">{chatExe}</span>
+              {chatOffInFullscreen && chatOffBadge}
             </>}
+            dimmed={chatExe !== null && chatOffInFullscreen}
             on={chatExe !== null}
             onToggle={(on) => {
               if (on) {
@@ -636,6 +649,7 @@ function AudioRoutingSection({
             <div className="audio-track-body">
               {chatOffToggle}
             </div>
+            {chatExe !== null && chatOffInFullscreen && chatOffNote}
             {systemAudio && chatExe !== null && values.chat_off_fullscreen && (
               <p className="audio-routing-note audio-track-body" role="status">{t('audio.chatCautionUnknown')}</p>
             )}
@@ -702,7 +716,8 @@ function AudioRoutingSection({
           <AudioTrack
             icon={<MessagesSquare size={20} />}
             name={t('audio.trackChat')}
-            state={chatDeviceState}
+            state={chatDeviceOn && chatOffInFullscreen ? <>{chatDeviceState} {chatOffBadge}</> : chatDeviceState}
+            dimmed={chatDeviceOn && chatOffInFullscreen}
             on={chatDeviceOn}
             onToggle={(on) => {
               if (on) onChange({ chat_device: lastChatDeviceRef.current ?? 'default' });
@@ -733,6 +748,7 @@ function AudioRoutingSection({
             <div className="audio-track-body">
               {chatOffToggle}
             </div>
+            {chatDeviceOn && chatOffInFullscreen && chatOffNote}
           </AudioTrack>
           {micTrack}
         </div>

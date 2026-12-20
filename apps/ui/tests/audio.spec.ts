@@ -162,12 +162,23 @@ test('screen capture names the caution state instead of dropping chat silently',
     clipPanel.getByText('To separate it, capture the game window or route chat to the default output.', { exact: false }),
   ).toBeVisible();
 
+  // The chat card itself reads as off in full screen: dimmed header,
+  // a badge in the state line, and a note naming the way out.
+  const chatCard = clipPanel.locator('.audio-track', { hasText: 'Voice chat' });
+  await expect(chatCard).toHaveClass(/dimmed/);
+  await expect(chatCard.getByText('Off in full screen', { exact: true })).toBeVisible();
+  await expect(
+    clipPanel.getByText('Chat is off in full screen: full-screen clips are saved without the separate chat track.', { exact: false }),
+  ).toBeVisible();
+
   // Turning the caution toggle off keeps the chat track and clears
-  // the caution state.
+  // the caution state, the badge and the dimming.
   await clipPanel.getByRole('button', { name: 'Do not record chat twice', exact: true }).click();
   await expect(
     clipPanel.getByText('Separate chat off by caution', { exact: false }),
   ).toHaveCount(0);
+  await expect(chatCard.getByText('Off in full screen', { exact: true })).toHaveCount(0);
+  await expect(chatCard).not.toHaveClass(/dimmed/);
 });
 
 test('devices mode shows the do-not-record-chat-twice toggle and saves it', async ({ page }) => {
