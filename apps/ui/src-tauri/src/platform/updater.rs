@@ -143,6 +143,15 @@ pub async fn install_update(
 ) -> Result<bool, String> {
     match install_signed(&app, &on_progress).await {
         Ok(()) => Ok(true),
+        Err(reason) if is_signature_failure(&reason) => {
+            // A signature mismatch is the one failure that must never
+            // downgrade quietly to a manual installer download: the
+            // bytes that arrived are not the bytes that were signed.
+            crate::log_ui(&format!("Signed update rejected ({reason}); refusing the manual fallback"));
+            Err(format!(
+                "A atualização baixada não passou na verificação de assinatura e foi descartada. Não instala esse arquivo; baixa o instalador só da página oficial de releases do ClipaAe. Detalhe: {reason}"
+            ))
+        }
         Err(reason) => {
             crate::log_ui(&format!("Signed update unavailable ({reason}); opening the download page"));
             eprintln!("signed update unavailable ({reason}); opening the download page");
@@ -160,6 +169,14 @@ pub async fn install_update(
             Ok(false)
         }
     }
+}
+
+/// Whether an updater error reports a signature verification
+/// failure (minisign mismatch), as opposed to a network or
+/// availability problem the manual download can legitimately solve.
+fn is_signature_failure(reason: &str) -> bool {
+    let lower = reason.to_lowercase();
+    lower.contains("signature") || lower.contains("minisign")
 }
 
 async fn install_signed(
@@ -213,6 +230,14 @@ mod tests {
         assert!(!is_newer("0.1.0", "0.1.0"));
         assert!(!is_newer("0.0.9", "0.1.0"));
         assert!(!is_newer("banana", "0.1.0"));
+    }
+
+    #[test]
+    fn signature_failures_are_recognized() {
+        assert!(is_signature_failure("signature verification failed"));
+        assert!(is_signature_failure("Minisign signature mismatch"));
+        assert!(!is_signature_failure("network error: connection reset"));
+        assert!(!is_signature_failure("no signed update offered"));
     }
 
     #[test]
