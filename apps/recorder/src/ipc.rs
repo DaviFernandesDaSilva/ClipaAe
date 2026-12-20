@@ -40,15 +40,23 @@ pub struct IpcShared {
     pub game_actions: mpsc::Sender<crate::prompt::GameAction>,
 }
 
+/// Lock without dying on poison: if another thread panicked while
+/// holding one of these mutexes, the IPC server must keep answering
+/// (with the recovered state) instead of panicking in cascade and
+/// leaving a live recorder with a dead pipe.
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn window_control(hwnd: isize, message: u32, parameter: usize, ack: &ControlAck) -> IpcResponse {
     if hwnd == 0 { return IpcResponse::Ok; }
     static NEXT_REQUEST: AtomicIsize = AtomicIsize::new(1);
     let request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::sync_channel(1);
-    *ack.lock().unwrap() = Some((request, tx));
+    *lock(ack) = Some((request, tx));
     let posted = unsafe { PostMessageW(Some(HWND(hwnd as *mut _)), message, WPARAM(parameter), LPARAM(request)) };
     if let Err(error) = posted {
-        ack.lock().unwrap().take();
+        lock(ack).take();
         return IpcResponse::Err(format!("Could not reach the recorder controls: {error}"));
     }
     match rx.recv_timeout(std::time::Duration::from_secs(3)) {
@@ -62,7 +70,7 @@ fn window_control(hwnd: isize, message: u32, parameter: usize, ack: &ControlAck)
 }
 
 pub fn take_window_reply(ack: &ControlAck, request: LPARAM) -> Option<ControlReply> {
-    let mut ack = ack.lock().unwrap();
+    let mut ack = lock(ack);
     if ack.as_ref().is_some_and(|(id, _)| *id == request.0) {
         ack.take().map(|(_, reply)| reply)
     } else {
@@ -113,15 +121,19 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
             let mut reader = BufReader::new(&mut server);
             let mut line = String::new();
             if reader.read_line(&mut line).is_ok() && !line.trim().is_empty() {
-                let resp = match serde_json::from_str::<IpcRequest>(line.trim()) {
+                // One panicking request must not kill the pipe: answer
+                // with an error and keep serving. Without this, a single
+                // panic leaves a live recorder whose IPC is dead, and
+                // the UI can only report a misleading offline state.
+                let resp = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match serde_json::from_str::<IpcRequest>(line.trim()) {
                     Ok(IpcRequest::GetStatus) => {
-                        let mut snapshot = shared.screen.lock().unwrap().status_snapshot();
+                        let mut snapshot = lock(&shared.screen).status_snapshot();
                         snapshot.perf = shared.perf.snapshot();
                         IpcResponse::Status(snapshot)
                     }
                     Ok(IpcRequest::ListAudioDevices) => IpcResponse::AudioDevices(audio::list_devices()),
                     Ok(IpcRequest::SaveClip) => {
-                        let enabled = shared.status.lock().unwrap().clipper_enabled.unwrap_or(true);
+                        let enabled = lock(&shared.status).clipper_enabled.unwrap_or(true);
                         if !enabled {
                             IpcResponse::Err("Start the clipper before saving a replay".into())
                         } else {
@@ -134,8 +146,8 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         }
                     }
                     Ok(IpcRequest::StartScreenRecording) => {
-                        let config = shared.config.lock().unwrap().clone();
-                        let mut screen = shared.screen.lock().unwrap();
+                        let config = lock(&shared.config).clone();
+                        let mut screen = lock(&shared.screen);
                         if stop.load(Ordering::Relaxed) {
                             IpcResponse::Err("ClipaAe is shutting down".into())
                         } else {
@@ -146,10 +158,10 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         }
                     }
                     Ok(IpcRequest::StopScreenRecording) => {
-                        shared.screen.lock().unwrap().stop();
+                        lock(&shared.screen).stop();
                         IpcResponse::Ok
                     }
-                    Ok(IpcRequest::PauseScreenRecording(paused)) => match shared.screen.lock().unwrap().pause(paused) {
+                    Ok(IpcRequest::PauseScreenRecording(paused)) => match lock(&shared.screen).pause(paused) {
                         Ok(()) => IpcResponse::Ok,
                         Err(error) => IpcResponse::Err(error),
                     },
@@ -193,7 +205,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         IpcResponse::Ok
                     }
                     Ok(IpcRequest::PreviewOverlay) => {
-                        let cfg = shared.config.lock().unwrap().clone();
+                        let cfg = lock(&shared.config).clone();
                         let newest_clip = std::fs::read_dir(&cfg.clips_dir).ok().and_then(|entries| {
                             entries
                                 .flatten()
@@ -221,8 +233,8 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         IpcResponse::Ok
                     }
                     Ok(IpcRequest::GetDetectionDiagnostic) => {
-                        let cfg = shared.config.lock().unwrap().clone();
-                        let status = shared.screen.lock().unwrap().status_snapshot();
+                        let cfg = lock(&shared.config).clone();
+                        let status = lock(&shared.screen).status_snapshot();
                         match crate::target::detection_diagnostic(&cfg, &status) {
                             Ok(text) => IpcResponse::DetectionDiagnostic(text),
                             Err(error) => IpcResponse::Err(error),
@@ -250,7 +262,11 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                         IpcResponse::Ok
                     }
                     Err(e) => IpcResponse::Err(format!("invalid ipc request: {e}")),
-                };
+                }))
+                .unwrap_or_else(|_| {
+                    eprintln!("ClipaAe IPC: request handler panicked; answering with an error and continuing");
+                    IpcResponse::Err("Recorder internal error; try again".into())
+                });
                 let mut out = serde_json::to_string(&resp).unwrap_or_else(|_| "{\"Err\":\"encode\"}".into());
                 out.push('\n');
                 let file_mut = reader.get_mut();
