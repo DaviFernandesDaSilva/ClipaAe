@@ -97,6 +97,28 @@ test('a failed settings save shows the reason visibly, not only on hover', async
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
 });
 
+test('closing settings with a failing pending save keeps the modal and its error', async ({ page }) => {
+  await mockDesktop(page, { saveConfigError: true });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('radio', { name: '120s', exact: true }).check();
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.locator('.settings-save-error-banner')).toContainText('Disk full while writing config');
+});
+
+test('closing settings with an audio review pending warns before discarding edits', async ({ page }) => {
+  await mockDesktop(page, { config: { audio_mode: 'Applications', chat_application: 'bad/name' } });
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('radio', { name: '120s', exact: true }).check();
+  await page.getByRole('button', { name: 'Close settings', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByText(/discards those changes/)).toBeVisible();
+  await page.getByRole('button', { name: 'Close and discard', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const saves = await page.evaluate(() => window.__uiCalls.filter(call => call.command === 'save_config'));
+  expect(saves.some(call => call.args.cfg.buffer_secs === 120)).toBe(false);
+});
+
 test('a bare F-key can be captured as a shortcut without modifiers', async ({ page }) => {
   await mockDesktop(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

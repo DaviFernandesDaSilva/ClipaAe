@@ -768,6 +768,7 @@ export function SettingsModal({
   const saveSeqRef = useRef(0);
 
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+  const [closeDiscardWarning, setCloseDiscardWarning] = useState(false);
   const [savedFading, setSavedFading] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [diagnosticsState, setDiagnosticsState] = useState<'idle' | 'exporting'>('idle');
@@ -928,6 +929,7 @@ export function SettingsModal({
   }, [currentTab, platform.recording]);
 
   const updateDraft = useCallback((updaterFn: (prev: Config) => Config) => {
+    setCloseDiscardWarning(false);
     setDraft((prev) => {
       const next = updaterFn(prev);
       draftRef.current = next;
@@ -1106,21 +1108,30 @@ export function SettingsModal({
     void runSave(next);
   }, [clearDebounce, outputs, platform.os, platform.recording, applications?.supported, recordingKey, runSave]);
 
-  const handleClose = useCallback(() => {
-    if (debounceRef.current !== null) {
-      clearDebounce();
-      const pending = draftRef.current;
-      if (
-        recordingKey === null &&
-        !anyAudioNeedsReview &&
-        JSON.stringify(pending) !== lastDispatchedJsonRef.current
-      ) {
-        lastDispatchedJsonRef.current = JSON.stringify(pending);
-        void onSave(pending).catch(() => {});
+  const handleClose = useCallback(async () => {
+    const pending = draftRef.current;
+    const pendingDiff = JSON.stringify(pending) !== lastSavedJsonRef.current;
+    if (pendingDiff && anyAudioNeedsReview) {
+      // Autosave is blocked by the audio review; closing would
+      // silently drop every unsaved edit, so ask first.
+      if (!closeDiscardWarning) {
+        setCloseDiscardWarning(true);
+        return;
       }
+      onClose();
+      return;
+    }
+    if (pendingDiff) {
+      clearDebounce();
+      await runSave(pending, true);
+      // The save failed: the error banner names the cause and the
+      // modal stays open instead of swallowing the failure.
+      if (JSON.stringify(pending) !== lastSavedJsonRef.current) return;
+    } else {
+      clearDebounce();
     }
     onClose();
-  }, [anyAudioNeedsReview, clearDebounce, onClose, onSave, recordingKey]);
+  }, [anyAudioNeedsReview, clearDebounce, closeDiscardWarning, onClose, runSave]);
 
   const handleBrowseFolder = async () => {
     const picked = await pickClipsFolder(draft.clips_dir);
@@ -1209,7 +1220,7 @@ export function SettingsModal({
   );
 
   return (
-    <Modal titleId="settings-title" busy={false} onClose={handleClose} wide>
+    <Modal titleId="settings-title" busy={false} onClose={() => void handleClose()} wide>
       <div className="modal-header">
         <div className="modal-title-group">
           <div>
@@ -1222,7 +1233,7 @@ export function SettingsModal({
         <div className="modal-title-group">
           <button
             className="btn-icon"
-            onClick={handleClose}
+            onClick={() => void handleClose()}
             aria-label={t('settings.close')}
           >
             <X size={15} />
@@ -2398,6 +2409,25 @@ export function SettingsModal({
           <div className="settings-save-error-banner" role="alert">
             <strong>{t('settings.saveError')}</strong>
             <span>{saveError}</span>
+          </div>
+        )}
+        {closeDiscardWarning && (
+          <div className="settings-save-error-banner" role="alert">
+            <span>{t('settings.closeDiscardWarning')}</span>
+            <button
+              type="button"
+              className="btn-danger btn-compact"
+              onClick={onClose}
+            >
+              {t('settings.closeDiscardConfirm')}
+            </button>
+            <button
+              type="button"
+              className="btn-ghost btn-compact"
+              onClick={() => setCloseDiscardWarning(false)}
+            >
+              {t('common.cancel')}
+            </button>
           </div>
         )}
         <div className="settings-save-status" aria-live="polite">
