@@ -16,6 +16,35 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.2.0': {
+    items: [
+      {
+        icon: 'Gamepad2',
+        pt: 'Jogo minimizado ou em alt-tab de tela cheia agora é detectado, e o app mostra o estado real da detecção',
+        en: 'Minimized games and full-screen alt-tab are now detected, and the app shows the real detection state',
+      },
+      {
+        icon: 'AudioLines',
+        pt: 'Eco do Discord na captura de tela corrigido: o chat não entra mais em dobro nas faixas',
+        en: 'Discord echo in screen capture fixed: chat no longer lands twice across the tracks',
+      },
+      {
+        icon: 'Sparkles',
+        pt: 'Novo ganho do microfone nas configurações de áudio, de 0% a 200%, com medidor de nível',
+        en: 'New microphone gain in the audio settings, from 0% to 200%, with a level meter',
+      },
+      {
+        icon: 'Save',
+        pt: 'Clip salvo abre com o som principal direto em qualquer player, sem precisar trocar de faixa',
+        en: 'Saved clips now open with the main sound right away in any player, no track switching needed',
+      },
+      {
+        icon: 'Zap',
+        pt: 'Novo diagnóstico copiável: jogo não detectado ou áudio estranho, copie o motivo exato e envie ao desenvolvedor',
+        en: 'New copyable diagnostic: game not detected or odd audio, copy the exact reason and send it to the developer',
+      },
+    ],
+  },
   '0.1.7': {
     items: [
       {
@@ -124,6 +153,20 @@ export function whatsNewDecision(
   if (compareVersions(currentVersion, lastSeenVersion) <= 0) {
     return { show: false, markSeen: false };
   }
-  const entry = changelogs[currentVersion];
+  // Fall back to the newest entry the user has not seen yet: a
+  // patch release without its own entry must not swallow the notes
+  // of the feature release right before it.
+  const entry = newestUnseenEntry(currentVersion, lastSeenVersion, changelogs);
   return entry ? { show: true, markSeen: false, entry } : { show: false, markSeen: true };
+}
+
+function newestUnseenEntry(
+  currentVersion: string,
+  lastSeenVersion: string,
+  changelogs: Record<string, ChangelogEntry>,
+): ChangelogEntry | undefined {
+  const candidates = Object.keys(changelogs)
+    .filter((v) => compareVersions(v, currentVersion) <= 0 && compareVersions(v, lastSeenVersion) > 0)
+    .sort((a, b) => compareVersions(b, a));
+  return candidates.length > 0 ? changelogs[candidates[0]] : undefined;
 }

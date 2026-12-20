@@ -1,6 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
 import { mockDesktop } from './fixtures';
 import { whatsNewDecision, compareVersions, CHANGELOGS, type ChangelogEntry } from '../src/changelogs';
+import { readFileSync } from 'node:fs';
+
+const APP_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version as string;
 
 const calls = (page: Page, command: string) => page.evaluate(
   (name) => window.__uiCalls.filter((call) => call.command === name), command,
@@ -28,6 +31,19 @@ test.describe('whatsNewDecision', () => {
 
   test('newer version without a changelog records silently', () => {
     expect(whatsNewDecision('0.2.1', '0.2.0', true, LOGS)).toEqual({ show: false, markSeen: true });
+  });
+
+  test('patch release without its own entry still shows the feature release notes', () => {
+    expect(whatsNewDecision('0.2.1', '0.1.11', true, LOGS)).toEqual({ show: true, markSeen: false, entry: ENTRY });
+  });
+
+  test('the shipped version has a changelog entry in both languages', () => {
+    const entry = CHANGELOGS[APP_VERSION];
+    expect(entry, `CHANGELOGS is missing an entry for the shipped version ${APP_VERSION}`).toBeTruthy();
+    for (const item of entry.items) {
+      expect(item.pt.trim().length).toBeGreaterThan(0);
+      expect(item.en.trim().length).toBeGreaterThan(0);
+    }
   });
 
   test('downgrade shows nothing', () => {
