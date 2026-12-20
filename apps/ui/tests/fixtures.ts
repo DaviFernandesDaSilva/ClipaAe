@@ -195,8 +195,10 @@ export async function mockDesktop(
               return status;
             }
             case 'sync_and_list_clips': {
-              if (options.clipsErrorOnce && !clipsFailedOnce) {
-                clipsFailedOnce = true;
+              // Fails until the spec flips __clipsRecovered, so an
+              // incidental re-sync (language switch, poll) cannot
+              // silently heal the failure before the assertion.
+              if (options.clipsErrorOnce && !(globalThis as any).__clipsRecovered) {
                 throw new Error('Clips folder is unavailable');
               }
               const q = args.query;

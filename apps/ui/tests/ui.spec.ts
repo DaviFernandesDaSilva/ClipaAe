@@ -257,6 +257,16 @@ test('a config load failure explains itself and retry recovers Settings', async 
   await expect(page.getByRole('dialog')).toBeVisible();
 });
 
+test('a clips load failure shows an error state with retry, not the empty-library pitch', async ({ page }) => {
+  await mockDesktop(page, { clipsErrorOnce: true });
+  await expect(page.getByRole('heading', { name: 'Could not load your replays', exact: true })).toBeVisible();
+  await expect(page.locator('.empty-state').getByText('Clips folder is unavailable')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Your next great play starts here.', exact: true })).toHaveCount(0);
+  await page.evaluate(() => { (window as any).__clipsRecovered = true; });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.locator('.clip-card')).toHaveCount(6);
+});
+
 test('settings trap focus, record shortcuts, autosave changes and restore focus', async ({
   page,
 }, testInfo) => {

@@ -55,6 +55,8 @@ interface LibraryViewProps {
   allGames: string[];
   gameIcons?: Record<string, string>;
   loading: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   search: string;
   gameFilter: string | null;
   favoritesOnly: boolean;
@@ -80,6 +82,8 @@ export function LibraryView({
   allGames,
   gameIcons,
   loading,
+  loadError,
+  onRetryLoad,
   search,
   gameFilter,
   favoritesOnly,
@@ -511,6 +515,16 @@ export function LibraryView({
               <Film size={32} />
               <h2>{t('library.findingReplays')}</h2>
               <p>{t('library.scanningFolder')}</p>
+            </div>
+          ) : !clips.length && loadError ? (
+            <div className="empty-state" role="alert">
+              <Video size={34} />
+              <h2>{t('library.loadFailedTitle')}</h2>
+              <p>{t('library.loadFailedHelp')}</p>
+              <p className="mono">{loadError}</p>
+              <button className="btn-secondary" onClick={onRetryLoad}>
+                {t('common.retry')}
+              </button>
             </div>
           ) : !clips.length ? (
             <div className="empty-state">

@@ -94,6 +94,7 @@ export function App() {
   const [clips, setClips] = useState<ClipRecord[]>([]);
   const [allGames, setAllGames] = useState<string[]>([]);
   const [loadingClips, setLoadingClips] = useState<boolean>(true);
+  const [clipsError, setClipsError] = useState<string | null>(null);
   const [activeClipId, setActiveClipId] = useState<string | null>(null);
 
   const [search, setSearch] = useState<string>('');
@@ -163,6 +164,7 @@ export function App() {
         favorites_only: favoritesOnly,
         sort: sortOrder,
       });
+      setClipsError(null);
       setClips(list);
       // Keep navigation stable while a search or collection narrows the results.
       setAllGames(previous => {
@@ -170,6 +172,10 @@ export function App() {
         return Array.from(new Set(search || gameFilter || favoritesOnly ? [...previous, ...games] : games)).sort((a, b) => a.localeCompare(b));
       });
     } catch (e) {
+      // Keep the failure around: the toast expires in seconds, and
+      // without this the library falls back to the "no clips yet"
+      // pitch, which reads as if the clips were gone.
+      setClipsError(String(e));
       pushToast('error', t('app.failedLoadingClips', { error: String(e) }));
     } finally {
       setLoadingClips(false);
@@ -1058,6 +1064,8 @@ export function App() {
           allGames={allGames}
           gameIcons={config?.game_icons}
           loading={loadingClips}
+          loadError={clipsError}
+          onRetryLoad={refreshClips}
           search={search}
           gameFilter={gameFilter}
           favoritesOnly={favoritesOnly}
