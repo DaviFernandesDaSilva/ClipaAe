@@ -105,6 +105,10 @@ test('manual entry remains optional and rejects paths', async ({ page }) => {
   await page.getByRole('textbox', { name: 'Add game executable', exact: true }).fill('Emulator');
   await page.getByRole('button', { name: 'Add Game', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Remove Emulator.exe', exact: true })).toBeVisible();
+  // Settings autosaves; the feedback must not send the user hunting
+  // for a Save button that does not exist.
+  await expect(page.locator('.game-picker-feedback')).toContainText('Settings save automatically');
+  await expect(page.getByText('Save settings to remember it')).toHaveCount(0);
   await expect(page.getByText('✓ Saved', { exact: true })).toBeVisible();
   expect((await calls(page, 'save_config')).at(-1)!.args.cfg.games).toContain('Emulator.exe');
 });

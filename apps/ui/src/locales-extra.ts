@@ -379,7 +379,7 @@ export const extraEn = {
   // Game picker
   'gamepicker.loadError': 'Could not load running applications. Try refreshing or browse for your game.',
   'gamepicker.alreadyAdded': '{exe} is already in your games.',
-  'gamepicker.added': '{exe} added. Save settings to remember it.',
+  'gamepicker.added': '{exe} added. Settings save automatically.',
   'gamepicker.selectError': 'Could not select the game. Choose its application and try again.',
   'gamepicker.manualErrorWindows': 'Enter an executable filename, such as Game.exe.',
   'gamepicker.manualErrorOther': 'Enter the application identifier shown in the running applications list.',
@@ -824,7 +824,7 @@ export const extraPtBR: Record<keyof typeof extraEn, string> = {
   'permissions.resetPermissions': 'Resetar permissões',
   'gamepicker.loadError': 'Não foi possível carregar os aplicativos em execução. Tente atualizar ou procure seu jogo.',
   'gamepicker.alreadyAdded': '{exe} já está nos seus jogos.',
-  'gamepicker.added': '{exe} adicionado. Salve as configurações pra lembrar dele.',
+  'gamepicker.added': '{exe} adicionado. As configurações salvam sozinhas.',
   'gamepicker.selectError': 'Não foi possível selecionar o jogo. Escolha o aplicativo dele e tente de novo.',
   'gamepicker.manualErrorWindows': 'Digite o nome de um executável, como Game.exe.',
   'gamepicker.manualErrorOther': 'Digite o identificador do aplicativo mostrado na lista de aplicativos em execução.',
