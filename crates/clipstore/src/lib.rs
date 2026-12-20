@@ -60,6 +60,18 @@ pub struct ClipStore {
     waveforms_dir: PathBuf,
 }
 
+/// Clip ids are 16 lowercase hex digits ([`stable_id`]). Anything
+/// else arriving from the UI must never reach a filesystem path:
+/// `../` segments in an id would otherwise read, write or delete
+/// `.json` files outside the waveforms cache.
+fn validate_clip_id(id: &str) -> Result<(), String> {
+    if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(())
+    } else {
+        Err("Invalid clip id".into())
+    }
+}
+
 fn stable_id(path: &Path) -> String {
     // Preserve legacy case-insensitive IDs on Windows and distinct Unix filenames.
     #[cfg(windows)]
@@ -650,6 +662,7 @@ impl ClipStore {
     }
 
     pub fn delete(&self, id: &str) -> Result<(), String> {
+        validate_clip_id(id)?;
         if let Ok(rec) = self.get(id) {
             // A clip file that cannot be removed (open in another
             // program, permission) must fail the delete loudly: dropping
@@ -679,6 +692,7 @@ impl ClipStore {
 
     /// Extract normalized peak amplitudes (`[0.0..1.0]`, 240 buckets) per audio track, cached on disk.
     pub fn get_waveforms(&self, id: &str, ffmpeg: &Path) -> Result<Vec<Vec<f32>>, String> {
+        validate_clip_id(id)?;
         let cache = self.waveforms_dir.join(format!("{id}.json"));
         if let Ok(raw) = std::fs::read_to_string(&cache) {
             if let Ok(parsed) = serde_json::from_str::<Vec<Vec<f32>>>(&raw) {
@@ -1118,6 +1132,53 @@ mod tests {
         assert!(moved[0].favorite);
         assert!(Path::new(&moved[0].thumb_path).exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn store_with_one_clip(test_name: &str) -> (PathBuf, PathBuf, ClipStore, PathBuf) {
+        let ff = test_ffmpeg();
+        let dir = std::env::temp_dir().join(format!("encore_store_{test_name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let clips_dir = dir.join("clips");
+        std::fs::create_dir_all(&clips_dir).unwrap();
+        std::fs::write(clips_dir.join("clip.mp4"), vec![0u8; 2048]).unwrap();
+        let store = ClipStore::open_at(&dir.join("clipaae.db"), &dir.join("thumbs"), &dir.join("waves")).unwrap();
+        store.sync_dir(&clips_dir, &ff).unwrap();
+        assert_eq!(store.list(&ClipQuery::default()).unwrap().len(), 1);
+        (dir, clips_dir, store, ff)
+    }
+
+    #[test]
+    fn delete_keeps_the_row_when_the_file_cannot_be_removed() {
+        let (dir, clips_dir, store, _ff) = store_with_one_clip("delete_blocked");
+        let rec = store.list(&ClipQuery::default()).unwrap().remove(0);
+        // Replace the clip file with a directory: remove_file fails,
+        // so the delete must fail and keep the row instead of
+        // resurrecting the clip on the next sync.
+        std::fs::remove_file(&rec.path).unwrap();
+        std::fs::create_dir(&rec.path).unwrap();
+        assert!(store.delete(&rec.id).is_err());
+        assert_eq!(store.list(&ClipQuery::default()).unwrap().len(), 1, "row kept");
+        // Once the blocker is gone, the same delete succeeds.
+        std::fs::remove_dir(&rec.path).unwrap();
+        std::fs::write(clips_dir.join("clip.mp4"), vec![0u8; 2048]).unwrap();
+        store.delete(&rec.id).unwrap();
+        assert!(store.list(&ClipQuery::default()).unwrap().is_empty());
+        assert!(!Path::new(&rec.path).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clip_id_with_path_segments_never_reaches_the_filesystem() {
+        let (dir, _clips_dir, store, ff) = store_with_one_clip("id_traversal");
+        let outside = dir.join("outside.json");
+        std::fs::write(&outside, b"[]").unwrap();
+        // waveforms_dir is dir/waves, so ../outside would escape it.
+        assert!(store.get_waveforms("../outside", &ff).is_err());
+        assert!(store.delete("../outside").is_err());
+        assert!(store.delete("..\\outside").is_err());
+        assert!(outside.exists(), "the file outside the cache is untouched");
+        assert_eq!(store.list(&ClipQuery::default()).unwrap().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
