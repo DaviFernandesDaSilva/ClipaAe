@@ -718,9 +718,18 @@ pub fn build_montage(
     }
     let dst_existed = dst.exists();
     let list = dst.with_extension("montage.txt");
+    // The concat demuxer script quotes paths with single quotes, so
+    // a path containing one (a clips folder like "Davi's clips")
+    // must escape it as '\'' or ffmpeg parses the wrong file name
+    // and the fast montage path fails.
     let body: String = inputs
         .iter()
-        .map(|p| format!("file '{}'\n", p.to_string_lossy().replace('\\', "/")))
+        .map(|p| {
+            format!(
+                "file '{}'\n",
+                p.to_string_lossy().replace('\\', "/").replace('\'', "'\\''")
+            )
+        })
         .collect();
     std::fs::write(&list, body).map_err(|e| e.to_string())?;
 
@@ -941,6 +950,39 @@ mod tests {
         );
         assert!(result.is_err());
         assert!(!dst.exists(), "the partial MP4 must not survive a failed export");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn montage_accepts_clip_paths_with_apostrophes() {
+        let ff = test_ffmpeg();
+        let dir = std::env::temp_dir().join(format!("encore_editor_montage_quote_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let clips = dir.join("Davi's clips");
+        std::fs::create_dir_all(&clips).unwrap();
+        let mut inputs = Vec::new();
+        for name in ["one.mp4", "two.mp4"] {
+            let path = clips.join(name);
+            // Video-only inputs: the transcode fallback maps [i:a:0]
+            // unconditionally and cannot rescue a fast-path failure,
+            // so this only passes when the concat list itself parses.
+            let st = Command::new(&ff)
+                .args([
+                    "-y", "-v", "error",
+                    "-f", "lavfi", "-i", "color=c=teal:s=320x240:r=30:d=1",
+                    "-map", "0:v", "-c:v", "libx264",
+                ])
+                .arg(&path)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .unwrap();
+            assert!(st.success());
+            inputs.push(path);
+        }
+        let dst = dir.join("montage.mp4");
+        build_montage(&ff, &inputs, &dst, 2.0, &|_| {}).unwrap();
+        assert!(dst.exists() && std::fs::metadata(&dst).unwrap().len() > 2000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
