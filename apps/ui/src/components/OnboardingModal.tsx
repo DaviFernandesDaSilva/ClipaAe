@@ -11,7 +11,7 @@ import { previewClipSound } from '../api';
 
 interface OnboardingModalProps {
   config: Config;
-  onFinish: (next: Config) => void;
+  onFinish: (next: Config) => Promise<void>;
 }
 
 const TOTAL_STEPS = 4;
@@ -24,6 +24,8 @@ export function OnboardingModal({ config, onFinish }: OnboardingModalProps) {
   const [draft, setDraft] = useState<Config>(config);
   const [listening, setListening] = useState(false);
   const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+  const [finishing, setFinishing] = useState(false);
+  const [finishError, setFinishError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!listening) return;
@@ -49,11 +51,24 @@ export function OnboardingModal({ config, onFinish }: OnboardingModalProps) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [listening, t]);
 
-  const finish = () => onFinish(draft);
+  const finish = async () => {
+    if (finishing) return;
+    setFinishing(true);
+    setFinishError(null);
+    try {
+      await onFinish(draft);
+    } catch (e) {
+      // A toast would render behind this non-dismissible dialog, so
+      // the failure is named here, next to the buttons that retry it.
+      setFinishError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setFinishing(false);
+    }
+  };
   const isLast = step === TOTAL_STEPS - 1;
 
   return (
-    <Modal titleId="onboarding-title" busy={false} onClose={finish} wide dismissible={false}>
+    <Modal titleId="onboarding-title" busy={finishing} onClose={() => void finish()} wide dismissible={false}>
       <div className="onboarding">
         {step === 0 && (
           <div className="onboarding-welcome">
@@ -263,6 +278,8 @@ export function OnboardingModal({ config, onFinish }: OnboardingModalProps) {
           </div>
         )}
 
+        {finishError && <p className="update-error" role="alert">{finishError}</p>}
+
         <div className="onboarding-footer">
           <div className="onboarding-progress" aria-label={t('onboarding.step', { current: step + 1, total: TOTAL_STEPS })}>
             {Array.from({ length: TOTAL_STEPS }, (_, i) => (
@@ -271,25 +288,25 @@ export function OnboardingModal({ config, onFinish }: OnboardingModalProps) {
           </div>
           <div className="onboarding-actions">
             {step > 0 ? (
-              <button type="button" className="btn-ghost" onClick={() => setStep(step - 1)}>
+              <button type="button" className="btn-ghost" disabled={finishing} onClick={() => setStep(step - 1)}>
                 {t('onboarding.back')}
               </button>
             ) : (
-              <button type="button" className="btn-ghost" onClick={finish}>
+              <button type="button" className="btn-ghost" disabled={finishing} onClick={() => void finish()}>
                 {t('onboarding.skip')}
               </button>
             )}
             {step > 0 && !isLast && (
-              <button type="button" className="btn-ghost" onClick={finish}>
+              <button type="button" className="btn-ghost" disabled={finishing} onClick={() => void finish()}>
                 {t('onboarding.skip')}
               </button>
             )}
             {isLast ? (
-              <button type="button" className="btn-primary" onClick={finish}>
+              <button type="button" className="btn-primary" disabled={finishing} onClick={() => void finish()}>
                 {t('onboarding.finish')}
               </button>
             ) : (
-              <button type="button" className="btn-primary" onClick={() => setStep(step + 1)}>
+              <button type="button" className="btn-primary" disabled={finishing} onClick={() => setStep(step + 1)}>
                 {step === 0 ? t('onboarding.start') : t('onboarding.next')}
               </button>
             )}

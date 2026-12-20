@@ -1094,17 +1094,11 @@ export function App() {
       {config && !config.onboarding_done && (
         <OnboardingModal
           config={config}
-          onFinish={(next) => {
-            void (async () => {
-              try {
-                await handleSaveConfig({ ...next, onboarding_done: true, last_seen_version: APP_VERSION });
-                if (next.start_clipper_on_launch && platform.recording) {
-                  await startRecorder().catch(() => {});
-                }
-              } catch (e) {
-                pushToast('error', String(e));
-              }
-            })();
+          onFinish={async (next) => {
+            await handleSaveConfig({ ...next, onboarding_done: true, last_seen_version: APP_VERSION });
+            if (next.start_clipper_on_launch && platform.recording) {
+              await startRecorder().catch(() => {});
+            }
           }}
         />
       )}

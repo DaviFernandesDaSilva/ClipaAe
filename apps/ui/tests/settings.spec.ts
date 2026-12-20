@@ -226,6 +226,16 @@ test('first-run onboarding can be skipped', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
 });
 
+test('a failed onboarding save explains itself inside the modal', async ({ page }) => {
+  await mockDesktop(page, { saveConfigError: true, config: { onboarding_done: false } });
+  const dialog = page.getByRole('dialog');
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await page.getByRole('button', { name: 'Skip' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Disk full while writing config');
+  await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Skip' })).toBeEnabled();
+});
+
 test('onboarding does not close on backdrop click or Escape', async ({ page }) => {
   await mockDesktop(page, { config: { onboarding_done: false } });
   await expect(page.getByRole('heading', { name: 'Welcome to ClipaAe!' })).toBeVisible();
