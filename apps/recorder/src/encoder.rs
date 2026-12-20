@@ -530,7 +530,16 @@ mod tests {
         }
         let output = std::env::temp_dir().join(format!("encore_ram_mux_{}.mp4", std::process::id()));
         let _ = std::fs::remove_file(&output);
-        crate::clip::save_replay(snapshot, &output, Some("RAM test")).unwrap();
+        let routing = encore_common::diagnostics::plan_audio_sources(
+            &encore_common::diagnostics::AudioPlanInputs::from_config(
+                &encore_common::Config::default(),
+                encore_common::diagnostics::RoutingTargetKind::Window,
+                None,
+                encore_common::diagnostics::SessionKind::Replay,
+                false,
+            ),
+        );
+        crate::clip::save_replay(snapshot, &output, Some("RAM test"), &routing).unwrap();
         let result = std::process::Command::new(crate::clip::ffmpeg_path())
             .arg("-i")
             .arg(&output)

@@ -1911,7 +1911,8 @@ mod tests {
             if g == 700 {
                 let snapshot = writer.snapshot(std::time::Duration::from_secs(5)).unwrap();
                 let output = dir.join("concurrent.mp4");
-                first_save = Some(thread::spawn(move || clip::save_replay(snapshot, &output, Some("VALORANT"))));
+                let routing = planned_routing(&Config::default(), CaptureTarget::Window(1), None);
+                first_save = Some(thread::spawn(move || clip::save_replay(snapshot, &output, Some("VALORANT"), &routing)));
             }
         }
         writer.finish().unwrap();
@@ -1919,7 +1920,8 @@ mod tests {
         let out = dir.join("clip_20s.mp4");
         let snapshot = writer.snapshot(std::time::Duration::from_secs(20)).unwrap();
         assert!(replay.lock().unwrap().live_bytes() <= 64 * 1024 * 1024);
-        clip::save_replay(snapshot, &out, Some("VALORANT")).expect("save RAM replay");
+        let routing = planned_routing(&Config::default(), CaptureTarget::Window(1), None);
+        clip::save_replay(snapshot, &out, Some("VALORANT"), &routing).expect("save RAM replay");
 
         // Use ffmpeg to inspect visual flash times (YAVG > 180) and audio non-silence times.
         let ff = clip::ffmpeg_path();

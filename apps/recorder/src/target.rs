@@ -1942,7 +1942,8 @@ mod tests {
         splash.minimized = true;
         let mut main = candidate(11, 1, 1920 * 1080);
         main.minimized = true;
-        let selected = select_game_window(&[splash, main], Some(1), None, None).unwrap();
+        let windows = [splash, main];
+        let selected = select_game_window(&windows, Some(1), None, None).unwrap();
         assert_eq!(selected.target.hwnd, 11);
         assert!(selected.minimized);
     }
