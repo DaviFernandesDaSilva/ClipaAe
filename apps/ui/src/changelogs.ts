@@ -16,6 +16,30 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.2.1': {
+    items: [
+      {
+        icon: 'Save',
+        pt: 'Clip no tamanho configurado, mesmo em placas que geram poucos keyframes, sem minutos a mais',
+        en: 'Clips now match the length you set, even on cards that produce few keyframes, with no extra minutes',
+      },
+      {
+        icon: 'ShieldCheck',
+        pt: 'Biblioteca e configurações protegidas: pasta inacessível ou arquivo danificado não apaga seus favoritos nem seus ajustes',
+        en: 'Library and settings protected: an unreachable folder or a damaged file no longer wipes your favorites or your settings',
+      },
+      {
+        icon: 'BellRing',
+        pt: 'Quando algo falha, o app mostra o motivo e deixa tentar de novo, em vez de fingir que está tudo bem',
+        en: 'When something fails, the app shows why and lets you retry, instead of pretending everything is fine',
+      },
+      {
+        icon: 'AudioLines',
+        pt: 'O áudio do sistema segue o dispositivo onde o som está tocando e avisa quando não ouve sinal',
+        en: 'System audio follows the device where sound is actually playing and warns you when it hears nothing',
+      },
+    ],
+  },
   '0.2.0': {
     items: [
       {
