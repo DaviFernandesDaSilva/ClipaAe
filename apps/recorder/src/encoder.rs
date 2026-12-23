@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Dxgi::{IDXGIAdapter, IDXGIDevice};
 use windows::Win32::Media::MediaFoundation::{
     eAVEncCommonRateControlMode_CBR, eAVEncH264VProfile_Main,
     CODECAPI_AVEncCommonBufferSize, CODECAPI_AVEncCommonMaxBitRate, CODECAPI_AVEncCommonMeanBitRate,
-    CODECAPI_AVEncCommonRateControlMode,
+    CODECAPI_AVEncCommonRateControlMode, CODECAPI_AVEncVideoMaxKeyframeDistance,
     ICodecAPI, IMF2DBuffer, IMFDXGIDeviceManager, IMFSinkWriter, MFAudioFormat_AAC, MFAudioFormat_PCM,
     MFCreateAttributes, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType, MFCreateMemoryBuffer,
     MFCreateSample, MFCreateSinkWriterFromMediaSink, MFMediaType_Audio, MFMediaType_Video, MFShutdown, MFStartup,
@@ -69,7 +69,7 @@ fn variant_ui4(value: u32) -> VARIANT {
 /// all (`MF_E_UNSUPPORTED_SERVICE`, seen in diagnostics), so on AMD
 /// adapters this returns early and `encoder_avg_bitrate`'s
 /// compensation is what bounds the output instead.
-fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32) {
+fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate: u32, fps: u32) {
     unsafe {
         let mut codec_ptr: *mut core::ffi::c_void = core::ptr::null_mut();
         let service = writer.GetServiceForStream(
@@ -93,16 +93,27 @@ fn bound_encoder_rate_control(writer: &IMFSinkWriter, video_stream: u32, bitrate
         // brief complexity spikes.
         let buffer = variant_ui4(bitrate);
         let buffer_result = codec.SetValue(&CODECAPI_AVEncCommonBufferSize, &buffer);
+        // Second route to a 1 s keyframe spacing, next to
+        // MF_MT_MAX_KEYFRAME_SPACING on the output type: some
+        // encoders honour only one of them. The property is the
+        // maximum number of frames between key frames (VT_UI4).
+        // Best effort like the rest: AMD and NVIDIA MF encoders do
+        // not expose this service at all and return above, and the
+        // save path now trims the excess when spacing stays rare.
+        let keyframe_distance = variant_ui4(fps.max(1));
+        let keyframe_result =
+            codec.SetValue(&CODECAPI_AVEncVideoMaxKeyframeDistance, &keyframe_distance);
         let readback = |api: &windows_core::GUID| match codec.GetValue(api) {
             Ok(value) => (*value.Anonymous.Anonymous).Anonymous.ulVal,
             Err(_) => u32::MAX,
         };
         eprintln!(
-            "encoder rate control: target {bitrate} bps; set mode={mode_result:?} mean={mean_result:?} max={peak_result:?} buffer={buffer_result:?}; readback mode={} mean={} max={} buffer={}",
+            "encoder rate control: target {bitrate} bps; set mode={mode_result:?} mean={mean_result:?} max={peak_result:?} buffer={buffer_result:?} keyframe_distance={keyframe_result:?}; readback mode={} mean={} max={} buffer={} keyframe_distance={}",
             readback(&CODECAPI_AVEncCommonRateControlMode),
             readback(&CODECAPI_AVEncCommonMeanBitRate),
             readback(&CODECAPI_AVEncCommonMaxBitRate),
             readback(&CODECAPI_AVEncCommonBufferSize),
+            readback(&CODECAPI_AVEncVideoMaxKeyframeDistance),
         );
     }
 }
@@ -325,7 +336,7 @@ impl SampleWriter {
             v_in.SetUINT32(&MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32)?;
             v_in.SetUINT32(&MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_sRGB.0 as u32)?;
             writer.SetInputMediaType(video_stream, &v_in, None)?;
-            bound_encoder_rate_control(&writer, video_stream, bitrate);
+            bound_encoder_rate_control(&writer, video_stream, bitrate, fps);
 
             let mut audio_streams = Vec::with_capacity(audio_tracks);
             for _ in 0..audio_tracks {

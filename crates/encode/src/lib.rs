@@ -41,17 +41,43 @@ pub struct Packet {
     pub data: Arc<Payload>,
 }
 
+/// Observed video keyframe spacing for one capture session. Rare
+/// keyframes (some hardware encoders ignore the requested spacing)
+/// are what force a save to start far before the requested cutoff,
+/// so the numbers ride along with every snapshot for the save log
+/// and the diagnostics zip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct KeyframeStats {
+    pub count: u64,
+    pub last_interval: Option<Duration>,
+    pub max_interval: Option<Duration>,
+}
+
 #[derive(Debug)]
 pub struct Snapshot {
     /// Each stream stays in decode order. Exporters must preserve PTS/DTS offsets.
     pub streams: [Vec<Packet>; STREAMS],
     pub start: i64,
     pub end: i64,
+    /// The start the user asked for (end minus the configured clip
+    /// length). `start` can sit far before it when the encoder
+    /// emits keyframes rarely, because a stream-copy cut can only
+    /// begin on a keyframe.
+    pub requested_start: i64,
+    pub keyframes: KeyframeStats,
 }
 
 impl Snapshot {
     pub fn duration(&self) -> Duration {
         Duration::from_nanos(self.end.saturating_sub(self.start).max(0) as u64 * 100)
+    }
+    /// How much earlier than requested the snapshot had to start.
+    pub fn excess(&self) -> Duration {
+        Duration::from_nanos(self.requested_start.saturating_sub(self.start).max(0) as u64 * 100)
+    }
+    /// The clip length the user configured, as seen by this snapshot.
+    pub fn requested_duration(&self) -> Duration {
+        Duration::from_nanos(self.end.saturating_sub(self.requested_start).max(0) as u64 * 100)
     }
 }
 
@@ -144,6 +170,8 @@ pub struct RingBuffer {
     count: usize,
     memory_drops: u64,
     memory_evictions: u64,
+    keyframes: KeyframeStats,
+    last_key_pts: Option<i64>,
 }
 
 impl RingBuffer {
@@ -158,6 +186,8 @@ impl RingBuffer {
             count: 0,
             memory_drops: 0,
             memory_evictions: 0,
+            keyframes: KeyframeStats::default(),
+            last_key_pts: None,
         }
     }
 
@@ -186,6 +216,10 @@ impl RingBuffer {
         self.keys.clear();
         self.ends = [None; STREAMS];
         self.count = 0;
+        // Session stats survive a clear (they describe the encoder,
+        // not the retained packets), but the next keyframe starts a
+        // fresh interval instead of measuring across the gap.
+        self.last_key_pts = None;
     }
 
     /// Change retention without replacing the allocation budget shared with pending saves.
@@ -244,6 +278,15 @@ impl RingBuffer {
         let payload = Arc::new(Payload { bytes: data.into_boxed_slice(), live_bytes: self.live_bytes.clone() });
         if video_key {
             self.keys.push_back(Keyframe { pts: info.pts, dts: info.dts });
+            self.keyframes.count += 1;
+            if let Some(previous) = self.last_key_pts {
+                let interval =
+                    Duration::from_nanos(info.pts.saturating_sub(previous).max(0) as u64 * 100);
+                self.keyframes.last_interval = Some(interval);
+                self.keyframes.max_interval =
+                    Some(self.keyframes.max_interval.map_or(interval, |max| max.max(interval)));
+            }
+            self.last_key_pts = Some(info.pts);
         }
         self.ends[info.stream] =
             Some(self.ends[info.stream].unwrap_or(i64::MIN).max(info.pts.saturating_add(info.duration)));
@@ -283,7 +326,7 @@ impl RingBuffer {
         if streams.iter().any(Vec::is_empty) || !streams[0].first()?.info.keyframe {
             return None;
         }
-        Some(Snapshot { streams, start: key.pts, end })
+        Some(Snapshot { streams, start: key.pts, end, requested_start: cutoff, keyframes: self.keyframes })
     }
 }
 
@@ -299,6 +342,34 @@ mod tests {
                 buffer.push(frame(stream, i * 100, i % 10 == 0), vec![1; 10]);
             }
         }
+    }
+
+
+    #[test]
+    fn rare_keyframes_report_the_excess_and_the_observed_spacing() {
+        // One keyframe at the start, then none for two minutes: the
+        // AMD report behind patch 31. A 15 s snapshot has to start
+        // at that lone keyframe, and must say by how much it overshot.
+        let mut buffer = RingBuffer::new(Duration::from_secs(15), 100_000_000);
+        for i in 0..1200 {
+            for stream in 0..STREAMS {
+                buffer.push(frame(stream, i * 100, i == 0), vec![1; 10]);
+            }
+        }
+        let snapshot = buffer.snapshot(Duration::from_secs(15)).unwrap();
+        assert_eq!(snapshot.requested_duration(), Duration::from_secs(15));
+        assert!(snapshot.excess() > Duration::from_secs(100), "excess was {:?}", snapshot.excess());
+        assert_eq!(snapshot.keyframes.count, 1);
+        assert_eq!(snapshot.keyframes.max_interval, None);
+
+        // Regular 1 s keyframes: spacing is measured and the excess
+        // stays under one GOP.
+        let mut buffer = RingBuffer::new(Duration::from_secs(15), 100_000_000);
+        feed(&mut buffer, 0..300);
+        let snapshot = buffer.snapshot(Duration::from_secs(15)).unwrap();
+        assert_eq!(snapshot.keyframes.last_interval, Some(Duration::from_secs(1)));
+        assert_eq!(snapshot.keyframes.max_interval, Some(Duration::from_secs(1)));
+        assert!(snapshot.excess() <= Duration::from_secs(1));
     }
 
     #[test]

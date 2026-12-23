@@ -41,6 +41,27 @@ impl std::fmt::Display for SaveReplayFailure {
     }
 }
 
+/// A published replay clip. `oversize` is set only when the encoder
+/// emitted keyframes so rarely that the clip had to start far before
+/// the configured length AND the corrective trim failed, so the
+/// notice can tell the user the clip came out longer than configured
+/// instead of pretending everything is normal. (requested, actual)
+/// in whole seconds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedReplay {
+    pub path: PathBuf,
+    pub oversize: Option<(u64, u64)>,
+}
+
+/// Excess above both bounds means the encoder's keyframe spacing,
+/// not the configured clip length, decided where the clip starts.
+/// A healthy 1 s GOP overshoots by under a second; 2 s and 10% keep
+/// normal saves on the fast stream-copy path while catching the
+/// minutes-long overshoot from rare-keyframe encoders.
+fn trim_needed(excess_secs: f64, requested_secs: f64) -> bool {
+    excess_secs > 2.0 && excess_secs > requested_secs * 0.10
+}
+
 /// Unique temporary sibling for one save attempt: pid + timestamp +
 /// counter, so an elevated and a non-elevated instance (or two rapid
 /// saves) never collide on the same temporary file.
@@ -200,6 +221,25 @@ pub(crate) fn apply_clip_metadata(
     routing: &encore_common::diagnostics::AudioRoutingInfo,
     audio_tracks: usize,
 ) -> Result<(), MetadataError> {
+    apply_clip_metadata_trim(raw, ready, game_name, routing, audio_tracks, None)
+}
+
+/// The metadata pass, optionally trimming `trim` = (start offset,
+/// length) in seconds first. The trim path exists for rare-keyframe
+/// encoders: the snapshot had to start at a keyframe far before the
+/// configured clip length, so the excess head is cut here. Video
+/// re-encodes with the editor's quality choice (libx264 fast, CRF
+/// 18) because an exact cut cannot start mid-GOP by stream copy;
+/// audio stays stream copy, its frames are short enough to land on
+/// the requested start. Colour tags match the recorder output.
+fn apply_clip_metadata_trim(
+    raw: &Path,
+    ready: &Path,
+    game_name: Option<&str>,
+    routing: &encore_common::diagnostics::AudioRoutingInfo,
+    audio_tracks: usize,
+    trim: Option<(f64, f64)>,
+) -> Result<(), MetadataError> {
     let metadata = routing.clip_metadata();
     let titles = routing.track_titles(audio_tracks);
     let mut args: Vec<String> = vec![
@@ -208,13 +248,40 @@ pub(crate) fn apply_clip_metadata(
         "error".into(),
         "-i".into(),
         raw.to_string_lossy().into_owned(),
-        "-map".into(),
-        "0".into(),
-        "-c".into(),
-        "copy".into(),
-        "-movflags".into(),
-        "+faststart+use_metadata_tags".into(),
     ];
+    if let Some((offset, length)) = trim {
+        // Output seeking: decode and discard up to the exact frame,
+        // so the published clip starts where the user asked.
+        args.extend([
+            "-ss".into(),
+            format!("{offset:.3}"),
+            "-t".into(),
+            format!("{length:.3}"),
+            "-map".into(),
+            "0".into(),
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "fast".into(),
+            "-crf".into(),
+            "18".into(),
+            "-pix_fmt".into(),
+            "yuv420p".into(),
+            "-colorspace".into(),
+            "bt709".into(),
+            "-color_primaries".into(),
+            "bt709".into(),
+            "-color_trc".into(),
+            "iec61966-2-1".into(),
+            "-color_range".into(),
+            "tv".into(),
+            "-c:a".into(),
+            "copy".into(),
+        ]);
+    } else {
+        args.extend(["-map".into(), "0".into(), "-c".into(), "copy".into()]);
+    }
+    args.extend(["-movflags".into(), "+faststart+use_metadata_tags".into()]);
     args.extend(encore_common::diagnostics::audio_stream_ffmpeg_args(&titles, Some(&metadata)));
     if let Some(game) = game_name {
         args.push("-metadata".into());
@@ -242,14 +309,15 @@ pub(crate) fn apply_clip_metadata(
 }
 
 /// Mux a frozen, shared packet snapshot without touching the live encoder.
-/// Only this explicit save path creates files; FFmpeg adds metadata/faststart by stream copy.
-/// Returns the path the clip was published to.
+/// Only this explicit save path creates files; FFmpeg adds metadata/faststart by stream copy,
+/// trimming the excess head first when rare keyframes forced the
+/// snapshot to start far before the configured clip length.
 pub fn save_replay(
     snapshot: crate::encoder::ReplaySnapshot,
     out: &Path,
     game_name: Option<&str>,
     routing: &encore_common::diagnostics::AudioRoutingInfo,
-) -> Result<PathBuf, SaveReplayFailure> {
+) -> Result<SavedReplay, SaveReplayFailure> {
     use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Media::MediaFoundation::*;
     crate::encoder::ensure_com_mta();
@@ -330,12 +398,71 @@ pub fn save_replay(
         Ok(())
     };
     let audio_tracks = count_audio_formats(&snapshot.formats);
+    // Keyframe evidence for the diagnostics zip, on every save: what
+    // was asked, what the snapshot spans, and the spacing the
+    // encoder actually produced this session.
+    let requested_secs = snapshot.packets.requested_duration().as_secs_f64();
+    let actual_secs = snapshot.packets.duration().as_secs_f64();
+    let excess_secs = snapshot.packets.excess().as_secs_f64();
+    let stats = snapshot.packets.keyframes;
+    let fmt_interval = |interval: Option<std::time::Duration>| match interval {
+        Some(d) => format!("{:.2}s", d.as_secs_f64()),
+        None => "none".into(),
+    };
+    eprintln!(
+        "replay save: requested {requested_secs:.1}s, snapshot {actual_secs:.1}s, keyframe excess {excess_secs:.1}s; keyframes count={} last_interval={} max_interval={}",
+        stats.count,
+        fmt_interval(stats.last_interval),
+        fmt_interval(stats.max_interval),
+    );
+    // The mux rebases timestamps to the earliest packet, which can
+    // sit a few frames before the keyframe (B-frame reorder), so
+    // the trim offset is measured from that same base.
+    let base = snapshot
+        .packets
+        .streams
+        .iter()
+        .flatten()
+        .map(|p| p.info.pts.min(p.info.dts))
+        .min()
+        .unwrap_or(snapshot.packets.start);
+    let trim_offset_secs =
+        (snapshot.packets.requested_start.saturating_sub(base).max(0) as f64) / 10_000_000.0;
+    let trim = trim_needed(excess_secs, requested_secs).then_some((trim_offset_secs, requested_secs));
+    if trim.is_some() {
+        eprintln!("replay save: trimming {excess_secs:.1}s of excess head so the clip matches the configured length");
+    }
     let mux_result = mux().map_err(|e| SaveReplayFailure::plain(format!("replay mux failed: {e}")));
     // The raw MP4 now owns the data. Release old packet references before the disk-only
     // metadata/faststart pass, so a slow disk does not unnecessarily starve live history.
     drop(snapshot);
+    let mut oversize = None;
     let result = mux_result.and_then(|()| {
-        if let Err(error) = apply_clip_metadata(&raw, &ready, game_name, routing, audio_tracks) {
+        let metadata_result =
+            apply_clip_metadata_trim(&raw, &ready, game_name, routing, audio_tracks, trim);
+        if let (Err(error), Some(_)) = (&metadata_result, trim) {
+            // The trim failed but the long clip itself is fine:
+            // publish it whole via the plain metadata pass and tell
+            // the user it came out longer than configured. Losing
+            // the clip over a corrective step would be worse.
+            eprintln!("replay save: excess trim failed ({}); publishing the full clip with a warning", error.detail);
+            oversize = Some((requested_secs.round() as u64, actual_secs.round() as u64));
+            if let Err(error) = apply_clip_metadata(&raw, &ready, game_name, routing, audio_tracks) {
+                return Err(SaveReplayFailure {
+                    detail: format!(
+                        "replay metadata mux failed: {}; clip kept at {}",
+                        error.detail,
+                        raw.display()
+                    ),
+                    kept_path: Some(raw.clone()),
+                    permission_denied: error.permission_denied,
+                    publish: true,
+                    disk_full: looks_like_disk_full(&error.detail),
+                });
+            }
+            return publish_file(&ready, out).map(|path| SavedReplay { path, oversize });
+        }
+        if let Err(error) = metadata_result {
             // The raw MP4 is a complete, playable clip (only the
             // faststart/metadata pass failed): keep it and say where.
             return Err(SaveReplayFailure {
@@ -350,7 +477,7 @@ pub fn save_replay(
                 disk_full: looks_like_disk_full(&error.detail),
             });
         }
-        publish_file(&ready, out)
+        publish_file(&ready, out).map(|path| SavedReplay { path, oversize })
     });
     match &result {
         Ok(_) => {
@@ -377,6 +504,19 @@ mod tests {
 
     fn io_error(raw: i32) -> std::io::Error {
         std::io::Error::from_raw_os_error(raw)
+    }
+
+    #[test]
+    fn trim_only_when_keyframe_excess_dwarfs_the_request() {
+        // Healthy 1 s GOP on a 15 s clip: stream copy, no trim.
+        assert!(!trim_needed(0.9, 15.0));
+        // A 2 s GOP overshoot is still normal encoder behaviour.
+        assert!(!trim_needed(2.0, 15.0));
+        // The AMD report: minutes of excess on a 15 s clip.
+        assert!(trim_needed(105.0, 15.0));
+        // Long clips tolerate a proportionally larger head.
+        assert!(!trim_needed(5.0, 120.0));
+        assert!(trim_needed(20.0, 120.0));
     }
 
     #[test]

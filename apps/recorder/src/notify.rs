@@ -15,7 +15,14 @@ pub enum SaveOutcome {
     /// A replay clip finished saving. `game` is the pretty name of the
     /// game the session was capturing (game mode); `None` falls back to
     /// naming the file.
-    ClipSaved { path: PathBuf, game: Option<String> },
+    ClipSaved {
+        path: PathBuf,
+        game: Option<String>,
+        /// (requested, actual) seconds when rare encoder keyframes
+        /// made the clip longer than configured and the corrective
+        /// trim failed. The notice says so instead of hiding it.
+        oversize: Option<(u64, u64)>,
+    },
     ClipFailed(String),
     RecordingSaved(PathBuf),
     RecordingFailed(String),
@@ -71,9 +78,9 @@ pub fn noop_notifier() -> SaveNotifier {
 pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, String) {
     let pt = language.is_pt_br();
     match outcome {
-        SaveOutcome::ClipSaved { path, game } => (
+        SaveOutcome::ClipSaved { path, game, oversize } => (
             if pt { "Clip salvo" } else { "Clip saved" }.into(),
-            clip_saved_body(path, game, pt),
+            clip_saved_body(path, game, *oversize, pt),
         ),
         SaveOutcome::RecordingSaved(path) => (
             if pt { "Gravação salva" } else { "Recording saved" }.into(),
@@ -190,9 +197,9 @@ pub fn game_auto_added_text(game: &str, language: Language) -> (String, String) 
 pub fn overlay_text(outcome: &SaveOutcome, language: Language) -> (String, String) {
     let pt = language.is_pt_br();
     match outcome {
-        SaveOutcome::ClipSaved { path, game } => (
+        SaveOutcome::ClipSaved { path, game, oversize } => (
             if pt { "Clip salvo no ClipaAe!" } else { "Clip saved in ClipaAe!" }.into(),
-            clip_saved_body(path, game, pt),
+            clip_saved_body(path, game, *oversize, pt),
         ),
         SaveOutcome::RecordingSaved(path) => (
             if pt { "Gravação salva no ClipaAe!" } else { "Recording saved in ClipaAe!" }.into(),
@@ -221,8 +228,8 @@ pub fn no_game_text(language: Language) -> (String, String) {
 /// Body for a saved clip: in game mode it names the game that was
 /// clipped ("Brawlhalla foi salvo!"); without a game it falls back to
 /// the file name, as before.
-fn clip_saved_body(path: &Path, game: &Option<String>, pt: bool) -> String {
-    match game {
+fn clip_saved_body(path: &Path, game: &Option<String>, oversize: Option<(u64, u64)>, pt: bool) -> String {
+    let base = match game {
         Some(game) if !game.trim().is_empty() => {
             if pt {
                 format!("{game} foi salvo!")
@@ -231,6 +238,15 @@ fn clip_saved_body(path: &Path, game: &Option<String>, pt: bool) -> String {
             }
         }
         _ => file_label(path),
+    };
+    match oversize {
+        Some((requested, actual)) if pt => format!(
+            "{base} Saiu com {actual}s em vez de {requested}s: a placa gerou poucos keyframes e o recorte falhou."
+        ),
+        Some((requested, actual)) => format!(
+            "{base} It came out {actual}s instead of {requested}s: the GPU produced too few keyframes and the trim failed."
+        ),
+        None => base,
     }
 }
 
@@ -258,7 +274,7 @@ mod tests {
 
     #[test]
     fn saved_outcomes_name_the_file() {
-        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("Videos").join("ClipaAe").join("clip.mp4"), game: None };
+        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("Videos").join("ClipaAe").join("clip.mp4"), game: None, oversize: None };
         assert_eq!(
             notification_text(&clip, Language::En),
             ("Clip saved".into(), "clip.mp4".into())
@@ -276,6 +292,7 @@ mod tests {
         let clip = SaveOutcome::ClipSaved {
             path: PathBuf::from("ClipaAe_Brawlhalla_18_48.mp4"),
             game: Some("Brawlhalla".into()),
+            oversize: None,
         };
         assert_eq!(
             notification_text(&clip, Language::PtBr),
@@ -297,9 +314,21 @@ mod tests {
     }
 
     #[test]
+    fn oversize_clip_notice_says_it_came_out_longer_than_configured() {
+        let clip = SaveOutcome::ClipSaved {
+            path: PathBuf::from("clip.mp4"),
+            game: Some("Counter-Strike 2".into()),
+            oversize: Some((15, 132)),
+        };
+        let body = notification_text(&clip, Language::PtBr).1;
+        assert!(body.contains("132s em vez de 15s"), "{body}");
+        assert!(overlay_text(&clip, Language::En).1.contains("132s instead of 15s"));
+    }
+
+    #[test]
     fn saved_clip_body_falls_back_to_the_file_without_a_game() {
         for game in [None, Some(String::new()), Some("   ".into())] {
-            let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game };
+            let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game, oversize: None };
             assert_eq!(notification_text(&clip, Language::PtBr).1, "clip.mp4");
             assert_eq!(overlay_text(&clip, Language::En).1, "clip.mp4");
         }
@@ -307,7 +336,7 @@ mod tests {
 
     #[test]
     fn overlay_success_titles_carry_the_product_name() {
-        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game: None };
+        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game: None, oversize: None };
         assert_eq!(overlay_text(&clip, Language::PtBr).0, "Clip salvo no ClipaAe!");
         assert_eq!(overlay_text(&clip, Language::En).0, "Clip saved in ClipaAe!");
         let failed = SaveOutcome::ClipFailed("disk full".into());
@@ -471,7 +500,7 @@ mod tests {
 
     #[test]
     fn pt_br_titles_are_localized() {
-        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game: None };
+        let clip = SaveOutcome::ClipSaved { path: PathBuf::from("clip.mp4"), game: None, oversize: None };
         assert_eq!(notification_text(&clip, Language::PtBr).0, "Clip salvo");
         let failed = SaveOutcome::RecordingFailed("disco cheio".into());
         assert_eq!(notification_text(&failed, Language::PtBr).0, "Falha ao salvar a gravação");

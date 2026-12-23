@@ -43,7 +43,7 @@ impl SaveWorker {
         status: Arc<Mutex<RecorderStatus>>,
         notifier: SaveNotifier,
         game: Option<String>,
-        execute: impl Fn(ReplaySnapshot, &Path) -> Result<PathBuf, crate::clip::SaveReplayFailure> + Send + 'static,
+        execute: impl Fn(ReplaySnapshot, &Path) -> Result<crate::clip::SavedReplay, crate::clip::SaveReplayFailure> + Send + 'static,
     ) -> Self {
         let (sender, receiver) = mpsc::sync_channel::<SaveJob>(1);
         let pending = Arc::new(AtomicUsize::new(0));
@@ -62,12 +62,12 @@ impl SaveWorker {
                 let outcome = {
                     let mut status = thread_status.lock().unwrap();
                     let outcome = match result {
-                        Ok(published) => {
-                            println!("Saved RAM replay: {}", published.display());
-                            status.last_clip = Some(published.to_string_lossy().into_owned());
+                        Ok(saved) => {
+                            println!("Saved RAM replay: {}", saved.path.display());
+                            status.last_clip = Some(saved.path.to_string_lossy().into_owned());
                             status.error = None;
                             status.publish_blocked = None;
-                            SaveOutcome::ClipSaved { path: published, game }
+                            SaveOutcome::ClipSaved { path: saved.path, game, oversize: saved.oversize }
                         }
                         Err(failure) if failure.publish || failure.disk_full => {
                             eprintln!("Saving RAM replay failed: {}", failure.detail);
@@ -152,7 +152,7 @@ mod tests {
 
     fn snapshot() -> ReplaySnapshot {
         ReplaySnapshot {
-            packets: encore_encode::Snapshot { streams: std::array::from_fn(|_| Vec::new()), start: 0, end: 1 },
+            packets: encore_encode::Snapshot { streams: std::array::from_fn(|_| Vec::new()), start: 0, end: 1, requested_start: 0, keyframes: Default::default() },
             formats: Vec::new(),
         }
     }
@@ -194,7 +194,7 @@ mod tests {
             started_tx.send(()).unwrap();
             permit_rx
                 .recv_timeout(Duration::from_secs(3))
-                .map(|()| output.to_path_buf())
+                .map(|()| crate::clip::SavedReplay { path: output.to_path_buf(), oversize: None })
                 .map_err(|e| crate::clip::SaveReplayFailure {
                     detail: e.to_string(),
                     kept_path: None,
@@ -223,8 +223,8 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
-                SaveOutcome::ClipSaved { path: PathBuf::from("first.mp4"), game: Some("Brawlhalla".into()) },
-                SaveOutcome::ClipSaved { path: PathBuf::from("second.mp4"), game: Some("Brawlhalla".into()) },
+                SaveOutcome::ClipSaved { path: PathBuf::from("first.mp4"), game: Some("Brawlhalla".into()), oversize: None },
+                SaveOutcome::ClipSaved { path: PathBuf::from("second.mp4"), game: Some("Brawlhalla".into()), oversize: None },
             ],
             "every finished save announces its outcome in order, naming the session's game"
         );
@@ -267,7 +267,7 @@ mod tests {
         // The executor publishes the file like the real save does.
         let worker = SaveWorker::with_executor(status, notifier, None, |_, output| {
             std::fs::write(output, b"clip")
-                .map(|()| output.to_path_buf())
+                .map(|()| crate::clip::SavedReplay { path: output.to_path_buf(), oversize: None })
                 .map_err(|e| crate::clip::SaveReplayFailure {
                     detail: e.to_string(),
                     kept_path: None,
@@ -289,8 +289,8 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
-                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26.mp4"), game: None },
-                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26_2.mp4"), game: None },
+                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26.mp4"), game: None, oversize: None },
+                SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26_2.mp4"), game: None, oversize: None },
             ],
             "the second rapid save must get the _2 suffix instead of failing"
         );

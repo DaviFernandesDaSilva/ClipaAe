@@ -217,6 +217,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                             &crate::notify::SaveOutcome::ClipSaved {
                                 path: newest_clip.clone().unwrap_or_else(|| std::path::PathBuf::from("ClipaAe_exemplo.mp4")),
                                 game: None,
+                                oversize: None,
                             },
                             cfg.language,
                         );
