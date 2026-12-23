@@ -16,6 +16,25 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOGS: Record<string, ChangelogEntry> = {
+  '0.2.2': {
+    items: [
+      {
+        icon: 'Zap',
+        pt: 'Clipar não trava mais o jogo, mesmo quando o clip precisa de recorte em placas que geram poucos keyframes',
+        en: 'Clipping no longer makes the game stutter, even when the clip needs trimming on cards that produce few keyframes',
+      },
+      {
+        icon: 'BellRing',
+        pt: 'O som do clip toca na hora que você aperta o atalho, e o aviso de salvando só aparece quando demora',
+        en: 'The clip sound plays the moment you hit the hotkey, and the saving notice only shows up when it takes a while',
+      },
+      {
+        icon: 'Sparkles',
+        pt: 'A notificação na tela ficou menor e cobre menos do jogo',
+        en: 'The on-screen notification is smaller now and covers less of the game',
+      },
+    ],
+  },
   '0.2.1': {
     items: [
       {
