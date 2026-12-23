@@ -5,6 +5,31 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+/// BELOW_NORMAL_PRIORITY_CLASS (processthreadsapi.h): a priority
+/// class flag CreateProcess accepts in dwCreationFlags, so the
+/// child starts below normal without a SetPriorityClass race.
+/// The metadata pass runs while the user is still playing, and on
+/// rare-keyframe encoders the trim re-encodes on every save, so
+/// FFmpeg must yield the CPU to the game instead of competing
+/// with it at normal priority.
+const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+
+/// Threads the trim may use for decoding and encoding: half the
+/// machine, at least 2 so the save still finishes promptly, at
+/// most 4 so a many-core CPU keeps the rest for the game. Without
+/// a cap libx264 spawns roughly 1.5 threads per core and the
+/// decoder adds its own, which is exactly the CPU spike that
+/// makes the game stutter while clipping.
+fn trim_threads() -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    trim_threads_for(cores)
+}
+
+fn trim_threads_for(cores: usize) -> usize {
+    (cores / 2).clamp(2, 4)
+}
 
 pub use encore_common::ffmpeg_path;
 
@@ -228,10 +253,16 @@ pub(crate) fn apply_clip_metadata(
 /// length) in seconds first. The trim path exists for rare-keyframe
 /// encoders: the snapshot had to start at a keyframe far before the
 /// configured clip length, so the excess head is cut here. Video
-/// re-encodes with the editor's quality choice (libx264 fast, CRF
-/// 18) because an exact cut cannot start mid-GOP by stream copy;
-/// audio stays stream copy, its frames are short enough to land on
-/// the requested start. Colour tags match the recorder output.
+/// re-encodes (libx264 veryfast, CRF 18) because an exact cut
+/// cannot start mid-GOP by stream copy; audio stays stream copy,
+/// its frames are short enough to land on the requested start.
+/// Colour tags match the recorder output. The trim runs tamed:
+/// below-normal process priority, capped decode and encode
+/// threads, and a faster preset, because on rare-keyframe
+/// encoders it runs on every save while the game is still going
+/// and an untamed re-encode makes the game stutter. At CRF 18
+/// veryfast is visually indistinguishable from fast here; the
+/// file grows slightly instead.
 fn apply_clip_metadata_trim(
     raw: &Path,
     ready: &Path,
@@ -242,13 +273,13 @@ fn apply_clip_metadata_trim(
 ) -> Result<(), MetadataError> {
     let metadata = routing.clip_metadata();
     let titles = routing.track_titles(audio_tracks);
-    let mut args: Vec<String> = vec![
-        "-y".into(),
-        "-v".into(),
-        "error".into(),
-        "-i".into(),
-        raw.to_string_lossy().into_owned(),
-    ];
+    let mut args: Vec<String> = vec!["-y".into(), "-v".into(), "error".into()];
+    if trim.is_some() {
+        // Input-side -threads caps the decoder, which otherwise
+        // spins up its own pool to chew through the excess head.
+        args.extend(["-threads".into(), trim_threads().to_string()]);
+    }
+    args.extend(["-i".into(), raw.to_string_lossy().into_owned()]);
     if let Some((offset, length)) = trim {
         // Output seeking: decode and discard up to the exact frame,
         // so the published clip starts where the user asked.
@@ -262,9 +293,12 @@ fn apply_clip_metadata_trim(
             "-c:v".into(),
             "libx264".into(),
             "-preset".into(),
-            "fast".into(),
+            "veryfast".into(),
             "-crf".into(),
             "18".into(),
+            // Output-side -threads caps the encoder pool.
+            "-threads".into(),
+            trim_threads().to_string(),
             "-pix_fmt".into(),
             "yuv420p".into(),
             "-colorspace".into(),
@@ -289,7 +323,7 @@ fn apply_clip_metadata_trim(
     }
     args.push(ready.to_string_lossy().into_owned());
     let result = Command::new(ffmpeg_path())
-        .creation_flags(CREATE_NO_WINDOW)
+        .creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS)
         .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -517,6 +551,18 @@ mod tests {
         // Long clips tolerate a proportionally larger head.
         assert!(!trim_needed(5.0, 120.0));
         assert!(trim_needed(20.0, 120.0));
+    }
+
+    #[test]
+    fn trim_threads_stay_a_polite_share_of_the_machine() {
+        // Small machines still get 2 so the save finishes.
+        assert_eq!(trim_threads_for(2), 2);
+        assert_eq!(trim_threads_for(4), 2);
+        // Half the machine in the middle range.
+        assert_eq!(trim_threads_for(8), 4);
+        // Many-core machines cap at 4, the game keeps the rest.
+        assert_eq!(trim_threads_for(16), 4);
+        assert_eq!(trim_threads_for(32), 4);
     }
 
     #[test]
