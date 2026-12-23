@@ -607,8 +607,21 @@ fn load_thumbnail(clip: &std::path::Path) -> Option<ThumbImage> {
 
 // --- Rendering -----------------------------------------------------------
 
-const PANEL_W: f32 = 380.0;
-const PANEL_H: f32 = 104.0;
+// Compact panel geometry, in base pixels at 100% DPI. Everything below
+// is multiplied by the monitor scale, so these are the only numbers to
+// touch when the notice should grow or shrink.
+const PANEL_W: f32 = 332.0;
+const PANEL_H: f32 = 88.0;
+const PANEL_RADIUS: f32 = 10.0;
+const PANEL_PAD: f32 = 11.0;
+const ACCENT_BAR_W: f32 = 4.0;
+const ICON_RADIUS: f32 = 15.0;
+const ICON_GAP: f32 = 10.0;
+const THUMB_W: f32 = 104.0;
+const THUMB_H: f32 = 58.0;
+const THUMB_RADIUS: f32 = 6.0;
+const TITLE_FONT_PX: f32 = 15.0;
+const BODY_FONT_PX: f32 = 11.5;
 
 /// Software-render the panel as premultiplied BGRA.
 fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) -> (Vec<u8>, i32, i32) {
@@ -617,7 +630,7 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
     let w = ((PANEL_W * scale) as i32).max(1);
     let h = ((PANEL_H * scale) as i32).max(1);
     let mut buf = vec![0u8; (w * h * 4) as usize];
-    let radius = 12.0 * scale;
+    let radius = PANEL_RADIUS * scale;
     let accent = if req.success || req.pending { parse_accent(&req.accent_color) } else { (255u8, 90u8, 90u8) };
 
     // Panel body + accent bar + border.
@@ -630,7 +643,7 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
             let edge = rounded_coverage(x as f32 + 0.5, y as f32 + 0.5, w as f32 - 2.0, h as f32 - 2.0, radius - 1.0);
             let (mut r, mut g, mut b) = (17u8, 17u8, 21u8);
             let mut a = 244.0f32;
-            if (x as f32) < 5.0 * scale {
+            if (x as f32) < ACCENT_BAR_W * scale {
                 (r, g, b) = accent;
                 a = 255.0;
             } else if edge < 1.0 {
@@ -642,27 +655,29 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
         }
     }
 
-    let pad = 14.0 * scale;
+    let pad = PANEL_PAD * scale;
     let text_x;
     if let Some(thumb) = thumb {
-        let tw = 128.0 * scale;
-        let th = 72.0 * scale;
-        let tx = pad + 4.0 * scale;
+        let tw = THUMB_W * scale;
+        let th = THUMB_H * scale;
+        let tx = pad + 3.0 * scale;
         let ty = (h as f32 - th) / 2.0;
-        draw_thumb(&mut buf, w, thumb, tx, ty, tw, th, 7.0 * scale);
-        text_x = tx + tw + 12.0 * scale;
+        draw_thumb(&mut buf, w, thumb, tx, ty, tw, th, THUMB_RADIUS * scale);
+        text_x = tx + tw + ICON_GAP * scale;
     } else {
-        let cx = pad + 6.0 * scale + 19.0 * scale;
+        let cx = pad + 5.0 * scale + ICON_RADIUS * scale;
         let cy = h as f32 / 2.0;
-        draw_status_icon(&mut buf, w, cx, cy, 19.0 * scale, accent, req.success, req.pending);
-        text_x = pad + 6.0 * scale + 38.0 * scale + 12.0 * scale;
+        draw_status_icon(&mut buf, w, cx, cy, ICON_RADIUS * scale, accent, req.success, req.pending);
+        text_x = pad + 5.0 * scale + 2.0 * ICON_RADIUS * scale + ICON_GAP * scale;
     }
 
     let text_w = w as f32 - text_x - pad;
-    let title_y = h as f32 / 2.0 - 26.0 * scale;
-    let body_y = h as f32 / 2.0 + 2.0 * scale;
-    draw_text(&mut buf, w, h, &req.title, text_x, title_y, text_w, 30.0 * scale, 16.0 * scale, true, (245, 245, 248));
-    draw_text(&mut buf, w, h, &req.body, text_x, body_y, text_w, 26.0 * scale, 12.5 * scale, false, (168, 170, 180));
+    let title_y = h as f32 / 2.0 - 22.0 * scale;
+    let body_y = h as f32 / 2.0 + 1.0 * scale;
+    // Single line with end ellipsis: a long game name truncates instead
+    // of overflowing the narrower panel.
+    draw_text(&mut buf, w, h, &req.title, text_x, title_y, text_w, 26.0 * scale, TITLE_FONT_PX * scale, true, (245, 245, 248));
+    draw_text(&mut buf, w, h, &req.body, text_x, body_y, text_w, 22.0 * scale, BODY_FONT_PX * scale, false, (168, 170, 180));
 
     (buf, w, h)
 }
@@ -726,7 +741,7 @@ fn draw_status_icon(buf: &mut [u8], w: i32, cx: f32, cy: f32, r: f32, accent: (u
                 blend_px(buf, w, x, y, accent.0, accent.1, accent.2, (255.0 * cov) as u8);
             }
             // Check (or cross) in white, ~3px strokes.
-            let t = 1.6f32;
+            let t = 0.085 * r;
             let on_mark = if pending {
                 // Three dots: work in progress, neither check nor cross.
                 [-0.38 * r, 0.0, 0.38 * r].iter().any(|&dot_x| {
@@ -877,6 +892,7 @@ mod tests {
             accent_color: "#c20114".into(),
         };
         let (buf, w, h) = render_panel(&req, None, 1.0);
+        assert_eq!((w, h), (PANEL_W as i32, PANEL_H as i32));
         assert_eq!(buf.len(), (w * h * 4) as usize);
         let center = ((h / 2 * w + w / 2) * 4) as usize;
         assert!(buf[center + 3] > 200, "panel center should be opaque");
