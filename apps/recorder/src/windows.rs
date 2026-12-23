@@ -759,18 +759,32 @@ pub fn main() {
                         // the balloon (click opens the UI banner), no
                         // generic overlay and no sound.
                         let is_admin_game = matches!(outcome, notify::SaveOutcome::AdminGame { .. });
+                        // Immediate press feedback: the clip sound now,
+                        // the overlay says saving, and no tray balloon
+                        // yet, so the final outcome keeps the one
+                        // balloon and does not ding a second time. A
+                        // later failure still gets its balloon, overlay
+                        // and failure sound, so the early feedback
+                        // never becomes a false promise.
+                        let is_pending = outcome.is_pending();
                         let opens_ui = is_admin_game
                             || matches!(outcome, notify::SaveOutcome::PublishBlocked { .. });
                         let mut tray_ok = true;
-                        if notify {
+                        if notify && !is_pending {
                             let (title, body) = notify::notification_text(outcome, language);
                             tray_ok = if opens_ui {
                                 tray_icon.show_notification_open_ui(&title, &body)
                             } else {
                                 tray_icon.show_notification(&title, &body)
                             };
-                            if !is_admin_game {
-                                sound::play_save_sound(outcome.is_success(), clip_sound);
+                        }
+                        if notify && !is_admin_game {
+                            // Success already sounded at press time;
+                            // only failures and the other notices
+                            // sound here.
+                            let already_sounded = matches!(outcome, notify::SaveOutcome::ClipSaved { .. });
+                            if !already_sounded {
+                                sound::play_save_sound(outcome.is_success() || is_pending, clip_sound);
                             }
                         }
                         let mut overlay_ok = true;
@@ -785,6 +799,7 @@ pub fn main() {
                                 title,
                                 body,
                                 success: outcome.is_success(),
+                                pending: is_pending,
                                 clip_path,
                                 position: overlay_position,
                                 duration_secs: overlay_duration_secs,

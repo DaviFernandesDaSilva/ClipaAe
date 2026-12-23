@@ -225,6 +225,7 @@ fn serve_pipe(pipe_name: &str, hwnd_raw: isize, shared: &IpcShared, stop: &Atomi
                             title,
                             body,
                             success: true,
+                            pending: false,
                             clip_path: newest_clip,
                             position: cfg.overlay_position,
                             duration_secs: cfg.overlay_duration_secs,

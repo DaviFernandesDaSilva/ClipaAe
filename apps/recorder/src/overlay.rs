@@ -44,6 +44,9 @@ pub struct OverlayRequest {
     pub title: String,
     pub body: String,
     pub success: bool,
+    /// Save still running: accent colour with a pending mark instead
+    /// of the success check or the failure cross.
+    pub pending: bool,
     pub clip_path: Option<PathBuf>,
     pub position: OverlayPosition,
     pub duration_secs: u32,
@@ -615,7 +618,7 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
     let h = ((PANEL_H * scale) as i32).max(1);
     let mut buf = vec![0u8; (w * h * 4) as usize];
     let radius = 12.0 * scale;
-    let accent = if req.success { parse_accent(&req.accent_color) } else { (255u8, 90u8, 90u8) };
+    let accent = if req.success || req.pending { parse_accent(&req.accent_color) } else { (255u8, 90u8, 90u8) };
 
     // Panel body + accent bar + border.
     for y in 0..h {
@@ -651,7 +654,7 @@ fn render_panel(req: &OverlayRequest, thumb: Option<&ThumbImage>, scale: f32) ->
     } else {
         let cx = pad + 6.0 * scale + 19.0 * scale;
         let cy = h as f32 / 2.0;
-        draw_status_icon(&mut buf, w, cx, cy, 19.0 * scale, accent, req.success);
+        draw_status_icon(&mut buf, w, cx, cy, 19.0 * scale, accent, req.success, req.pending);
         text_x = pad + 6.0 * scale + 38.0 * scale + 12.0 * scale;
     }
 
@@ -708,7 +711,7 @@ fn draw_thumb(buf: &mut [u8], w: i32, thumb: &ThumbImage, tx: f32, ty: f32, tw: 
     }
 }
 
-fn draw_status_icon(buf: &mut [u8], w: i32, cx: f32, cy: f32, r: f32, accent: (u8, u8, u8), success: bool) {
+fn draw_status_icon(buf: &mut [u8], w: i32, cx: f32, cy: f32, r: f32, accent: (u8, u8, u8), success: bool, pending: bool) {
     let x0 = (cx - r - 2.0) as i32;
     let x1 = (cx + r + 2.0) as i32;
     let y0 = (cy - r - 2.0) as i32;
@@ -724,7 +727,12 @@ fn draw_status_icon(buf: &mut [u8], w: i32, cx: f32, cy: f32, r: f32, accent: (u
             }
             // Check (or cross) in white, ~3px strokes.
             let t = 1.6f32;
-            let on_mark = if success {
+            let on_mark = if pending {
+                // Three dots: work in progress, neither check nor cross.
+                [-0.38 * r, 0.0, 0.38 * r].iter().any(|&dot_x| {
+                    ((dx - dot_x).powi(2) + dy.powi(2)).sqrt() < 0.13 * r
+                })
+            } else if success {
                 seg_dist(dx, dy, -0.42 * r, 0.02 * r, -0.12 * r, 0.34 * r) < t
                     || seg_dist(dx, dy, -0.12 * r, 0.34 * r, 0.44 * r, -0.3 * r) < t
             } else {
@@ -861,6 +869,7 @@ mod tests {
             title: "Clip salvo".into(),
             body: "ClipaAe_2026.mp4".into(),
             success: true,
+            pending: false,
             clip_path: None,
             position: OverlayPosition::TopRight,
             duration_secs: 3,

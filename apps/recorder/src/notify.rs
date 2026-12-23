@@ -23,6 +23,11 @@ pub enum SaveOutcome {
         /// trim failed. The notice says so instead of hiding it.
         oversize: Option<(u64, u64)>,
     },
+    /// A clip press was accepted and the save is running (snapshot
+    /// taken, trim/publish still ahead). Announced immediately so the
+    /// press gets feedback in the same second, with wording that says
+    /// saving, not saved: the final outcome still announces after.
+    ClipSaving { game: Option<String> },
     ClipFailed(String),
     RecordingSaved(PathBuf),
     RecordingFailed(String),
@@ -54,6 +59,13 @@ pub enum SaveOutcome {
 }
 
 impl SaveOutcome {
+    /// The press was accepted and work is still running: neither a
+    /// success nor a failure yet, so the overlay draws a pending mark
+    /// instead of the check or the cross.
+    pub fn is_pending(&self) -> bool {
+        matches!(self, SaveOutcome::ClipSaving { .. })
+    }
+
     pub fn is_success(&self) -> bool {
         matches!(
             self,
@@ -86,6 +98,7 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
             if pt { "Gravação salva" } else { "Recording saved" }.into(),
             file_label(path),
         ),
+        SaveOutcome::ClipSaving { game } => clip_saving_text(game, language),
         SaveOutcome::ClipFailed(error) => (
             if pt { "Falha ao salvar o clip" } else { "Clip failed to save" }.into(),
             truncate(error),
@@ -102,6 +115,20 @@ pub fn notification_text(outcome: &SaveOutcome, language: Language) -> (String, 
             publish_blocked_text(kept_path.as_deref(), *likely_admin, *disk_full, language)
         }
     }
+}
+
+/// Title and body for the immediate "clip press accepted" notice.
+/// It says saving, never saved, so a later failure does not turn the
+/// early feedback into a false promise.
+pub fn clip_saving_text(game: &Option<String>, language: Language) -> (String, String) {
+    let pt = language.is_pt_br();
+    let body = match game {
+        Some(game) if !game.trim().is_empty() => {
+            if pt { format!("{game}, só um instante") } else { format!("{game}, one moment") }
+        }
+        _ => if pt { "Só um instante".into() } else { "One moment".into() },
+    };
+    (if pt { "Salvando o clip...".into() } else { "Saving your clip...".into() }, body)
 }
 
 /// Title and body for the "game runs as administrator" notice.
@@ -496,6 +523,23 @@ mod tests {
         assert!(!body.contains("administrador"), "{body}");
         let (_, body) = notification_text(&full, Language::En);
         assert!(body.contains("disk holding your clips is full"), "{body}");
+    }
+
+    #[test]
+    fn clip_saving_notice_says_saving_not_saved() {
+        let outcome = SaveOutcome::ClipSaving { game: Some("Counter-Strike 2".into()) };
+        assert!(outcome.is_pending());
+        assert!(!outcome.is_success());
+        assert_eq!(
+            notification_text(&outcome, Language::PtBr),
+            ("Salvando o clip...".into(), "Counter-Strike 2, só um instante".into())
+        );
+        assert_eq!(
+            overlay_text(&outcome, Language::En),
+            ("Saving your clip...".into(), "Counter-Strike 2, one moment".into())
+        );
+        let no_game = SaveOutcome::ClipSaving { game: None };
+        assert_eq!(notification_text(&no_game, Language::PtBr).1, "Só um instante");
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub struct SaveWorker {
     pending: Arc<AtomicUsize>,
     status: Arc<Mutex<RecorderStatus>>,
     game: Option<String>,
+    notifier: SaveNotifier,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -45,6 +46,7 @@ impl SaveWorker {
         game: Option<String>,
         execute: impl Fn(ReplaySnapshot, &Path) -> Result<crate::clip::SavedReplay, crate::clip::SaveReplayFailure> + Send + 'static,
     ) -> Self {
+        let submit_notifier = notifier.clone();
         let (sender, receiver) = mpsc::sync_channel::<SaveJob>(1);
         let pending = Arc::new(AtomicUsize::new(0));
         let thread_pending = pending.clone();
@@ -105,7 +107,7 @@ impl SaveWorker {
                 notifier(outcome);
             }
         });
-        Self { sender: Some(sender), pending, status, game, thread: Some(thread) }
+        Self { sender: Some(sender), pending, status, game, notifier: submit_notifier, thread: Some(thread) }
     }
 
     pub fn pending(&self) -> usize {
@@ -113,24 +115,32 @@ impl SaveWorker {
     }
 
     pub fn submit(&self, snapshot: ReplaySnapshot, dir: PathBuf, name: String) -> Result<(), String> {
-        let mut status = self.status.lock().unwrap();
-        self.pending.fetch_add(1, Ordering::AcqRel);
-        match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, dir, name, game: self.game.clone() }) {
-            Ok(()) => {
-                status.state = RecorderState::Saving;
-                Ok(())
-            }
-            Err(error) => {
-                self.pending.fetch_sub(1, Ordering::AcqRel);
-                Err(format!(
-                    "Replay save queue is busy; wait for the current clips to finish ({})",
-                    match error {
-                        mpsc::TrySendError::Full(_) => "queue full",
-                        mpsc::TrySendError::Disconnected(_) => "worker stopped",
-                    }
-                ))
+        {
+            let mut status = self.status.lock().unwrap();
+            self.pending.fetch_add(1, Ordering::AcqRel);
+            match self.sender.as_ref().unwrap().try_send(SaveJob { snapshot, dir, name, game: self.game.clone() }) {
+                Ok(()) => {
+                    status.state = RecorderState::Saving;
+                }
+                Err(error) => {
+                    self.pending.fetch_sub(1, Ordering::AcqRel);
+                    return Err(format!(
+                        "Replay save queue is busy; wait for the current clips to finish ({})",
+                        match error {
+                            mpsc::TrySendError::Full(_) => "queue full",
+                            mpsc::TrySendError::Disconnected(_) => "worker stopped",
+                        }
+                    ));
+                }
             }
         }
+        // Immediate feedback: the press was accepted and the save
+        // (trim included) is running. Announced outside the status
+        // lock; the notifier only queues, so capture never waits.
+        // A rejected press announces nothing here, its error path
+        // already reports through the status.
+        (self.notifier)(SaveOutcome::ClipSaving { game: self.game.clone() });
+        Ok(())
     }
 }
 
@@ -223,10 +233,12 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
+                SaveOutcome::ClipSaving { game: Some("Brawlhalla".into()) },
+                SaveOutcome::ClipSaving { game: Some("Brawlhalla".into()) },
                 SaveOutcome::ClipSaved { path: PathBuf::from("first.mp4"), game: Some("Brawlhalla".into()), oversize: None },
                 SaveOutcome::ClipSaved { path: PathBuf::from("second.mp4"), game: Some("Brawlhalla".into()), oversize: None },
             ],
-            "every finished save announces its outcome in order, naming the session's game"
+            "every accepted press announces saving at once, then every finished save announces its outcome in order, naming the session's game"
         );
     }
 
@@ -280,7 +292,7 @@ mod tests {
         // Wait for the first save to publish, then save again in the same
         // "minute": the name must be allocated at execution time.
         let deadline = Instant::now() + Duration::from_secs(3);
-        while outcomes.lock().unwrap().is_empty() {
+        while !outcomes.lock().unwrap().iter().any(|o| matches!(o, SaveOutcome::ClipSaved { .. })) {
             assert!(Instant::now() < deadline, "first save did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -289,7 +301,9 @@ mod tests {
         assert_eq!(
             *outcomes.lock().unwrap(),
             vec![
+                SaveOutcome::ClipSaving { game: None },
                 SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26.mp4"), game: None, oversize: None },
+                SaveOutcome::ClipSaving { game: None },
                 SaveOutcome::ClipSaved { path: dir.join("ClipaAe_Clip_04_26_2.mp4"), game: None, oversize: None },
             ],
             "the second rapid save must get the _2 suffix instead of failing"
