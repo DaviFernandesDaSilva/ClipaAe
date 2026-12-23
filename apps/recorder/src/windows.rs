@@ -60,8 +60,9 @@ use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARA
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, TranslateMessage, MSG, WM_APP, WM_COMMAND,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, KillTimer,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetTimer,
+    TranslateMessage, MSG, WM_APP, WM_COMMAND,
     WM_DESTROY, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::w;
@@ -118,6 +119,123 @@ fn decide_save_request(state: RecorderState, since_last_notice: Option<std::time
     match since_last_notice {
         Some(elapsed) if elapsed < NO_GAME_NOTICE_INTERVAL => SaveRequest::Throttled,
         _ => SaveRequest::NotifyNoGame,
+    }
+}
+
+/// How long a clip save may run before the "saving" overlay appears.
+/// Fast saves finish inside this window and only ever show the final
+/// notice, so the pending panel never flashes for nothing; slow saves
+/// (the rare-keyframe trim) still get their progress signal. The clip
+/// sound is not delayed: it is the instant press feedback.
+const SAVING_OVERLAY_DELAY: std::time::Duration = std::time::Duration::from_millis(900);
+const SAVING_OVERLAY_TIMER: usize = 3;
+
+struct DelayedSavingOverlay {
+    due: std::time::Instant,
+    request: overlay::OverlayRequest,
+    shown: bool,
+}
+
+/// Pending "saving" overlays waiting out SAVING_OVERLAY_DELAY, oldest
+/// first. A final clip outcome retires the oldest entry whether it
+/// was shown or not, so a fast save never surfaces the pending panel
+/// and a slow one has it replaced by the final notice.
+#[derive(Default)]
+struct SavingOverlayGate {
+    pending: VecDeque<DelayedSavingOverlay>,
+}
+
+impl SavingOverlayGate {
+    fn push(&mut self, request: overlay::OverlayRequest, now: std::time::Instant) {
+        self.pending.push_back(DelayedSavingOverlay {
+            due: now + SAVING_OVERLAY_DELAY,
+            request,
+            shown: false,
+        });
+    }
+
+    /// The oldest save reached its final outcome: drop its pending
+    /// entry. Returns true when it had already been shown.
+    fn retire_oldest(&mut self) -> bool {
+        self.pending.pop_front().map(|entry| entry.shown).unwrap_or(false)
+    }
+
+    /// Requests whose delay elapsed and that have not shown yet.
+    fn take_due(&mut self, now: std::time::Instant) -> Vec<overlay::OverlayRequest> {
+        let mut due = Vec::new();
+        for entry in &mut self.pending {
+            if !entry.shown && entry.due <= now {
+                entry.shown = true;
+                due.push(entry.request.clone());
+            }
+        }
+        due
+    }
+
+    fn next_due(&self) -> Option<std::time::Instant> {
+        self.pending.iter().filter(|e| !e.shown).map(|e| e.due).min()
+    }
+
+    fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod saving_overlay_gate_tests {
+    use super::*;
+
+    fn request(title: &str) -> overlay::OverlayRequest {
+        overlay::OverlayRequest {
+            title: title.into(),
+            body: String::new(),
+            success: false,
+            pending: true,
+            clip_path: None,
+            position: encore_common::OverlayPosition::TopRight,
+            duration_secs: 3,
+            show_thumbnail: false,
+            accent_color: "#c20114".into(),
+        }
+    }
+
+    #[test]
+    fn fast_save_never_shows_the_saving_overlay() {
+        let start = std::time::Instant::now();
+        let mut gate = SavingOverlayGate::default();
+        gate.push(request("saving"), start);
+        // Final outcome (saved or failed) lands before the delay.
+        assert!(!gate.retire_oldest());
+        assert!(gate.take_due(start + SAVING_OVERLAY_DELAY).is_empty());
+        assert!(gate.is_empty());
+    }
+
+    #[test]
+    fn slow_save_shows_saving_once_then_final_retires_it() {
+        let start = std::time::Instant::now();
+        let mut gate = SavingOverlayGate::default();
+        gate.push(request("saving"), start);
+        assert!(gate.take_due(start + std::time::Duration::from_millis(100)).is_empty());
+        let due = gate.take_due(start + SAVING_OVERLAY_DELAY);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].title, "saving");
+        // Shown once only, and the final outcome retires it as shown.
+        assert!(gate.take_due(start + SAVING_OVERLAY_DELAY * 2).is_empty());
+        assert!(gate.retire_oldest());
+        assert!(gate.is_empty());
+    }
+
+    #[test]
+    fn queued_saves_retire_in_order() {
+        let start = std::time::Instant::now();
+        let mut gate = SavingOverlayGate::default();
+        gate.push(request("first"), start);
+        gate.push(request("second"), start + std::time::Duration::from_millis(200));
+        assert!(!gate.retire_oldest());
+        let due = gate.take_due(start + SAVING_OVERLAY_DELAY + std::time::Duration::from_millis(200));
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].title, "second");
+        assert!(gate.retire_oldest());
     }
 }
 
@@ -647,6 +765,7 @@ pub fn main() {
     });
     ipc::start(hwnd, ipc_shared.clone(), stop.clone());
 
+    let mut saving_overlays = SavingOverlayGate::default();
     let mut msg = MSG::default();
     unsafe {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -664,6 +783,25 @@ pub fn main() {
                 }
                 WM_TIMER if msg.wParam.0 == tray::BALLOON_RETRY_TIMER => {
                     tray_icon.retry_notification();
+                }
+                WM_TIMER if msg.wParam.0 == SAVING_OVERLAY_TIMER => {
+                    for request in saving_overlays.take_due(std::time::Instant::now()) {
+                        if !overlay::show(request) {
+                            eprintln!("ClipaAe: delayed saving overlay failed to show");
+                        }
+                    }
+                    match saving_overlays.next_due() {
+                        Some(due) => {
+                            let wait = due
+                                .saturating_duration_since(std::time::Instant::now())
+                                .as_millis()
+                                .clamp(1, u32::MAX as u128) as u32;
+                            SetTimer(Some(hwnd), SAVING_OVERLAY_TIMER, wait, None);
+                        }
+                        None => {
+                            let _ = KillTimer(Some(hwnd), SAVING_OVERLAY_TIMER);
+                        }
+                    }
                 }
                 WM_TRAY_EVENT | tray::WM_TRAY_CALLBACK => {
                     let (menu_status, hk, screen_state, undetected, admin_game) = {
@@ -767,6 +905,20 @@ pub fn main() {
                         // and failure sound, so the early feedback
                         // never becomes a false promise.
                         let is_pending = outcome.is_pending();
+                        // A final clip outcome retires its delayed
+                        // "saving" overlay: unshown when the save was
+                        // fast, replaced by this notice when slow.
+                        if matches!(
+                            outcome,
+                            notify::SaveOutcome::ClipSaved { .. }
+                                | notify::SaveOutcome::ClipFailed(_)
+                                | notify::SaveOutcome::PublishBlocked { .. }
+                        ) {
+                            saving_overlays.retire_oldest();
+                            if saving_overlays.next_due().is_none() {
+                                let _ = KillTimer(Some(hwnd), SAVING_OVERLAY_TIMER);
+                            }
+                        }
                         let opens_ui = is_admin_game
                             || matches!(outcome, notify::SaveOutcome::PublishBlocked { .. });
                         let mut tray_ok = true;
@@ -806,7 +958,22 @@ pub fn main() {
                                 show_thumbnail: overlay_show_thumbnail,
                                 accent_color: accent_color.clone(),
                             };
-                            overlay_ok = overlay::show(request.clone());
+                            if is_pending {
+                                // Hold the "saving" panel back: the
+                                // sound already confirmed the press,
+                                // and a fast save should only ever
+                                // show the final notice.
+                                saving_overlays.push(request.clone(), std::time::Instant::now());
+                                SetTimer(
+                                    Some(hwnd),
+                                    SAVING_OVERLAY_TIMER,
+                                    SAVING_OVERLAY_DELAY.as_millis() as u32,
+                                    None,
+                                );
+                                overlay_ok = true;
+                            } else {
+                                overlay_ok = overlay::show(request.clone());
+                            }
                             if !overlay_ok {
                                 eprintln!("ClipaAe: overlay notice failed for {outcome:?}; retrying once in 300 ms");
                                 std::thread::spawn(move || {
