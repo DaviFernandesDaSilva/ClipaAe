@@ -4,6 +4,7 @@
 [![Downloads](https://img.shields.io/github/downloads/DaviFernandesDaSilva/ClipaAe/total?color=c20114)](https://github.com/DaviFernandesDaSilva/ClipaAe/releases)
 [![Licença GPL-3.0](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-c20114)](LICENSE)
 [![Site](https://img.shields.io/badge/site-clipaae.vercel.app-c20114)](https://clipaae.vercel.app)
+[![Listed on Rustyard](https://rustyard.store/badge.svg)](https://rustyard.store/apps/clipaae/)
 
 **Gravador de clips em Rust: apertou, clipou.**
 
